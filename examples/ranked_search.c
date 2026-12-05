@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * An inverted index whose parts are all chosen by the caller: a sorted
  * term dictionary (term walks and prefix queries), Elias gamma postings
@@ -53,7 +54,7 @@ int main(void) {
   o.codec = ds_invidx_codec_gamma();      /* small gaps, few bits */
   o.skip_interval = 4;                    /* tiny lists, so show skips */
   if (ds_invidx_init_opts(&idx, &o, NULL) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   for (d = 0; d < NDOCS; d++) {
     (void)ds_invidx_add_text(&idx, d, docs[d], strlen(docs[d]), NULL, NULL,
@@ -126,5 +127,5 @@ int main(void) {
     ds_invidx_result_free(&idx, &r);
   }
   ds_invidx_destroy(&idx);
-  return 0;
+  return EXIT_SUCCESS;
 }

@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * Crash-safe B+ tree: the paged B+ tree runs on a pager whose page store
  * is write-ahead logged (dsa/structures/wal_store.h), and the two stores under
@@ -78,7 +79,7 @@ int main(void) {
           DS_OK ||
       ds_page_store_fault(&db.log, &db.log_disk, NULL, NULL, NULL) != DS_OK ||
       db_open(&db) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   for (round = 0; round < 5; round++) {
     unsigned long base = round * 1000;
@@ -86,18 +87,18 @@ int main(void) {
     for (k = base; k < base + 500; k++) {
       unsigned long v = k * 10;
       if (ds_pbtree_put(&db.tree, k, &v) != DS_OK) {
-        return 1;
+        return EXIT_FAILURE;
       }
     }
     if (db_commit(&db) != DS_OK) {
-      return 1;
+      return EXIT_FAILURE;
     }
     /* an uncommitted batch: the pager evicts some of its pages into the
      * log, but no commit record follows them */
     for (k = base + 500; k < base + 1000; k++) {
       unsigned long v = k * 10;
       if (ds_pbtree_put(&db.tree, k, &v) != DS_OK) {
-        return 1;
+        return EXIT_FAILURE;
       }
     }
     for (k = 0; k < base; k += 3) {
@@ -106,7 +107,7 @@ int main(void) {
     db_power_cut(&db, round + 1);
     if (db_open(&db) != DS_OK) {
       printf("round %lu: the tree did not reopen\n", round);
-      return 1;
+      return EXIT_FAILURE;
     }
     if (ds_pbtree_verify(&db.tree, NULL) != DS_OK ||
         ds_pbtree_size(&db.tree) != 500 * (round + 1) ||
@@ -119,7 +120,7 @@ int main(void) {
            round + 1, ds_pbtree_size(&db.tree), ws.recovered);
   }
   if (db_commit(&db) != DS_OK || ds_wal_store_checkpoint(&db.wal) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   (void)ds_wal_store_stats(&db.wal, &ws);
   printf("checkpointed: epoch %lu, the log is back to %lu pages, the data "
@@ -127,12 +128,12 @@ int main(void) {
          ws.epoch, ws.log_pages, ds_page_store_count(&db.data_disk));
   printf("%s\n", ok ? "all checks passed" : "CHECK FAILED");
   if (ds_pager_close(&db.pager) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   ds_page_store_close(&db.wal);
   ds_page_store_close(&db.data);
   ds_page_store_close(&db.log);
   ds_page_store_close(&db.data_disk);
   ds_page_store_close(&db.log_disk);
-  return ok ? 0 : 1;
+  return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

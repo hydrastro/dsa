@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * One tree in three succinct forms: LOUDS (level order), balanced
  * parentheses (preorder, range min-max tree) and DFUDS (preorder, unary
@@ -27,7 +28,7 @@ int main(void) {
   size_t i;
   if (ds_bp_from_parents(&bp, parent, 10, bp_num, NULL, NULL) != DS_OK ||
       ds_dfuds_from_parents(&df, parent, 10, df_num, NULL, NULL) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   for (i = 0; i < 10; i++) {
     bp_of[bp_num[i]] = i;
@@ -61,5 +62,5 @@ int main(void) {
          (unsigned long)ds_dfuds_bytes(&df));
   ds_bp_destroy(&bp);
   ds_dfuds_destroy(&df);
-  return 0;
+  return EXIT_SUCCESS;
 }

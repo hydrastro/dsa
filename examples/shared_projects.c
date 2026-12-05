@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* Hyperedges model shared projects; ordinary BFS runs on their incidence view.
  */
 #include <dsa.h>
@@ -88,5 +89,5 @@ done:
   if (st != DS_OK) {
     fprintf(stderr, "shared projects: %s\n", ds_status_name(st));
   }
-  return st == DS_OK ? 0 : 1;
+  return st == DS_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

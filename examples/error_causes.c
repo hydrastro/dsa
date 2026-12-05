@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* Capture a native error and preserve it under a higher-level failure. */
 #include <dsa.h>
 #include <errno.h>
@@ -64,5 +65,5 @@ done:
   ds_error_snapshot_release(outer);
   ds_debug_allocator_get_stats(&debug, &stats);
   printf("Live error bytes: %lu\n", (unsigned long)stats.bytes_live);
-  return rc != 0 || stats.bytes_live != 0;
+  return (rc != 0 || stats.bytes_live != 0) ? EXIT_FAILURE : EXIT_SUCCESS;
 }

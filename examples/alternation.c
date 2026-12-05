@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * Games decided two ways. A take-away game (take one or two tokens; whoever
  * takes the last one wins) is played on the tape of an alternating Turing
@@ -29,7 +30,7 @@ int main(void) {
   size_t p;
   static const size_t take[3] = {1, 3, 4};
   if (ds_tm_init(&tm, 6, 2, 1, 0, E, NULL) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   (void)ds_tm_set_kind(&tm, U, DS_TM_UNIVERSAL);
   (void)ds_tm_set_kind(&tm, U2, DS_TM_UNIVERSAL);
@@ -50,7 +51,7 @@ int main(void) {
     ds_tm_outcome_t out;
     ds_atm_stats_t st;
     if (ds_atm_accepts(&tm, tape, n, NULL, &out, &st) != DS_OK) {
-      return 1;
+      return EXIT_FAILURE;
     }
     printf(" %lu:%s", (unsigned long)n,
            out == DS_TM_ACCEPT ? "wins" : "loses");
@@ -82,7 +83,7 @@ int main(void) {
   offset[2 * POSITIONS] = edges;
   if (ds_game_attractor(2 * POSITIONS, kind, offset, succ, rank, choice,
                         NULL) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   printf("take 1, 3 or 4: the player to move loses from");
   for (p = 0; p < POSITIONS; p++) {
@@ -98,5 +99,5 @@ int main(void) {
     }
   }
   printf("\n");
-  return 0;
+  return EXIT_SUCCESS;
 }

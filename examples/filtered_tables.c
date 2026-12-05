@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * Approximate-membership filters as values: saved as images, loaded back,
  * and carried inside SSTables and LSM trees.
@@ -107,5 +108,5 @@ int main(void) {
   filter_images();
   filtered_table();
   filtered_lsm();
-  return 0;
+  return EXIT_SUCCESS;
 }

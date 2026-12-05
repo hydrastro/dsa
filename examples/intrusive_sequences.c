@@ -552,28 +552,28 @@ done:
 }
 int main(void) {
   if (show_list() != 0) {
-    return 1;
+    return EXIT_FAILURE;
   }
   if (show_dlist() != 0) {
-    return 1;
+    return EXIT_FAILURE;
   }
   if (show_ring_list() != 0) {
-    return 1;
+    return EXIT_FAILURE;
   }
   if (show_stack() != 0) {
-    return 1;
+    return EXIT_FAILURE;
   }
   if (show_queue() != 0) {
-    return 1;
+    return EXIT_FAILURE;
   }
   if (show_deque() != 0) {
-    return 1;
+    return EXIT_FAILURE;
   }
   if (show_circular_buffer() != 0) {
-    return 1;
+    return EXIT_FAILURE;
   }
   if (show_heap() != 0) {
-    return 1;
+    return EXIT_FAILURE;
   }
-  return 0;
+  return EXIT_SUCCESS;
 }

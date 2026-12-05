@@ -110,5 +110,5 @@ done:
          (unsigned long)first.allocations, (unsigned long)first.releases);
   printf("Second owner: %lu allocations / %lu releases\n",
          (unsigned long)second.allocations, (unsigned long)second.releases);
-  return rc;
+  return rc == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

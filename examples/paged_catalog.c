@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* Persistent catalog with on-demand SSTable blocks and configurable paging.
  * Usage: paged_catalog STORE.pages. Creates or reopens this example's store.
  */
@@ -16,11 +17,11 @@ int main(int argc, char **argv) {
   char key[32], item[80];
   if (argc != 2) {
     fprintf(stderr, "usage: %s STORE.pages\n", argv[0]);
-    return 1;
+    return EXIT_FAILURE;
   }
   st = ds_page_store_file(&store, argv[1], 512, false, NULL);
   if (st != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   ds_lsm_config_init(&config);
   config.store = &store;
@@ -81,5 +82,5 @@ close_store:
   if (st != DS_OK) {
     fprintf(stderr, "%s\n", ds_status_name(st));
   }
-  return st == DS_OK ? 0 : 1;
+  return st == DS_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

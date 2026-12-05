@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * One graph, several priority queues. The graph is plain CSR arrays read
  * through a graph view, never copied into an owning graph; Dijkstra runs
@@ -51,7 +52,7 @@ int main(void) {
   csr.weights = weights;
   ds_gview_from_csr(&csr, &g);
   if (ds_gview_workspace_init(&ws, V, NULL) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   for (b = 0; b < 5; b++) {
     ds_gview_policy_t policy;
@@ -62,7 +63,7 @@ int main(void) {
     policy.workspace = &ws; /* handles, states and keys reused */
     if (ds_gview_dijkstra_with(&g, 0, dist, NULL, &policy) != DS_OK) {
       ds_gview_workspace_destroy(&ws);
-      return 1;
+      return EXIT_FAILURE;
     }
     printf("%-20s push %s/%s  pop %s/%s  decrease %s/%s   dist:", ops[b]->name,
            cost_name(ops[b]->costs.push.worst),
@@ -77,5 +78,5 @@ int main(void) {
     printf("\n");
   }
   ds_gview_workspace_destroy(&ws);
-  return 0;
+  return EXIT_SUCCESS;
 }

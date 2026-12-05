@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * Families of sets with zero-suppressed decision diagrams.
  *
@@ -66,7 +67,7 @@ int main(void) {
 
   if (ds_zdd_init(&m, 60, NULL, NULL) != DS_OK ||
       path_families(&m, 60, &independent, &maximal) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   (void)ds_zdd_count(&m, independent, &count);
   printf("independent sets of a 60-vertex path: %.0f in %lu nodes\n", count,
@@ -77,10 +78,10 @@ int main(void) {
 
   if (ds_zdd_init(&m, 6, NULL, NULL) != DS_OK ||
       path_families(&m, 6, &independent, &maximal) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   printf("maximal independent sets of a 6-vertex path:\n");
   (void)ds_zdd_foreach(&m, maximal, print_set, NULL);
   ds_zdd_destroy(&m);
-  return 0;
+  return EXIT_SUCCESS;
 }

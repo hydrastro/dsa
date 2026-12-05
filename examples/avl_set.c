@@ -64,5 +64,5 @@ int main(void) {
   }
 
   ds_avl_destroy_tree(tree, free_entry);
-  return 0;
+  return EXIT_SUCCESS;
 }

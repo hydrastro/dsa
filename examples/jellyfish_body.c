@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <dsa.h>
 #include <stdio.h>
 #include <string.h>
@@ -92,8 +93,8 @@ int main(void) {
   if (st != DS_OK) {
     goto fail;
   }
-  return 0;
+  return EXIT_SUCCESS;
 fail:
   fprintf(stderr, "Jelly-fish failed: %s\n", ds_status_name(st));
-  return 1;
+  return EXIT_FAILURE;
 }

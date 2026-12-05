@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * The same RDF data written twice, with other blank node labels and the
  * statements in another order: RDF Dataset Canonicalization (RDFC-1.0)
@@ -85,12 +86,12 @@ int main(void) {
   size_t len, sig_len = sizeof(sig), mb_len = sizeof(secret), i;
   int ok = 1;
   if (!load(&a, doc_a) || !load(&b, doc_b) || !load(&p, proof)) {
-    return 1;
+    return EXIT_FAILURE;
   }
   /* one canonical form */
   if (ds_rdfc_canonicalize(&a, NULL, &ca) != DS_OK ||
       ds_rdfc_canonicalize(&b, NULL, &cb) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   printf("canonical form (%lu distinct quads):\n%s", (unsigned long)ca.quads,
          ca.nquads);
@@ -107,7 +108,7 @@ int main(void) {
       mb_len != 34 || secret[0] != 0x80 || secret[1] != 0x26 ||
       ds_ed25519_public_key(secret + 2, public_key) != DS_OK ||
       ds_lds_ed25519_multikey(public_key, multikey) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   printf("verification method: did:key:%s#%s\n", multikey, multikey);
   printf("the specification's public key: %s\n",
@@ -125,7 +126,7 @@ int main(void) {
   mb_len = sizeof(proof_value) - 1;
   if (ds_lds_sign_data(data, 64, &suite, sig, &sig_len) != DS_OK ||
       ds_lds_multibase_encode(sig, sig_len, proof_value, &mb_len) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   printf("the specification's proofValue: %s\n",
          strcmp(proof_value, w3c_proof_value) == 0 ? "yes" : "NO");
@@ -136,12 +137,12 @@ int main(void) {
   if (ds_lds_hash_data(&a, &p, NULL, NULL, data, &len) != DS_OK ||
       ds_lds_sign_data(data, len, &suite, sig, &sig_len) != DS_OK ||
       ds_lds_multibase_encode(sig, sig_len, proof_value, &mb_len) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   show_hex("hash data", data, len);
   printf("proofValue %s\n", proof_value);
   if (ds_lds_hash_data(&b, &p, NULL, NULL, data, &len) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   printf("verifies over the relabelled copy: %s\n",
          ds_lds_verify_data(data, len, &suite, sig, sig_len) == DS_OK ? "yes"
@@ -155,7 +156,7 @@ int main(void) {
     memcpy(strstr(tampered, "\"Bob\""), "\"Rob\"", 5);
     if (!load(&c, tampered) ||
         ds_lds_hash_data(&c, &p, NULL, NULL, data, &len) != DS_OK) {
-      return 1;
+      return EXIT_FAILURE;
     }
     printf("verifies after Bob became Rob: %s\n",
            ds_lds_verify_data(data, len, &suite, sig, sig_len) == DS_OK
@@ -194,5 +195,5 @@ int main(void) {
   ds_rdf_dataset_destroy(&a);
   ds_rdf_dataset_destroy(&b);
   ds_rdf_dataset_destroy(&p);
-  return ok ? 0 : 1;
+  return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

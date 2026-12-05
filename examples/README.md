@@ -73,3 +73,8 @@ for its arguments. The other examples run without command-line arguments.
 | [string_map](string_map.c) | [succinct_structures](succinct_structures.c) | [succinct_trees](succinct_trees.c) |
 | [text_editing](text_editing.c) | [text_index](text_index.c) | [versioned_routes](versioned_routes.c) |
 | [word_sets](word_sets.c) | [worst_case_heap](worst_case_heap.c) |  |
+
+- [allocation_errors.c](allocation_errors.c): carry a container allocation failure
+  into an owned Result, then handle it at the application boundary.
+- [search_outcomes.c](search_outcomes.c): distinguish complete matching, callback
+  termination and scratch allocation failure.

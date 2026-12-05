@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <dsa.h>
 #include <stdio.h>
 
@@ -13,11 +14,11 @@ int main(void) {
 
   message = (char *)ds_context_alloc(&context, 16U);
   if (message == NULL) {
-    return 1;
+    return EXIT_FAILURE;
   }
   message[0] = 'd';
   message[1] = 's';
   message[2] = '\0';
   printf("%s arena-used=%lu\n", message, (unsigned long)ds_arena_used(&arena));
-  return 0;
+  return EXIT_SUCCESS;
 }

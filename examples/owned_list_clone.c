@@ -47,7 +47,7 @@ int main(void) {
   ds_status_t st;
   if (source == NULL) {
     fputs("Could not allocate the source list.\n", stderr);
-    return 1;
+    return EXIT_FAILURE;
   }
   a.name = first;
   b.name = second;
@@ -59,11 +59,11 @@ int main(void) {
   if (st != DS_OK) {
     fprintf(stderr, "Cloning failed (%d); completed clones were released.\n",
             (int)st);
-    return 1;
+    return EXIT_FAILURE;
   }
   for (node = copy->head; node != copy->nil; node = node->next) {
     printf("Owned clone: %s\n", item_of(node)->name);
   }
   ds_list_destroy(copy, release_item);
-  return 0;
+  return EXIT_SUCCESS;
 }

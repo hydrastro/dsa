@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * Links of a network fail one by one. A deletions-only minimum spanning
  * forest keeps the cheapest backbone and names the link that replaces
@@ -40,7 +41,7 @@ int main(void) {
     }
   }
   if (ds_dmsf_init(&g, NODES, u, v, w, m, NULL) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   printf("%lu links, backbone of %lu links costs %.0f\n", (unsigned long)m,
          (unsigned long)ds_dmsf_forest_edges(&g), ds_dmsf_weight(&g));
@@ -71,7 +72,7 @@ int main(void) {
   }
   if (ds_topology_tree_init(&t, 16, sizeof(long), delay, add, NULL, NULL) !=
       DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   for (i = 1; i < 16; i++) {
     (void)ds_topology_tree_link(&t, i, (i - 1) / 2);
@@ -85,5 +86,5 @@ int main(void) {
          "-> 1 -> 3 -> 8 delays %ld; the update rebuilt %lu clusters\n",
          sum, (unsigned long)ds_topology_tree_work(&t));
   ds_topology_tree_destroy(&t);
-  return 0;
+  return EXIT_SUCCESS;
 }

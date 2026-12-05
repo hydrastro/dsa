@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* A module defines its diagnostic vocabulary without a central registry. */
 #include <dsa.h>
 #include <stdio.h>
@@ -37,7 +38,7 @@ int main(void) {
   st = ds_diagnostics_init_buffer(&log, records, slots, 2,
                                   DS_DIAGNOSTICS_TRUNCATE, &context);
   if (st != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   st = captcha_expired_add(&log, &values);
   if (st == DS_OK) {
@@ -81,5 +82,5 @@ done:
   ds_diagnostics_destroy(&filtered);
   ds_diagnostics_destroy(&log);
   ds_arena_reset(&arena);
-  return rc;
+  return rc == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

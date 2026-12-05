@@ -58,5 +58,5 @@ int main(void) {
 
   /* nothing left to own, but pass the callback anyway for good habits */
   ds_heap_destroy(heap, free_job);
-  return 0;
+  return EXIT_SUCCESS;
 }

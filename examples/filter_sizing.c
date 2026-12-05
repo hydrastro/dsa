@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* Measure candidate rates for one documented workload. Rates are statistical
  * estimates, not guarantees for arbitrary or adversarial keys. Candidates
  * from either structure still need verification against the source records. */
@@ -27,7 +28,7 @@ int main(void) {
         ds_bloom_filter_create(inserted, targets[j], NULL);
     size_t positives = 0;
     if (filter == NULL) {
-      return 1;
+      return EXIT_FAILURE;
     }
     for (i = 0; i < inserted; i++) {
       sprintf(key, "present:%lu", (unsigned long)i);
@@ -50,7 +51,7 @@ int main(void) {
 
   st = ds_signature_file_init(&signatures, 128, 4, NULL, NULL, NULL);
   if (st != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   for (i = 0; i < records; i++) {
     char storage[8][64];
@@ -92,5 +93,5 @@ cleanup:
   if (st != DS_OK) {
     fprintf(stderr, "signature operation failed: %d\n", (int)st);
   }
-  return st == DS_OK ? 0 : 1;
+  return st == DS_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

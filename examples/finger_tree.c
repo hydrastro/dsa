@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <dsa.h>
 #include <stdio.h>
 
@@ -78,5 +79,5 @@ int main(void) {
   ds_ftree_release(&left);
   ds_ftree_release(&right);
   ds_ftree_release(&seq);
-  return 0;
+  return EXIT_SUCCESS;
 }

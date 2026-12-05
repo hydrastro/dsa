@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * Fully dynamic connectivity: a ring network loses and regains links,
  * and connectivity is answered after every change without recomputing
@@ -18,7 +19,7 @@ int main(void) {
   ds_dynconn_t g;
   size_t i;
   if (ds_dc_init(&g, 10, NULL) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   for (i = 0; i < 10; i++) {
     (void)ds_dc_insert(&g, i, (i + 1) % 10); /* a ring */
@@ -40,5 +41,5 @@ int main(void) {
          (unsigned long)ds_dc_component_size(&g, 0), g.promotions,
          g.replacements);
   ds_dc_destroy(&g);
-  return 0;
+  return EXIT_SUCCESS;
 }

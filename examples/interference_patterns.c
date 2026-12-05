@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* Small classical amplitude simulations, with explicit storage/shot limits. */
 #include <dsaa.h>
 #include <stdio.h>
@@ -76,5 +77,5 @@ done:
   if (st != DS_OK) {
     fprintf(stderr, "interference: %s\n", ds_status_name(st));
   }
-  return st == DS_OK ? 0 : 1;
+  return st == DS_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

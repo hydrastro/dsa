@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* Catalog import/export, exact-decimal plural selection and formatting policy.
  * Usage: localized_catalog [output.tsv] */
 #include <dsa.h>
@@ -64,7 +65,7 @@ int main(int argc, char **argv) {
   config.map = ds_map_swiss_ops();
   st = ds_i18n_init(&catalog, &config);
   if (st != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   st = ds_i18n_catalog_load_memory(&catalog, DS_I18N_CATALOG_TSV, NULL, NULL,
                                    base, sizeof(base) - 1, NULL, &loaded);
@@ -176,5 +177,5 @@ done:
   if (st != DS_OK) {
     fprintf(stderr, "catalog: %s\n", ds_status_name(st));
   }
-  return st == DS_OK ? 0 : 1;
+  return st == DS_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

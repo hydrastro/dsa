@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* Require an exact integer matching and inspect the solver's mode. */
 #include <dsa/algorithms/weighted_matching.h>
 #include <stdio.h>
@@ -18,7 +19,7 @@ int main(void) {
                                          &options, &mode, NULL);
   if (st != DS_OK) {
     fprintf(stderr, "No exact matching was returned (status %d).\n", (int)st);
-    return 1;
+    return EXIT_FAILURE;
   }
   printf("Mode: %s; total cost: %.0f\n",
          mode == DS_WMATCH_MODE_INTEGER ? "integer" : "floating", total);
@@ -27,5 +28,5 @@ int main(void) {
       printf("  pair %lu, %lu\n", (unsigned long)i, (unsigned long)mate[i]);
     }
   }
-  return 0;
+  return EXIT_SUCCESS;
 }

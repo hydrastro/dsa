@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* Branch a map-backed inventory, resolve edits by key, archive and reopen it.
  * Usage: history_catalog OUTPUT.history (replaces this example's archive). */
 #include <dsa/structures/history_adapters.h>
@@ -185,7 +186,7 @@ int main(int argc, char **argv) {
   size_t merged = 0;
   if (argc != 2) {
     fprintf(stderr, "usage: %s OUTPUT.history\n", argv[0]);
-    return 1;
+    return EXIT_FAILURE;
   }
   memset(&ops, 0, sizeof(ops));
   memset(&archive, 0, sizeof(archive));
@@ -271,5 +272,5 @@ done:
   if (st != DS_OK) {
     fprintf(stderr, "%s\n", ds_status_name(st));
   }
-  return st == DS_OK ? 0 : 1;
+  return st == DS_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

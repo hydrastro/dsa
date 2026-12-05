@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * One text indexed three ways: an FM-index whose rank structure over the
  * BWT is chosen at build time. The answers are the same; the space and
@@ -41,7 +42,7 @@ int main(void) {
     cfg.sa_sample = 8; /* a sampled suffix array entry every 8 rows */
     if (ds_fm_index_build(&fm, (const unsigned char *)text, strlen(text),
                           &cfg) != DS_OK) {
-      return 1;
+      return EXIT_FAILURE;
     }
     printf("%-22s %6lu bytes for %lu text bytes\n", name[k],
            (unsigned long)ds_fm_index_bytes(&fm), (unsigned long)fm.n);
@@ -62,5 +63,5 @@ int main(void) {
     }
     ds_fm_index_destroy(&fm);
   }
-  return 0;
+  return EXIT_SUCCESS;
 }

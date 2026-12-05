@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* Ordered split/join, noncommutative summaries and a movable text timeline. */
 #include <dsa.h>
 #include <stdio.h>
@@ -231,5 +232,5 @@ done:
   if (st != DS_OK) {
     fprintf(stderr, "ranges: %s\n", ds_status_name(st));
   }
-  return st == DS_OK ? 0 : 1;
+  return st == DS_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <dsa.h>
 #include <stdio.h>
 #include <string.h>
@@ -28,5 +29,5 @@ int main(void) {
   }
 
   ds_hash_table_destroy(table);
-  return 0;
+  return EXIT_SUCCESS;
 }

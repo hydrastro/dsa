@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * A fusion tree holds the start of every allocated address block of a
  * 32-bit address space; floor finds the block containing an address,
@@ -32,7 +33,7 @@ int main(void) {
   bool valid = false;
   const ds_fusion_node_t *x;
   if (ds_fusion_init(&t, sizeof(block_t), NULL) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   for (i = 0; i < 5000; i++) { /* blocks of 256 to 4096 addresses */
     unsigned long len = 256ul << (i * 7 % 5);
@@ -74,5 +75,5 @@ int main(void) {
   printf("\n  packed word %lx; query %08lx ranks %lu\n", x->packed, addr,
          (unsigned long)ds_fusion_node_rank(x, addr, &equal));
   ds_fusion_destroy(&t);
-  return valid ? 0 : 1;
+  return valid ? EXIT_SUCCESS : EXIT_FAILURE;
 }

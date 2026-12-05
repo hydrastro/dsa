@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* Byte-string keys include empty strings, NUL bytes and long shared paths.
  * Values here are borrowed integer objects; each map owns its key copies. */
 #include <dsa.h>
@@ -91,5 +92,5 @@ cleanup:
   if (hamt != NULL) {
     ds_hamt_destroy(hamt, NULL);
   }
-  return result;
+  return result == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

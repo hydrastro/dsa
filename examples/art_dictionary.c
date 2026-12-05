@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * Adaptive radix tree (ART) as a string-keyed map to integer values.
  *
@@ -58,5 +59,5 @@ int main(void) {
   ds_art_walk(art, print_entry, NULL);
 
   ds_art_destroy(art, NULL);
-  return 0;
+  return EXIT_SUCCESS;
 }

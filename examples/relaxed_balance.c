@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * Chromatic trees: red-black trees whose rebalancing can wait. A batch of
  * sorted keys goes in with rebalancing deferred (no rotations at all, so
@@ -34,7 +35,7 @@ int main(void) {
   size_t slice = 0;
   int i;
   if (ds_chromatic_init(&t, sizeof(long), cmp_long, NULL, NULL) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   (void)ds_chromatic_set_deferred(&t, true);
   for (k = 0; k < 10000; k++) {
@@ -65,5 +66,5 @@ int main(void) {
   }
   printf("\n");
   ds_chromatic_destroy(&t);
-  return 0;
+  return EXIT_SUCCESS;
 }

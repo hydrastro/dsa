@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* The same event scheduler uses either heap through the priority-queue
  * capability. Handles survive priority changes and unrelated insertions. */
 #include <dsa.h>
@@ -68,5 +69,5 @@ int main(void) {
   if (st != DS_OK) {
     fprintf(stderr, "scheduler failed: %d\n", (int)st);
   }
-  return st == DS_OK ? 0 : 1;
+  return st == DS_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <dsa.h>
 #include <dsaa.h>
 #include <math.h>
@@ -21,7 +22,7 @@ int main(void) {
   size_t i;
 
   if (ds_adj_matrix_init(&m, N, false, NULL) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   (void)ds_adj_matrix_set(&m, 0, 1, 7.0);
   (void)ds_adj_matrix_set(&m, 0, 2, 9.0);
@@ -39,7 +40,7 @@ int main(void) {
   ds_gview_from_adj_matrix(&m, &view);
   if (ds_gview_dijkstra(&view, 0, dist, parent, NULL) != DS_OK) {
     ds_adj_matrix_destroy(&m);
-    return 1;
+    return EXIT_FAILURE;
   }
   len = ds_gview_path(parent, 4, path, N);
   printf("0 -> 4: distance %.0f via", dist[4]);
@@ -55,10 +56,10 @@ int main(void) {
     if (dense[i] > dist[i] || dense[i] < dist[i]) {
       printf("mismatch at %lu\n", (unsigned long)i);
       ds_adj_matrix_destroy(&m);
-      return 1;
+      return EXIT_FAILURE;
     }
   }
   printf("Floyd-Warshall agrees on all %d distances\n", N);
   ds_adj_matrix_destroy(&m);
-  return 0;
+  return EXIT_SUCCESS;
 }

@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* Exact recurrences and congruences at the machine-word boundary. */
 #include <dsaa.h>
 #include <limits.h>
@@ -33,5 +34,5 @@ done:
   if (st != DS_OK) {
     fprintf(stderr, "recurrences: %s\n", ds_status_name(st));
   }
-  return st == DS_OK ? 0 : 1;
+  return st == DS_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

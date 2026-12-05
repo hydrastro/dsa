@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* One set of records, two independent intrusive indexes, context allocation,
  * checked edits, cloned snapshots and callback-local state. */
 #include <dsa.h>
@@ -155,5 +156,5 @@ int main(void) {
   if (st != DS_OK) {
     fprintf(stderr, "indexes: %s\n", ds_status_name(st));
   }
-  return st == DS_OK ? 0 : 1;
+  return st == DS_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

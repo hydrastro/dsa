@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * Nearest-site regions: a Voronoi diagram from the Delaunay triangulation.
  *
@@ -31,7 +32,7 @@ int main(void) {
   double total = 0.0;
   size_t s;
   if (ds_voronoi_build(&vd, sites, n, NULL) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   printf("%lu sites, %lu Voronoi vertices, %lu edges\n", (unsigned long)n,
          (unsigned long)vd.vertices, (unsigned long)vd.edges);
@@ -54,5 +55,5 @@ int main(void) {
   }
   printf("total %.2f of %.2f\n", total, (box[2] - box[0]) * (box[3] - box[1]));
   ds_voronoi_destroy(&vd);
-  return 0;
+  return EXIT_SUCCESS;
 }

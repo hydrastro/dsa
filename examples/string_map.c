@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <dsa.h>
 #include <stdio.h>
 
@@ -11,5 +12,5 @@ int main(void) {
     printf("%s\n", (char *)value);
   }
   ds_string_map_destroy(map);
-  return 0;
+  return EXIT_SUCCESS;
 }

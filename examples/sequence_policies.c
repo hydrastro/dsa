@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* Lazy sequence editing, randomized ordered catalogs, and visibility rays. */
 #include <dsa.h>
 #include <dsa/algorithms/visibility.h>
@@ -169,5 +170,5 @@ done:
   if (st != DS_OK) {
     fprintf(stderr, "sequence policies: %s\n", ds_status_name(st));
   }
-  return st == DS_OK ? 0 : 1;
+  return st == DS_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

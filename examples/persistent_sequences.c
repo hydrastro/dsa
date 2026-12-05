@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * RRB vectors as an editable, versioned text buffer: every edit (insert,
  * remove, cut and paste by slice and concat) is O(log n) and makes a new
@@ -27,7 +28,7 @@ int main(void) {
   ds_rrb_config_init(&c, sizeof(char));
   c.bits = 2; /* branching 4: a deep tree even for a short text */
   if (ds_rrb_init(&v1, &c) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   for (i = 0; text[i] != '\0'; i++) {
     (void)ds_rrb_push_back(&v1, &text[i], &v1);
@@ -58,5 +59,5 @@ int main(void) {
   ds_rrb_release(&head);
   ds_rrb_release(&tail);
   ds_rrb_release(&v4);
-  return 0;
+  return EXIT_SUCCESS;
 }

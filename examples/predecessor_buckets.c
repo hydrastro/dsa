@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * A Y-fast trie with two bucket representations.
  *
@@ -40,9 +41,9 @@ int main(void) {
   ds_yfast_t b;
   if (fill(&a, ds_ordered_array_ops(), "sorted arrays") != 0 ||
       fill(&b, ds_ordered_treap_ops(), "treaps") != 0) {
-    return 1;
+    return EXIT_FAILURE;
   }
   ds_yfast_destroy(&a);
   ds_yfast_destroy(&b);
-  return 0;
+  return EXIT_SUCCESS;
 }

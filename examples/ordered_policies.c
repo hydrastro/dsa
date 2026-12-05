@@ -364,19 +364,19 @@ done:
 }
 int main(void) {
   if (show_splay_tree() != 0) {
-    return 1;
+    return EXIT_FAILURE;
   }
   if (show_skip_list() != 0) {
-    return 1;
+    return EXIT_FAILURE;
   }
   if (show_bplus_tree() != 0) {
-    return 1;
+    return EXIT_FAILURE;
   }
   if (show_ost() != 0) {
-    return 1;
+    return EXIT_FAILURE;
   }
   if (show_pairing_heap() != 0) {
-    return 1;
+    return EXIT_FAILURE;
   }
-  return 0;
+  return EXIT_SUCCESS;
 }

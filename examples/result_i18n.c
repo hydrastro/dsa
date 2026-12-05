@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* Immutable Result pipelines, owned diagnostic arguments, and translation
  * at the presentation boundary, without changing the process locale. */
 #include <dsa.h>
@@ -180,5 +181,5 @@ cleanup:
   ds_result_destroy(&doubled);
   ds_result_destroy(&accepted);
   ds_result_destroy(&null_error);
-  return result;
+  return result == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

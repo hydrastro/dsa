@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* Competing shipments share road capacity. Model construction is separate
  * from solver choice, and each returned plan is validated before publication.
  */
@@ -96,8 +97,8 @@ int main(void) {
   if (st != DS_OK) {
     goto fail;
   }
-  return 0;
+  return EXIT_SUCCESS;
 fail:
   fprintf(stderr, "Routing failed: %s\n", ds_status_name(st));
-  return 1;
+  return EXIT_FAILURE;
 }

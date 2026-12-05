@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * Top trees: a road network that is a tree of towns, rewired over time.
  * A path cluster keeps the route's length in towns, its total and largest
@@ -90,7 +91,7 @@ int main(void) {
   ops.to_point = on_to_point;
   ops.rake = on_rake; /* sums and maxima need no reverse */
   if (ds_top_tree_init(&t, 8, &ops, pop, NULL) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   /* Ash - Birch - Cedar - Dale, Birch - Elm - Fir, Elm - Gorse */
   (void)ds_top_link(&t, 0, 1);
@@ -120,5 +121,5 @@ int main(void) {
     printf("  first town of 4000+ from Ash to Gorse: %s\n", names[town]);
   }
   ds_top_tree_destroy(&t);
-  return 0;
+  return EXIT_SUCCESS;
 }

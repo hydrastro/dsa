@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * One collection indexed at three granularities.
  *
@@ -65,7 +66,7 @@ int main(void) {
   term(&q[1], "dog");
 
   if (build(&idx, DS_INVIDX_DOCUMENT) != 0) {
-    return 1;
+    return EXIT_FAILURE;
   }
   printf("document index: %lu terms, %lu posting bytes\n",
          (unsigned long)ds_invidx_terms(&idx),
@@ -81,7 +82,7 @@ int main(void) {
   ds_invidx_destroy(&idx);
 
   if (build(&idx, DS_INVIDX_POSITIONAL) != 0) {
-    return 1;
+    return EXIT_FAILURE;
   }
   printf("positional index: %lu posting bytes\n",
          (unsigned long)ds_invidx_postings_bytes(&idx));
@@ -94,7 +95,7 @@ int main(void) {
   ds_invidx_destroy(&idx);
 
   if (build(&idx, DS_INVIDX_BLOCK) != 0) {
-    return 1;
+    return EXIT_FAILURE;
   }
   printf("block index (2 documents per block): %lu posting bytes\n",
          (unsigned long)ds_invidx_postings_bytes(&idx));
@@ -104,5 +105,5 @@ int main(void) {
     ds_invidx_result_free(&idx, &r);
   }
   ds_invidx_destroy(&idx);
-  return 0;
+  return EXIT_SUCCESS;
 }

@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <dsa.h>
 #include <stdio.h>
 #include <string.h>
@@ -22,17 +23,17 @@ int main(void) {
   ds_status_t st;
 
   if (ds_page_store_memory(&store, 512, NULL) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   if (ds_pager_init_policy(&pager, &store, 8, ds_map_swiss_ops(),
                            ds_replacement_sieve(), NULL) != DS_OK) {
     ds_page_store_close(&store);
-    return 1;
+    return EXIT_FAILURE;
   }
   if (ds_pbtree_open(&tree, &pager, sizeof(double)) != DS_OK) {
     ds_pager_discard(&pager);
     ds_page_store_close(&store);
-    return 1;
+    return EXIT_FAILURE;
   }
   /* 500 keys on 8 frames: the pool evicts and writes back as it goes */
   for (key = 0; key < 500; key++) {
@@ -40,7 +41,7 @@ int main(void) {
     st = ds_pbtree_put(&tree, key * 7 % 500, &value);
     if (st != DS_OK) {
       printf("put failed: %d\n", (int)st);
-      return 1;
+      return EXIT_FAILURE;
     }
   }
   value = -1.0;
@@ -69,8 +70,8 @@ int main(void) {
   if (ds_pbtree_sync(&tree) != DS_OK || ds_pager_close(&pager) != DS_OK) {
     ds_pager_discard(&pager);
     ds_page_store_close(&store);
-    return 1;
+    return EXIT_FAILURE;
   }
   ds_page_store_close(&store);
-  return 0;
+  return EXIT_SUCCESS;
 }

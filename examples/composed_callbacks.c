@@ -218,5 +218,5 @@ done:
   (void)ds_trie_destroy_with(trie_copy, release_payload, &policy);
   ds_trie_destroy(trie);
   printf("Payload cleanup calls: %lu\n", (unsigned long)policy.released);
-  return rc;
+  return rc == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

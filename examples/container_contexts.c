@@ -242,7 +242,7 @@ int main(void) {
          (unsigned long)owner.allocations, (unsigned long)owner.releases);
   if (st != DS_OK) {
     fprintf(stderr, "Container operation failed: %s\n", ds_status_name(st));
-    return 1;
+    return EXIT_FAILURE;
   }
   return owner.allocations != owner.releases;
 }

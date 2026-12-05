@@ -71,7 +71,7 @@ int main(void) {
   if (ds_pram_list_rank_on(&ex, next_of, N, rank_a, &rounds_a, NULL) !=
           DS_OK ||
       ds_pram_list_rank(next_of, N, rank_b, &rounds_b, NULL) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   for (i = 0; i < N; i++) {
     if (rank_a[i] != rank_b[i] || rank_a[perm[i]] != N - 1 - i) {
@@ -83,7 +83,7 @@ int main(void) {
          (unsigned long)mismatches);
   if (ds_pram_list_contract_rank_on(&ex, next_of, N, rank_a, 7, &rounds_a,
                                     NULL) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   for (i = 0; i < N; i++) {
     if (rank_a[i] != rank_b[i]) {
@@ -94,5 +94,5 @@ int main(void) {
          (unsigned long)rounds_a, (unsigned long)mismatches);
   printf("the executor ran %lu parallel steps of %lu tasks in all\n", s.steps,
          s.tasks);
-  return mismatches == 0 ? 0 : 1;
+  return mismatches == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

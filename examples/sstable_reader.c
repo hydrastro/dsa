@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* Write an immutable catalog, then query it through a bounded read callback.
  * Usage: sstable_reader OUTPUT.sst (replaces this example's output file). */
 #include <dsa/structures/sstable.h>
@@ -40,14 +41,14 @@ int main(int argc, char **argv) {
   char key[32], item[64];
   if (argc != 2) {
     fprintf(stderr, "usage: %s OUTPUT.sst\n", argv[0]);
-    return 1;
+    return EXIT_FAILURE;
   }
   memset(&table, 0, sizeof(table));
   memset(&it, 0, sizeof(it));
   memset(&file, 0, sizeof(file));
   st = ds_sstable_builder_init(&builder, 256, 4, 10, NULL);
   if (st != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   for (i = 0; i < 120 && st == DS_OK; i++) {
     sprintf(key, "book/%04lu", (unsigned long)i);
@@ -117,5 +118,5 @@ done:
   if (st != DS_OK) {
     fprintf(stderr, "%s\n", ds_status_name(st));
   }
-  return st == DS_OK ? 0 : 1;
+  return st == DS_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * Planarity: the cube graph is tested, embedded (its faces listed) and
  * drawn on an integer grid with straight edges; adding two diagonals
@@ -61,7 +62,7 @@ int main(void) {
   }
   make_view(8, u, v, m, off, tg, &csr, &g);
   if (ds_planarity_test(&g, &planar, &e, NULL) != DS_OK || !planar) {
-    return 1;
+    return EXIT_FAILURE;
   }
   (void)ds_planar_embedding_check(&e, &valid);
   ds_planar_faces(&e, face, &faces);
@@ -143,5 +144,5 @@ int main(void) {
     }
     printf("\n");
   }
-  return 0;
+  return EXIT_SUCCESS;
 }

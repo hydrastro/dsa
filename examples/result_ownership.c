@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* Owned subviews, immutable log sharing, and recoverable allocation failure.
  */
 #include <dsa.h>
@@ -131,5 +132,5 @@ done:
   ds_diagnostics_destroy(&diagnostics);
   ds_debug_allocator_get_stats(&debug, &stats);
   printf("Live owned bytes: %lu\n", (unsigned long)stats.bytes_live);
-  return exit_code != 0 || stats.bytes_live != 0;
+  return (exit_code != 0 || stats.bytes_live != 0) ? EXIT_FAILURE : EXIT_SUCCESS;
 }

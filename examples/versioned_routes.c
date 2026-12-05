@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* The same persistent routing workflow with byte edges and compressed labels.
  */
 #include <dsa/structures/persistent_trie.h>
@@ -149,5 +150,5 @@ int main(void) {
   if (st != DS_OK) {
     fprintf(stderr, "%s\n", ds_status_name(st));
   }
-  return st == DS_OK ? 0 : 1;
+  return st == DS_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

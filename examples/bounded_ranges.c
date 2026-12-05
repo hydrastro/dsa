@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <dsa.h>
 #include <limits.h>
 #include <stdio.h>
@@ -128,7 +129,7 @@ done:
   }
   if (st != DS_OK) {
     fprintf(stderr, "Range operation failed: %s\n", ds_status_name(st));
-    return 1;
+    return EXIT_FAILURE;
   }
-  return 0;
+  return EXIT_SUCCESS;
 }

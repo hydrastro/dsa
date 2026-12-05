@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* Normalize text with all string and Unicode scratch storage in one arena. */
 #include <dsad.h>
 #include <stdio.h>
@@ -13,7 +14,7 @@ int main(void) {
   ds_context_init(&context);
   ds_context_use_arena(&context, &arena);
   if (ds_str_create_context(&context, &text) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   /* Decomposed e + acute accent becomes the composed UTF-8 character. */
   if (ds_str_assign_ex(text, "Cafe\314\201", 6) != DS_OK) {
@@ -33,5 +34,5 @@ done:
   ds_str_destroy(text);
   /* Release every arena-backed object before resetting the arena. */
   ds_arena_reset(&arena);
-  return result;
+  return result == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

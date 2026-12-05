@@ -31,7 +31,7 @@ int main(void) {
   ds_fm_index_t fm;
   ds_fm_config_t config;
   if (text == NULL || sa == NULL || lcp == NULL) {
-    return 1;
+    return EXIT_FAILURE;
   }
   for (i = 0; i < VERSION; i++) { /* version 0 at random */
     seed = seed * 1103515245ul + 12345ul;
@@ -44,11 +44,11 @@ int main(void) {
                                       : text[i - VERSION];
   }
   if (ds_rindex_build(&ri, text, n, NULL, NULL) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   ds_fm_config_init(&config);
   if (ds_fm_index_build(&fm, text, n, &config) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   runs = ds_rindex_runs(&ri);
   printf("%d versions, %lu bytes: %lu BWT runs (n/r = %.0f)\n", VERSIONS,
@@ -80,5 +80,5 @@ int main(void) {
   free(text);
   free(sa);
   free(lcp);
-  return 0;
+  return EXIT_SUCCESS;
 }

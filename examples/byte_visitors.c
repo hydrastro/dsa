@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* Nullable values and stoppable visitors, with caller-owned policy data. */
 #include <dsa/structures/aho_corasick.h>
 #include <dsa/structures/art.h>
@@ -92,5 +93,5 @@ done:
     ds_disjoint_set_destroy(set);
   }
   printf("Value cleanup callbacks: %lu\n", (unsigned long)released);
-  return rc;
+  return rc == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

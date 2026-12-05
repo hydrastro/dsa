@@ -49,11 +49,11 @@ int main(void) {
   ds_lsm_t kv;
   int cut, k, lost = 0, kept = 0, ok = 1;
   if (ds_page_store_memory(&platter, PAGE, NULL) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   if (ds_page_store_fault(&store, &platter, NULL, NULL, NULL) != DS_OK) {
     ds_page_store_close(&platter);
-    return 1;
+    return EXIT_FAILURE;
   }
   ds_lsm_config_init(&cfg);
   cfg.store = &store;
@@ -66,7 +66,7 @@ int main(void) {
     int op;
     if (ds_lsm_init(&kv, &cfg) != DS_OK) {
       printf("the store could not be opened\n");
-      return 1;
+      return EXIT_FAILURE;
     }
     /* every key holds its last synced value, or a later one */
     for (k = 0; k < KEYS; k++) {
@@ -105,14 +105,14 @@ int main(void) {
       sprintf(key, "key%03d", k);
       if (next() % 5 == 0) {
         if (ds_lsm_delete(&kv, key, strlen(key)) != DS_OK) {
-          return 1;
+          return EXIT_FAILURE;
         }
         record(k, -1);
       } else {
         long v = (long)(next() % 100000);
         sprintf(val, "%ld", v);
         if (ds_lsm_put(&kv, key, strlen(key), val, strlen(val)) != DS_OK) {
-          return 1;
+          return EXIT_FAILURE;
         }
         record(k, v);
       }
@@ -132,5 +132,5 @@ int main(void) {
          ds_page_store_count(&platter), PAGE);
   ds_page_store_close(&store);
   ds_page_store_close(&platter);
-  return ok ? 0 : 1;
+  return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

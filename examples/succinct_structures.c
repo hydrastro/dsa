@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * Succinct / bit structures: bitset, rank/select bitvector, and wavelet tree.
  *
@@ -73,5 +74,5 @@ int main(void) {
   bitset_demo();
   bitvector_demo();
   wavelet_demo();
-  return 0;
+  return EXIT_SUCCESS;
 }

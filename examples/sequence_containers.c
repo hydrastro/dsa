@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * Sequence containers: stack (LIFO), queue (FIFO), and deque (double-ended).
  *
@@ -77,5 +78,5 @@ int main(void) {
   ds_stack_destroy(stack, NULL);
   ds_queue_destroy(queue, NULL);
   ds_deque_destroy(deque, NULL);
-  return 0;
+  return EXIT_SUCCESS;
 }

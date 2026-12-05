@@ -53,12 +53,12 @@ int main(void) {
 
   if (ds_pvec_config_from_schema(&cfg, &schema) != DS_OK ||
       ds_pvec_init(&v1, &cfg) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   for (i = 0; i < 4; i++) {
     /* the vector clones the borrowed string it is given */
     if (ds_pvec_push_back(&v1, &words[i], &v1) != DS_OK) {
-      return 1;
+      return EXIT_FAILURE;
     }
   }
   printf("after 4 pushes: %ld live clones\n", live);
@@ -67,7 +67,7 @@ int main(void) {
   {
     const char *w = "BETA";
     if (ds_pvec_set(&v1, 1, &w, &v2) != DS_OK) {
-      return 1;
+      return EXIT_FAILURE;
     }
   }
   printf("v1[1] = %s, v2[1] = %s, %ld live clones\n",
@@ -84,5 +84,5 @@ int main(void) {
   printf("destroy without copy: %s\n",
          ds_schema_validate(&schema) == DS_ERR_INVALID ? "rejected"
                                                        : "accepted");
-  return 0;
+  return EXIT_SUCCESS;
 }

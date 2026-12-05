@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * Constrained Delaunay triangulation of a room with a wall: the outline
  * and the wall are constraint segments, so no triangle crosses them, and
@@ -21,12 +22,12 @@ int main(void) {
   size_t t;
   size_t constrained = 0;
   if (ds_delaunay_build(&dt, xy, n, NULL) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   printf("%lu points, %lu triangles\n", (unsigned long)n,
          (unsigned long)dt.triangles);
   if (ds_delaunay_constrain(&dt, xy, walls, 6, &inserted) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   for (t = 0; t < dt.triangles; t++) {
     unsigned k;
@@ -55,5 +56,5 @@ int main(void) {
                : "accepted?");
   }
   ds_delaunay_destroy(&dt);
-  return 0;
+  return EXIT_SUCCESS;
 }

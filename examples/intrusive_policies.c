@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* Three intrusive indexes share application records and a comparison policy.
  * Clones own separate records, allocated through the callback's user context.
  */
@@ -171,7 +172,7 @@ done:
   ds_rbt_destroy_with(redblack_copy, rbt_drop, &policy);
   if (st != DS_OK) {
     fprintf(stderr, "Index operation failed: %s\n", ds_status_name(st));
-    return 1;
+    return EXIT_FAILURE;
   }
-  return 0;
+  return EXIT_SUCCESS;
 }

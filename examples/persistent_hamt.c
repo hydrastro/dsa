@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <dsa.h>
 #include <stdio.h>
 #include <string.h>
@@ -52,5 +53,5 @@ int main(void) {
   ds_phamt_release(&v2);
   ds_phamt_release(&v1);
   ds_phamt_release(&v0);
-  return 0;
+  return EXIT_SUCCESS;
 }

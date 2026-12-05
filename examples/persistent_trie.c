@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <dsa.h>
 #include <stdio.h>
 
@@ -21,5 +22,5 @@ int main(void) {
 
   ds_ptrie_version_release(trie, v1);
   ds_ptrie_destroy(trie);
-  return 0;
+  return EXIT_SUCCESS;
 }

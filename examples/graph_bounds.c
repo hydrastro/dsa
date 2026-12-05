@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * Semidefinite programs as bounds for hard graph problems. Lovasz's theta
  * lies between the independence number and the clique cover number, and
@@ -98,7 +99,7 @@ int main(void) {
   }
   if (ds_sdp_maxcut(12, u, v, w, m, 2024, 64, side, &cut, &bound, NULL) !=
       DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   for (s = 0; s < (1ul << 12); s++) {
     double c = 0.0;
@@ -117,7 +118,7 @@ int main(void) {
 
   if (ds_sdp_parse_sdpa(&p, example, NULL) != DS_OK ||
       ds_sdp_solve(&p, NULL, &sol) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   printf("SDPA example 1: %s after %lu iterations, max <C, X> = %.6f, "
          "min a^T y = %.6f at y = (%.4f, %.4f, %.4f)\n",
@@ -126,5 +127,5 @@ int main(void) {
          sol.dual_objective, sol.y[0], sol.y[1], sol.y[2]);
   ds_sdp_solution_destroy(&sol);
   ds_sdp_destroy(&p);
-  return 0;
+  return EXIT_SUCCESS;
 }

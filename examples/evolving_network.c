@@ -25,7 +25,7 @@ int main(void) {
   size_t nlive = 0, round, id, worst;
   unsigned long added = 0, removed = 0, mismatches = 0;
   if (ds_dyn_msf_init(&g, SITES, NULL) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   for (round = 0; round < ROUNDS; round++) {
     if (nlive < 3 * SITES && (nlive == 0 || next() % 100 < 65)) {
@@ -72,5 +72,5 @@ int main(void) {
          "mismatches with Kruskal\n",
          added, removed, g.rebuilds, mismatches);
   ds_dyn_msf_destroy(&g);
-  return mismatches == 0 ? 0 : 1;
+  return mismatches == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

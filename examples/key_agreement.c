@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * Two parties agree on a key and sign a message, with nothing but ds.
  *
@@ -48,14 +49,14 @@ int main(void) {
   /* the public keys travel; the secrets stay */
   if (ds_x25519_public_key(alice, alice_pub) != DS_OK ||
       ds_x25519_public_key(bob, bob_pub) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   show("Alice's public key", alice_pub, 32);
   show("Bob's public key", bob_pub, 32);
   /* each side combines its secret with the other's public key */
   if (ds_x25519(alice, bob_pub, s1) != DS_OK ||
       ds_x25519(bob, alice_pub, s2) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   show("shared secret", s1, 32);
   printf("both sides agree: %s; it is RFC 7748's: %s\n",
@@ -71,7 +72,7 @@ int main(void) {
   if (ds_ed25519_public_key(seed, sign_pub) != DS_OK ||
       ds_ed25519_sign(seed, sign_pub, statement, strlen(statement), sig) !=
           DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   show("signature", sig, 64);
   printf("the signature verifies: %s\n",
@@ -88,5 +89,5 @@ int main(void) {
              ? "VERIFIES"
              : "refused");
   ok &= ds_ed25519_verify(sign_pub, tampered, strlen(tampered), sig) != DS_OK;
-  return ok ? 0 : 1;
+  return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }

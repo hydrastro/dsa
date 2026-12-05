@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * Intrusive singly linked list.
  *
@@ -24,7 +25,7 @@ int main(void) {
 
   if (list == NULL) {
     fputs("Could not allocate the list.\n", stderr);
-    return 1;
+    return EXIT_FAILURE;
   }
 
   a.name = "compile";
@@ -49,5 +50,5 @@ int main(void) {
   /* destroy with a NULL callback: the list owns none of the element memory
    * here (the tasks are stack objects), so nothing is freed for us */
   ds_list_destroy(list, NULL);
-  return 0;
+  return EXIT_SUCCESS;
 }

@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <dsa.h>
 #include <stdio.h>
 
@@ -14,11 +15,11 @@ int main(void) {
   size_t i;
 
   if (DS_FAILED(ds_vec_init(&numbers, sizeof(int), NULL))) {
-    return 1;
+    return EXIT_FAILURE;
   }
   if (DS_FAILED(ds_vec_append(&numbers, values, 3))) {
     ds_vec_destroy(&numbers);
-    return 1;
+    return EXIT_FAILURE;
   }
 
   ds_vec_sort(&numbers, compare_ints, NULL);
@@ -27,5 +28,5 @@ int main(void) {
   }
 
   ds_vec_destroy(&numbers);
-  return 0;
+  return EXIT_SUCCESS;
 }

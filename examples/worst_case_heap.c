@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * A strict Fibonacci heap drives Dijkstra's algorithm on a weighted grid,
  * through the generic priority queue interface, and agrees with a binary
@@ -126,5 +127,5 @@ int main(void) {
          ds_sf_heap_check(&a) ? "hold" : "BROKEN");
   ds_sf_heap_destroy(&a);
   ds_sf_heap_destroy(&b);
-  return mismatches == 0 ? 0 : 1;
+  return mismatches == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }

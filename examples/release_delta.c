@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /* Reuse an indexed release as the base of streamed and owned update scripts.
  */
 #include <dsa/structures/suffix_array.h>
@@ -92,8 +93,8 @@ int main(void) {
   if (st != DS_OK) {
     goto fail;
   }
-  return 0;
+  return EXIT_SUCCESS;
 fail:
   fprintf(stderr, "Delta failed: %s\n", ds_status_name(st));
-  return 1;
+  return EXIT_FAILURE;
 }

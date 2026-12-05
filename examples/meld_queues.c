@@ -1,3 +1,4 @@
+#include <stdlib.h>
 /*
  * Melding priority queues: when nodes move and when items are copied.
  *
@@ -50,7 +51,7 @@ int main(void) {
           DS_OK ||
       ds_pq_init(&q, ds_pq_pairing_ops(), sizeof(int), ascending, NULL, &b) !=
           DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   for (i = 0; i < 5; i++) {
     x = 10 + i;
@@ -59,7 +60,7 @@ int main(void) {
     (void)ds_pq_push(&q, &x, i == 4 ? &h : NULL);
   }
   if (ds_pq_meld(&p, &q) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   x = 1; /* the handle from q still addresses 24, now inside p */
   (void)ds_pq_update(&p, h, &x);
@@ -72,7 +73,7 @@ int main(void) {
           DS_OK ||
       ds_pq_init(&q, ds_pq_pairing_ops(), sizeof(int), descending, NULL, &a) !=
           DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   for (i = 0; i < 5; i++) {
     x = 10 + i;
@@ -81,10 +82,10 @@ int main(void) {
     (void)ds_pq_push(&q, &x, NULL);
   }
   if (ds_pq_meld(&p, &q) != DS_OK) {
-    return 1;
+    return EXIT_FAILURE;
   }
   drain("copying meld into the ascending queue", &p);
   ds_pq_destroy(&p);
   ds_pq_destroy(&q);
-  return 0;
+  return EXIT_SUCCESS;
 }
