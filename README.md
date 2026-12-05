@@ -1,18 +1,19 @@
 # dsa
 
-A C library of data structures and algorithms, built around explicit memory
-ownership and configurable components.
+DSA is a library of data structures and algorithms in C. It includes everyday
+containers such as vectors and hash tables, along with trees, tries, graphs,
+text indexes, persistent containers and storage structures. There are algorithms
+for sorting, searching, strings, graphs, geometry and numerical work too. The
+[module catalog](docs/catalog.md) lists what is available.
 
-Use a vector or hash table on its own, or choose the pieces of a larger
-structure: the child store of a trie, the priority queue used by a graph
-algorithm, or the cache and storage backend behind a pager. Allocator contexts,
-comparison callbacks and ownership policies let the library work with your
-application's data and memory model.
+The idea is to give you control over how those pieces work together. You can
+choose a trie's child store, a graph algorithm's priority queue, or a pager's
+cache and storage backend. You can supply an allocator and decide how values
+are copied, borrowed and destroyed.
 
-The library covers containers, trees, tries, hashing, graphs, text indexes,
-persistent structures and storage, together with sorting, searching, string,
-graph, geometry and numerical algorithms. Browse the [module catalog](docs/catalog.md)
-for individual implementations.
+Error handling is part of that design. Ordinary operations use small status
+codes; Results, error objects and diagnostics provide more detail when you need
+it. Your application decides how to respond and how to present the information.
 
 ## Build and run
 
@@ -104,34 +105,79 @@ all modules link to the same `libdsa` library and use the `ds_` function and typ
 prefix. Including an umbrella does not force every object in the static archive
 into your executable.
 
-## Working with the APIs
+## Handling errors
 
-**Memory and ownership.** Containers document whether they copy, borrow or own
-values. Intrusive structures embed links in your records. Contexts and
-copy/destroy callbacks control allocation and lifetime; configurable components
-carry those choices into nested storage. Read [ownership](docs/ownership.md)
-and [mutation and lifetimes](docs/container-lifetimes.md) when sharing values
-between containers.
+Start with the return value. Many operations return `ds_status_t`, which
+separates a completed operation from an expected condition or a failure:
 
-**Interchangeable components.** Maps, ordered maps, priority queues, rank/select
-structures and storage backends expose interfaces for composition. Check their
-[component contracts](docs/contracts.md): choosing a backend also chooses its
-costs, allocation behavior and cursor guarantees.
+| Status | Meaning |
+|---|---|
+| `DS_OK` | The operation completed normally |
+| `DS_NOT_FOUND`, `DS_EMPTY`, `DS_EXISTS`, `DS_STOP` | A condition to handle according to the operation's contract |
+| Negative `DS_ERR_*` values | A failure, such as allocation failure, invalid input or an I/O error |
 
-**Statuses, Results and diagnostics.** Many operations return `ds_status_t`;
-check the documented outcome before using their output. `ds_result_t` provides
-an explicit success or error branch, payload ownership and an ordered diagnostic
-log for workflows that need them. Modules can define their own diagnostic
-schemas and stable identifiers without a central registry. Error snapshots can
-retain causes, and diagnostic collectors support storage limits. These shared
-services live in `dsa/core/` because both structures and algorithms can use them.
-See [Results and localization](docs/result-i18n.md) and
-[diagnostic schemas and errors](docs/diagnostics.md). Localization renders messages
-without changing their identity or the Result's meaning.
+`DS_FAILED(status)` checks for a negative value. `DS_IS_OK(status)` checks for
+exactly `DS_OK`. Take care with `DS_SUCCEEDED(status)`: it accepts every
+nonnegative condition, including `DS_NOT_FOUND`. It does **not** tell you that
+an output value is available. The module's header specifies when outputs are
+valid and what happens to the container if an operation fails.
 
-**Versions and history.** Persistent containers share immutable storage between
-versions. The [history layer](docs/history.md) provides branches, checkpoints,
-operation replay and retroactive edits through adapters.
+For operations that need more information, the library has three related tools:
+
+- **Errors** identify a failure with a stable ID and can include a category,
+  native error code and source location. Owned snapshots keep that information
+  alive and can retain the error that caused it.
+- **Diagnostics** carry named, typed details about an event. They can accompany
+  success as well as failure. Modules can define their own IDs and field schemas
+  without extending a central enum. Collectors can limit how many records they
+  keep and report how many were dropped.
+- **Results** hold either a success payload or an error payload, together with
+  an ordered diagnostic log. `map` transforms a success; `and_then` chains the
+  next operation. `map_error` and `or_else` work on the error branch. `zip`
+  combines independently computed Results and their diagnostics.
+
+A Result operation has two outcomes to check: its returned status says whether
+it could perform the operation, and the resulting branch says whether the
+application-level outcome is success or error. For example, constructing an
+error Result can itself succeed with `DS_OK`. Diagnostic severity does not
+select the Result's branch.
+
+These tools share the library's allocation contexts. A basic status or borrowed
+error view needs no allocation; copying an error into a snapshot or collecting
+diagnostics can fail. Check those returns too. When using a collector through
+a void diagnostic sink, inspect its `status` and dropped count for completeness.
+Initialize owning handles before use and release them explicitly rather than
+copying them with ordinary struct assignment.
+
+Some modules also record a supplementary error in their context. This is not a
+universal reporting channel: not every failure sets `last_error`, successful
+calls need not clear it, and another call may overwrite it. Use the returned
+status for control flow. Keep separate contexts, or synchronize access, when
+sharing mutable error state between threads.
+
+Messages can be localized at the point where they are displayed. Code can
+continue to identify errors by stable IDs rather than by their translated text.
+See the [error and diagnostic guide](docs/diagnostics.md),
+[Results and localization](docs/result-i18n.md), and the runnable
+[module diagnostics](examples/module_diagnostics.c) and
+[error causes](examples/error_causes.c) examples.
+
+## Memory and composition
+
+Containers document whether they copy, borrow or own values. Intrusive
+structures keep their links in your records. Contexts and copy/destroy callbacks
+let you choose allocation and lifetime policies. Read [ownership](docs/ownership.md)
+and [mutation and lifetimes](docs/container-lifetimes.md) before sharing values
+or keeping pointers into a container across changes.
+
+Maps, ordered maps, priority queues, rank/select structures and storage backends
+have interfaces that let you substitute implementations. Their
+[component contracts](docs/contracts.md) explain the costs, allocation behavior
+and cursor guarantees that come with each choice.
+
+Persistent containers share immutable storage between versions. If you also
+need branches, checkpoints, replay or retroactive edits, the
+[history layer](docs/history.md) builds those operations on adapters.
 
 ## Explore the repository
 
