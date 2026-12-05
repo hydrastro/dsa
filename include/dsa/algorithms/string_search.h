@@ -6,14 +6,14 @@
  * strings (after Charras and Lecroq's catalogue), all with the
  * stringology.h contract: every occurrence position is reported in
  * increasing order through on_match (return false to stop), and the number
- * reported is returned. An empty pattern matches nowhere.
+ * reported is written to out_count. An empty pattern matches nowhere.
  *
- * ds_string_search returns only the count, so a scratch allocation failure
- * (recorded on the context as DS_ERR_ALLOC) is indistinguishable from
- * fewer matches; ds_string_search_status tells them apart: DS_OK with
- * every match reported, DS_ERR_ALLOC when the scan was cut short (the
- * matches reported so far are in *out_count), DS_ERR_INVALID for an
- * unknown algorithm.
+ * ds_string_search returns a status and writes the count to out_count when
+ * non-NULL. DS_OK means a complete scan; DS_STOP means the callback requested
+ * an early stop. DS_ERR_ALLOC means scratch allocation cut the scan short.
+ * The count includes matches already reported in either case. Invalid input
+ * returns a negative status and initializes the count to zero. Callback side
+ * effects are not rolled back.
  *
  *   brute force          O(nm), no preprocessing
  *   Morris-Pratt         border table, O(n + m)
@@ -102,12 +102,7 @@ typedef enum ds_string_search_algorithm {
   DS_SEARCH_ALGORITHM_COUNT
 } ds_string_search_algorithm_t;
 
-size_t ds_string_search(ds_string_search_algorithm_t algorithm,
-                        const unsigned char *text, size_t n,
-                        const unsigned char *pattern, size_t m,
-                        ds_match_func_t on_match, void *user,
-                        ds_context_t *context);
-ds_status_t ds_string_search_status(ds_string_search_algorithm_t algorithm,
+ds_status_t ds_string_search(ds_string_search_algorithm_t algorithm,
                                     const unsigned char *text, size_t n,
                                     const unsigned char *pattern, size_t m,
                                     ds_match_func_t on_match, void *user,

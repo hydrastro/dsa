@@ -76,6 +76,8 @@ long ds_error_snapshot_native_code(const ds_error_snapshot_t *error);
 /* Borrowed cause, retained explicitly when it must outlive the parent. */
 ds_error_snapshot_t *ds_error_snapshot_cause(const ds_error_snapshot_t *error);
 
+/* set/set_desc infer a default category from the status and reset native
+ * metadata. Modules may refine the category after setting the error. */
 void ds_error_clear(ds_error_t *error);
 ds_status_t ds_error_set(ds_error_t *error, ds_status_t status, const char *id,
                          const char *module, const char *message,

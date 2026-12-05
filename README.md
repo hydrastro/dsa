@@ -77,7 +77,7 @@ default allocator. Supply a context to choose another allocator, or use
 Save the example as `main.c` and compile it from the repository root:
 
 ```sh
-cc -std=c99 -Iinclude main.c build/libdsa.a -lm -o demo
+cc -std=c89 -Iinclude main.c build/libdsa.a -lm -o demo
 ./demo
 ```
 

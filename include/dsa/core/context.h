@@ -60,6 +60,14 @@ void ds_context_init(ds_context_t *context);
 ds_context_t *ds_default_context(void);
 void ds_context_set_diagnostic_sink(ds_context_t *context,
                                     ds_diagnostic_sink_t *sink);
+/* Nonzero allocation failures record the ds.alloc namespace as DS_ERR_ALLOC.
+ * Missing callbacks record DS_ERR_UNSUPPORTED. calloc checks multiplication
+ * overflow before calling the allocator. Recording respects NO_LAST_ERROR;
+ * success and zero-size NULL results do not clear a prior error. No diagnostic
+ * is emitted here, so reporting cannot recursively allocate through a sink.
+ * realloc failure for a nonzero request leaves the original block owned by
+ * the caller (custom allocators must honor that contract).
+ */
 void *ds_context_alloc(ds_context_t *context, size_t size);
 void *ds_context_calloc(ds_context_t *context, size_t count, size_t size);
 void *ds_context_realloc(ds_context_t *context, void *ptr, size_t size);

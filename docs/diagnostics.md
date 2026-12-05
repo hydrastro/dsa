@@ -71,6 +71,14 @@ The status remains the authoritative control-flow result.
 For multi-threaded programs, prefer explicit contexts rather than sharing the
 default context if code reads or writes `last_error` concurrently.
 
+Allocation through `ds_context_alloc`, `calloc` and `realloc` records nonzero
+allocation failures using stable `ds.alloc` IDs, without allocating or emitting
+a diagnostic. `calloc` rejects size multiplication overflow before invoking the
+allocator. These writes respect `DS_CONTEXT_NO_LAST_ERROR`. Successful calls
+and zero-size NULL results do not clear prior error state. This covers shared
+allocation paths; it does not imply every module validation failure records an
+error in the context.
+
 ## Diagnostic sinks
 
 Diagnostics are emitted into a `ds_diagnostic_sink_t`. The built-in collector
@@ -170,7 +178,8 @@ can call the same generic API. See [module_diagnostics.c](../examples/module_dia
 
 `ds_error_t` is a borrowed view. Its strings, including `native_domain`, must
 outlive its use. Initialize it with clear/set before setting category or native
-metadata. Set resets these metadata fields. Categories classify failures for
+metadata. Set assigns a default category from the status and resets native metadata;
+modules may then refine the category. Categories classify failures for
 generic handling; the module's stable ID remains the specific identity. Native
 codes are interpreted within their namespace, such as `posix.errno`.
 

@@ -57,24 +57,62 @@ void ds_context_set_diagnostic_sink(ds_context_t *context,
 }
 
 void *ds_context_alloc(ds_context_t *context, size_t size) {
+  void *memory;
   if (context == NULL) {
     context = ds_default_context();
   }
-  return context->alloc(size, context->user);
+  if (context->alloc == NULL) {
+    DS_CONTEXT_ERROR(context, DS_ERR_UNSUPPORTED, "ds.alloc/alloc_unsupported",
+                     "context", "Allocator callback is unavailable");
+    return NULL;
+  }
+  memory = context->alloc(size, context->user);
+  if (memory == NULL && size != 0) {
+    DS_CONTEXT_ERROR(context, DS_ERR_ALLOC, "ds.alloc/alloc_failed",
+                     "context", "Memory allocation failed");
+  }
+  return memory;
 }
 
 void *ds_context_calloc(ds_context_t *context, size_t count, size_t size) {
+  void *memory;
   if (context == NULL) {
     context = ds_default_context();
   }
-  return context->calloc(count, size, context->user);
+  if (size != 0 && count > (size_t)-1 / size) {
+    DS_CONTEXT_ERROR(context, DS_ERR_OVERFLOW, "ds.alloc/size_overflow",
+                     "context", "Allocation size overflows size_t");
+    return NULL;
+  }
+  if (context->calloc == NULL) {
+    DS_CONTEXT_ERROR(context, DS_ERR_UNSUPPORTED, "ds.alloc/calloc_unsupported",
+                     "context", "Allocator callback is unavailable");
+    return NULL;
+  }
+  memory = context->calloc(count, size, context->user);
+  if (memory == NULL && count != 0 && size != 0) {
+    DS_CONTEXT_ERROR(context, DS_ERR_ALLOC, "ds.alloc/calloc_failed",
+                     "context", "Memory allocation failed");
+  }
+  return memory;
 }
 
 void *ds_context_realloc(ds_context_t *context, void *ptr, size_t size) {
+  void *memory;
   if (context == NULL) {
     context = ds_default_context();
   }
-  return context->realloc(ptr, size, context->user);
+  if (context->realloc == NULL) {
+    DS_CONTEXT_ERROR(context, DS_ERR_UNSUPPORTED, "ds.alloc/realloc_unsupported",
+                     "context", "Allocator callback is unavailable");
+    return NULL;
+  }
+  memory = context->realloc(ptr, size, context->user);
+  if (memory == NULL && size != 0) {
+    DS_CONTEXT_ERROR(context, DS_ERR_ALLOC, "ds.alloc/realloc_failed",
+                     "context", "Memory allocation failed");
+  }
+  return memory;
 }
 
 void ds_context_free(ds_context_t *context, void *ptr) {
@@ -122,8 +160,8 @@ ds_status_t ds_context_set_error_desc(ds_context_t *context,
   if (context == NULL) {
     context = ds_default_context();
   }
-  if ((context->flags & DS_CONTEXT_NO_LAST_ERROR) != 0U && desc != NULL) {
-    return desc->status;
+  if ((context->flags & DS_CONTEXT_NO_LAST_ERROR) != 0U) {
+    return desc != NULL ? desc->status : DS_ERR_INTERNAL;
   }
   return ds_error_set_desc(&context->last_error, desc, file, line, function);
 }
@@ -133,9 +171,6 @@ void ds_context_emit_diagnostic(ds_context_t *context,
                                 const ds_diagnostic_arg_t *args,
                                 size_t arg_count, const char *file,
                                 unsigned long line, const char *function) {
-  if (context == NULL) {
-    context = ds_default_context();
-  }
   if (context == NULL) {
     context = ds_default_context();
   }

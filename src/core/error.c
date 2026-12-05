@@ -20,6 +20,27 @@ void ds_error_clear(ds_error_t *error) {
   error->native_code = 0;
 }
 
+static ds_error_category_t error_category(ds_status_t status) {
+  switch (status) {
+  case DS_ERR_ALLOC:
+    return DS_ERROR_ALLOCATION;
+  case DS_ERR_NULL:
+  case DS_ERR_INVALID:
+  case DS_ERR_RANGE:
+  case DS_ERR_OVERFLOW:
+  case DS_ERR_UNDERFLOW:
+    return DS_ERROR_INPUT;
+  case DS_ERR_IO:
+    return DS_ERROR_IO;
+  case DS_ERR_UNSUPPORTED:
+    return DS_ERROR_UNAVAILABLE;
+  case DS_ERR_INTERNAL:
+    return DS_ERROR_INTERNAL;
+  default:
+    return DS_ERROR_UNCLASSIFIED;
+  }
+}
+
 ds_status_t ds_error_set(ds_error_t *error, ds_status_t status, const char *id,
                          const char *module, const char *message,
                          const char *file, unsigned long line,
@@ -32,7 +53,7 @@ ds_status_t ds_error_set(ds_error_t *error, ds_status_t status, const char *id,
     error->file = file;
     error->line = line;
     error->function = function;
-    error->category = DS_ERROR_UNCLASSIFIED;
+    error->category = error_category(status);
     error->native_domain = NULL;
     error->native_code = 0;
   }

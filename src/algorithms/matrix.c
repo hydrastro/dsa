@@ -666,7 +666,10 @@ ds_status_t ds_matrix_inverse(const double *a, size_t n, double *out,
     for (i = 0; i < n; i++) {
       col[i] = i == j ? 1.0 : 0.0;
     }
-    (void)ds_lu_solve(w, perm, n, col, col + n);
+    st = ds_lu_solve(w, perm, n, col, col + n);
+    if (st != DS_OK) {
+      break;
+    }
     for (i = 0; i < n; i++) {
       out[i * n + j] = col[n + i];
     }

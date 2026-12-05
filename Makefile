@@ -17,8 +17,10 @@ CFLAGS ?= -std=c89 -Wall -Wextra -Werror -pedantic -pedantic-errors \
           -Wnested-externs -Wpointer-arith -Wredundant-decls -Wsequence-point \
           -Wstrict-prototypes -Wswitch -Wundef -Wunreachable-code \
           -Wwrite-strings -Wconversion -O2 -fPIC
-EXAMPLE_CFLAGS ?= -std=c99 -Wall -Wextra -Werror -pedantic -O2
-GEN_CFLAGS ?= -std=c89 -Wall -Wextra -O2
+EXAMPLE_CFLAGS ?= -std=c89 -Wall -Wextra -Werror -pedantic-errors \
+                  -Wdeclaration-after-statement -O2
+GEN_CFLAGS ?= -std=c89 -Wall -Wextra -Werror -pedantic-errors \
+              -Wdeclaration-after-statement -O2
 LDLIBS ?= -lm
 ARFLAGS = rcs
 # Expansion arithmetic requires unfused floating-point operations.

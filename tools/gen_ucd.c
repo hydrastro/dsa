@@ -942,7 +942,8 @@ int write_header(const char *out_h) {
           "extern const size_t ds_ucd_ccc_len;\n\n"
           "extern const unsigned long ds_ucd_decomp_keys[];\n"
           "extern const unsigned int  ds_ucd_decomp_cnt[];\n"
-          "extern const unsigned int  ds_ucd_decomp_off[];\n"
+          "extern const unsigned int  ds_ucd_decomp_off[];\n");
+  fprintf(h,
           "extern const unsigned int  ds_ucd_decomp_iscompat[];\n"
           "extern const unsigned long ds_ucd_decomp_pool[];\n"
           "extern const size_t        ds_ucd_decomp_len;\n"
@@ -951,7 +952,8 @@ int write_header(const char *out_h) {
           "extern const unsigned long ds_ucd_comp_keys_b[];\n"
           "extern const unsigned long ds_ucd_comp_vals[];\n"
           "extern const size_t        ds_ucd_comp_len;\n\n"
-          "extern const unsigned long ds_ucd_tolower_keys[];\n"
+          "extern const unsigned long ds_ucd_tolower_keys[];\n");
+  fprintf(h,
           "extern const unsigned long ds_ucd_tolower_vals[];\n"
           "extern const size_t        ds_ucd_tolower_len;\n"
           "extern const unsigned long ds_ucd_toupper_keys[];\n"
@@ -960,7 +962,8 @@ int write_header(const char *out_h) {
           "extern const unsigned long ds_ucd_fold_keys[];\n"
           "extern const unsigned int  ds_ucd_fold_cnt[];\n"
           "extern const unsigned int  ds_ucd_fold_off[];\n"
-          "extern const unsigned long ds_ucd_fold_pool[];\n"
+          "extern const unsigned long ds_ucd_fold_pool[];\n");
+  fprintf(h,
           "extern const size_t        ds_ucd_fold_len;\n"
           "extern const size_t        ds_ucd_fold_pool_len;\n\n"
           "extern const ucd_range_t   ds_ucd_gb_ranges[];\n"
@@ -1200,11 +1203,10 @@ int main(int argc, char **argv) {
   const char *out_c = NULL;
   const char *out_h = NULL;
   ulvec excl;
+  int i;
   excl.a = NULL;
   excl.n = 0;
   excl.cap = 0;
-
-  int i;
 
   for (i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--unicode-data") && i + 1 < argc) {

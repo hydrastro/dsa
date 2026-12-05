@@ -1,8 +1,11 @@
 # Building and embedding
 
 You need a C compiler, GNU Make 4.3 or later, and the C math library. The default
-warning flags target GCC. The library compiles in C89 mode and uses compiler
-support for `<stdbool.h>` and copying `va_list`. Examples compile in C99 mode.
+warning flags target GCC. The library, examples and Unicode generator compile
+in C89 mode.
+The supported toolchain still needs `<stdbool.h>`, a safe `va_list` copy
+facility, and bounded formatting functions such as `snprintf`. C89 compiler
+mode does not mean the library requires only ISO C89 runtime facilities.
 POSIX file helpers use POSIX system calls; their headers document platform
 behavior. Unicode 17.0.0 input data is bundled, so building needs no download.
 
@@ -36,7 +39,7 @@ function and type prefix is `ds_`.
 From a source checkout:
 
 ```sh
-cc -std=c99 -Iinclude examples/getting_started.c build/libdsa.a -lm -o getting_started
+cc -std=c89 -Iinclude examples/getting_started.c build/libdsa.a -lm -o getting_started
 ./getting_started
 ```
 
@@ -57,7 +60,7 @@ under `PREFIX/lib/pkgconfig`. `DESTDIR` stages an installation for packaging.
 With that pkg-config directory on `PKG_CONFIG_PATH`:
 
 ```sh
-cc -std=c99 $(pkg-config --cflags dsa) my_program.c \
+cc -std=c89 $(pkg-config --cflags dsa) my_program.c \
   $(pkg-config --libs dsa) -o my_program
 ```
 

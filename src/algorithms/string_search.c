@@ -1657,7 +1657,7 @@ const char *ds_string_search_name(ds_string_search_algorithm_t algorithm) {
   return ss_names[algorithm];
 }
 
-ds_status_t ds_string_search_status(ds_string_search_algorithm_t algorithm,
+ds_status_t ds_string_search(ds_string_search_algorithm_t algorithm,
                                     const unsigned char *text, size_t n,
                                     const unsigned char *pattern, size_t m,
                                     ds_match_func_t on_match, void *user,
@@ -1782,18 +1782,7 @@ ds_status_t ds_string_search_status(ds_string_search_algorithm_t algorithm,
                             "ds.string_search/scratch_alloc", "string_search",
                             "scratch allocation failed: matches incomplete");
   }
-  return DS_OK;
-}
-
-size_t ds_string_search(ds_string_search_algorithm_t algorithm,
-                        const unsigned char *text, size_t n,
-                        const unsigned char *pattern, size_t m,
-                        ds_match_func_t on_match, void *user,
-                        ds_context_t *context) {
-  size_t count = 0;
-  (void)ds_string_search_status(algorithm, text, n, pattern, m, on_match, user,
-                                &count, context);
-  return count;
+  return s.stop ? DS_STOP : DS_OK;
 }
 
 size_t ds_kmismatch_search(const unsigned char *text, size_t n,
