@@ -26,7 +26,7 @@
  *                       stored as a 4-bit class plus a ceil(log2 C(15, c))
  *                       -bit offset, and per 32 blocks a rank and an
  *                       offset pointer: about nH0 + n (4 / 15 + 2 sizeof
- *                       (size_t) * 8 / 480) bits, i.e. the class overhead
+ *                       (size_t) * CHAR_BIT / 480) bits, i.e. the class overhead
  *                       is n / 3.75 bits, not o(n). rank and access walk
  *                       up to 32 classes and decode one block (O(1) with
  *                       a constant of 32); select binary searches all
@@ -41,10 +41,12 @@
  * no mutable state.
  *
  * Bits come as unsigned long words, bit i at (words[i / W] >> (i % W)) & 1.
- * Memory comes from the context.
+ * W is DS_ULONG_BITS, the value width of unsigned long. High bits in a
+ * partial final word are ignored. Memory comes from the context.
  */
 
 #include <dsa/core/context.h>
+#include <dsa/core/platform.h>
 #include <dsa/core/status.h>
 #include <stdbool.h>
 #include <stddef.h>

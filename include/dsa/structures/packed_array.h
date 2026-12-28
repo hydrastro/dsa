@@ -9,7 +9,8 @@
  * straddle two words.
  *
  * Two storage modes: dynamic (ds_packed_array_init, grows through a
- * ds_context_t) or a caller array of unsigned long words
+ * ds_context_t, copying live words when realloc is unavailable) or a
+ * caller array of unsigned long words
  * (ds_packed_array_init_buffer, no allocation; use
  * ds_packed_array_words_for() to size it).
  *
@@ -38,6 +39,9 @@ typedef struct ds_packed_array {
   bool fixed;
 } ds_packed_array_t;
 
+/* Exact word count, including a partial final word. Zero means an
+ * empty array or invalid width. Allocation also requires that the
+ * word count times sizeof(unsigned long) fits in size_t. */
 size_t ds_packed_array_words_for(size_t count, unsigned int bits);
 ds_status_t ds_packed_array_init(ds_packed_array_t *array, unsigned int bits,
                                  ds_context_t *context);

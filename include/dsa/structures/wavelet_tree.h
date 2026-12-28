@@ -12,13 +12,20 @@ extern "C" {
 
 /*
  * Wavelet tree over a sequence of non-negative integer symbols in [0, sigma).
- * Built once from a fixed sequence, it answers in O(log sigma):
+ * Built once from a fixed sequence, it answers these queries.
  *   access(i)        - the symbol at position i
  *   rank(c, i)       - occurrences of symbol c in the prefix [0, i)
  *   select(c, k)     - position of the k-th occurrence of symbol c (0-based)
  *   quantile(l, r, k)- the k-th smallest symbol in the range [l, r)
- * The structure recursively splits the alphabet in half; each internal node
- * stores a rank/select bitvector marking which half each local symbol takes.
+ * Each node covers the observed minimum and maximum of its subsequence.
+ * A nonempty input with d distinct symbols has 2d - 1 nodes. Construction
+ * uses at most two scratch arrays of length n. An empty tree has NULL root.
+ * The alphabet size may be zero only for an empty sequence.
+ *
+ * Access, rank and quantile take O(1 + log sigma). Select calls a
+ * logarithmic bitvector select at each level, O(1 + log sigma log(n+1)).
+ * A missing occurrence returns DS_WAVELET_NPOS (DS_NOT_FOUND for select_ex
+ * when the symbol is within the declared alphabet).
  */
 
 typedef struct wavelet_node {

@@ -1,14 +1,17 @@
+#include <dsa/core/platform.h>
 #include <dsa/structures/dynamic_hash.h>
 #include <string.h>
 
 #define DH_NONE ((size_t)-1)
 
 static size_t dh_mix(size_t h) {
-  h ^= h >> 16;
-  h *= (size_t)0x45d9f3bUL;
-  h ^= h >> 16;
-  h *= (size_t)0x45d9f3bUL;
-  h ^= h >> 16;
+  /* Split the shift so both steps are valid with a 16-bit size_t.
+   * Unsigned multiplication also avoids a signed integer promotion. */
+  h ^= (h >> 8) >> 8;
+  h = (size_t)(h * 0x45d9f3bUL);
+  h ^= (h >> 8) >> 8;
+  h = (size_t)(h * 0x45d9f3bUL);
+  h ^= (h >> 8) >> 8;
   return h;
 }
 
@@ -348,7 +351,7 @@ void ds_virtual_hash_foreach(const ds_virtual_hash_t *h, ds_dyn_visit_func_t f,
 /* ---- expandable hashing ---------------------------------------------------
  */
 
-#define EH_BITS (sizeof(size_t) * 8)
+#define EH_BITS DS_STORAGE_BITS(size_t)
 
 static unsigned char *eh_key(const ds_expandable_hash_t *h, size_t b,
                              size_t i) {
@@ -575,7 +578,7 @@ ds_status_t ds_expandable_hash_put(ds_expandable_hash_t *h, const void *key,
     if (h->load[b] < h->bucket_size) {
       break;
     }
-    if (d >= EH_BITS) {
+    if (d >= DS_SIZE_BITS) {
       return DS_ERR_OVERFLOW;
     }
     /* split the leaf on bit d */

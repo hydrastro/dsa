@@ -1,3 +1,4 @@
+#include <dsa/core/platform.h>
 #include <dsa/algorithms/sort.h>
 #include <limits.h>
 #include <string.h>
@@ -397,7 +398,7 @@ void ds_radix_sort_keyed(void *base, size_t count, size_t elem_size,
   if (base == NULL || key == NULL || scratch == NULL || count < 2) {
     return;
   }
-  for (shift = 0; shift < CHAR_BIT * sizeof(unsigned long); shift += 8) {
+  for (shift = 0; shift < DS_ULONG_BITS; shift += 8) {
     for (i = 0; i < 256; i++) {
       counts[i] = 0;
     }

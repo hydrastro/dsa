@@ -1,7 +1,8 @@
+#include <dsa/core/platform.h>
 #include <dsa/algorithms/space_order.h>
 #include <string.h>
 
-#define SO_ULBITS (sizeof(unsigned long) * 8)
+#define SO_ULBITS DS_ULONG_BITS
 #define SO_MAXD 32
 
 static unsigned long so_gray(unsigned long v) { return v ^ (v >> 1); }

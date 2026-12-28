@@ -1,47 +1,22 @@
+#include "core/word.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/elias_fano.h>
 #include <dsa/structures/rank_select.h>
 #include <limits.h>
 #include <string.h>
 
-#define RS_W (sizeof(unsigned long) * CHAR_BIT)
+#define RS_W DS_ULONG_BITS
 #define RS_SB 8U       /* words per rank superblock */
 #define RS_SAMPLE 512U /* ones (zeros) per select hint */
 #define RRR_B 15U      /* bits per RRR block */
 #define RRR_SB 32U     /* blocks per RRR superblock */
-
-static unsigned rs_popcount(unsigned long x) {
-#if defined(__GNUC__)
-  return (unsigned)__builtin_popcountl(x);
-#else
-  unsigned c = 0;
-  while (x != 0) {
-    x &= x - 1;
-    c++;
-  }
-  return c;
-#endif
-}
-
-static unsigned rs_ctz(unsigned long x) {
-#if defined(__GNUC__)
-  return (unsigned)__builtin_ctzl(x);
-#else
-  unsigned c = 0;
-  while ((x & 1UL) == 0) {
-    x >>= 1;
-    c++;
-  }
-  return c;
-#endif
-}
 
 /* position of the k-th set bit of x (k < popcount(x)) */
 static unsigned rs_select_word(unsigned long x, size_t k) {
   while (k-- > 0) {
     x &= x - 1;
   }
-  return rs_ctz(x);
+  return DS_WORD_CTZ(x);
 }
 
 static void *rs_array(ds_context_t *ctx, size_t count, size_t size,
@@ -85,10 +60,7 @@ static void rsp_destroy(void *state, ds_context_t *ctx) {
 }
 
 static size_t rsp_zeros_before_super(const rsp_t *p, size_t j) {
-  size_t bits = j * RS_SB * RS_W;
-  if (bits > p->n) {
-    bits = p->n;
-  }
+  size_t bits = j > p->n / RS_SB / RS_W ? p->n : j * RS_SB * RS_W;
   return bits - p->super[j];
 }
 
@@ -109,7 +81,8 @@ static ds_status_t rsp_build(void **state, const unsigned long *words,
     return DS_ERR_ALLOC;
   }
   if (n > 0) {
-    memcpy(p->words, words, ((n + RS_W - 1) / RS_W) * sizeof(unsigned long));
+    size_t count = n / RS_W + (n % RS_W != 0);
+    memcpy(p->words, words, count * sizeof(*words));
   }
   if (n % RS_W != 0) {
     p->words[n / RS_W] &= (1UL << (n % RS_W)) - 1UL;
@@ -117,7 +90,7 @@ static ds_status_t rsp_build(void **state, const unsigned long *words,
   for (j = 0; j < p->nsuper; j++) {
     p->super[j] = p->ones;
     for (w = j * RS_SB; w < (j + 1) * RS_SB && w < p->nw; w++) {
-      p->ones += rs_popcount(p->words[w]);
+      p->ones += DS_WORD_POPCOUNT(p->words[w]);
     }
   }
   zeros = n - p->ones;
@@ -153,10 +126,10 @@ static size_t rsp_rank1(const void *state, size_t i) {
   const rsp_t *p = (const rsp_t *)state;
   size_t w = i / RS_W, j, r = p->super[w / RS_SB];
   for (j = (w / RS_SB) * RS_SB; j < w; j++) {
-    r += rs_popcount(p->words[j]);
+    r += DS_WORD_POPCOUNT(p->words[j]);
   }
   if (i % RS_W != 0) {
-    r += rs_popcount(p->words[w] & ((1UL << (i % RS_W)) - 1UL));
+    r += DS_WORD_POPCOUNT(p->words[w] & ((1UL << (i % RS_W)) - 1UL));
   }
   return r;
 }
@@ -184,8 +157,8 @@ static size_t rsp_select(const rsp_t *p, size_t k, int bit) {
   r = bit ? p->super[lo] : rsp_zeros_before_super(p, lo);
   for (w = lo * RS_SB;; w++) {
     unsigned long x = bit ? p->words[w] : ~p->words[w];
-    size_t c = rs_popcount(x);
-    if (r + c > k) {
+    size_t c = DS_WORD_POPCOUNT(x);
+    if (c > k - r) {
       return w * RS_W + rs_select_word(x, k - r);
     }
     r += c;
@@ -337,7 +310,7 @@ static ds_status_t rsr_build(void **state, const unsigned long *words,
     return DS_ERR_ALLOC;
   }
   r->n = n;
-  r->nblocks = (n + RRR_B - 1) / RRR_B;
+  r->nblocks = n / RRR_B + (n % RRR_B != 0);
   r->nsb = r->nblocks / RRR_SB + 1;
   r->classes = (unsigned char *)rs_array(ctx, r->nblocks / 2 + 1, 1, 1);
   r->sb_rank = (size_t *)rs_array(ctx, r->nsb, sizeof(size_t), 0);
@@ -347,7 +320,7 @@ static ds_status_t rsr_build(void **state, const unsigned long *words,
     return DS_ERR_ALLOC;
   }
   for (b = 0; b < r->nblocks; b++) {
-    unsigned c = rs_popcount(rrr_block_bits(words, n, b));
+    unsigned c = DS_WORD_POPCOUNT(rrr_block_bits(words, n, b));
     r->classes[b / 2] |= (unsigned char)(c << ((b % 2) * 4));
     r->offset_bits += rrr_width[c];
   }
@@ -398,7 +371,7 @@ static size_t rsr_rank1(const void *state, size_t i) {
   size_t b = i / RRR_B, rank, ptr;
   rsr_seek(r, b, &rank, &ptr);
   if (i % RRR_B != 0) {
-    rank += rs_popcount(rsr_block(r, b, ptr) & ((1UL << (i % RRR_B)) - 1UL));
+    rank += DS_WORD_POPCOUNT(rsr_block(r, b, ptr) & ((1UL << (i % RRR_B)) - 1UL));
   }
   return rank;
 }
@@ -430,7 +403,7 @@ static size_t rsr_select(const rsr_t *r, size_t k, int bit) {
   for (b = lo * RRR_SB;; b++) {
     unsigned c = rrr_class(r, b);
     size_t cnt = bit ? c : RRR_B - c;
-    if (rank + cnt > k) {
+    if (cnt > k - rank) {
       unsigned long x = rsr_block(r, b, ptr);
       if (!bit) {
         x = ~x & ((1UL << RRR_B) - 1UL);
@@ -475,25 +448,46 @@ static void rse_destroy(void *state, ds_context_t *ctx) {
 
 static ds_status_t rse_build(void **state, const unsigned long *words,
                              size_t n, ds_context_t *ctx) {
-  rse_t *e = (rse_t *)ds_context_calloc(ctx, 1, sizeof(rse_t));
+  rse_t *e;
   unsigned long *pos;
-  size_t i, m = 0;
+  size_t w, m = 0;
+  size_t count = n / RS_W + (n % RS_W != 0);
+  unsigned long tail = n % RS_W == 0 ? ~0UL : (1UL << (n % RS_W)) - 1UL;
   ds_status_t st;
+  /* The Elias-Fano universe is an unsigned long, including on LLP64. */
+  if ((size_t)(unsigned long)n != n) {
+    return DS_ERR_OVERFLOW;
+  }
+  e = (rse_t *)ds_context_calloc(ctx, 1, sizeof(rse_t));
   if (e == NULL) {
     return DS_ERR_ALLOC;
   }
-  for (i = 0; i < n; i++) {
-    m += (words[i / RS_W] >> (i % RS_W)) & 1UL;
+  for (w = 0; w < count; w++) {
+    unsigned long x = words[w];
+    if (w + 1 == count) {
+      x &= tail;
+    }
+    m += DS_WORD_POPCOUNT(x);
   }
-  pos = (unsigned long *)rs_array(ctx, m, sizeof(unsigned long), 0);
-  if (pos == NULL) {
+  if (m > ((size_t)-1) / sizeof(*pos)) {
+    ds_context_free(ctx, e);
+    return DS_ERR_OVERFLOW;
+  }
+  pos = m == 0 ? NULL : (unsigned long *)rs_array(ctx, m, sizeof(*pos), 0);
+  if (m != 0 && pos == NULL) {
     ds_context_free(ctx, e);
     return DS_ERR_ALLOC;
   }
+  /* Enumerate set bits in increasing order without testing each zero. */
   m = 0;
-  for (i = 0; i < n; i++) {
-    if ((words[i / RS_W] >> (i % RS_W)) & 1UL) {
-      pos[m++] = (unsigned long)i;
+  for (w = 0; w < count; w++) {
+    unsigned long x = words[w];
+    if (w + 1 == count) {
+      x &= tail;
+    }
+    while (x != 0) {
+      pos[m++] = (unsigned long)(w * RS_W + DS_WORD_CTZ(x));
+      x &= x - 1UL;
     }
   }
   e->n = n;

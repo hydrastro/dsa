@@ -1,21 +1,20 @@
+#include "core/child_index.h"
 #include <dsa/core/checked.h>
+#include <dsa/core/platform.h>
 #include <dsa/structures/louds.h>
 #include <limits.h>
 #include <string.h>
 
-#define LD_W (sizeof(unsigned long) * CHAR_BIT)
+#define LD_W DS_ULONG_BITS
 
 /* the bits for degrees in level order (validated by the callers) */
-static ds_status_t ld_build(ds_louds_t *t, const size_t *degree, size_t n,
+static ds_status_t ld_build(ds_louds_t *t, const size_t *degree,
+                            const size_t *order, size_t n, size_t bits,
                             const ds_rs_ops_t *ops, ds_context_t *ctx) {
-  size_t bits;
   size_t pos = 2;
   size_t v;
   unsigned long *w;
   ds_status_t st;
-  if (!ds_size_mul(n, 2, &bits) || !ds_size_add(bits, 1, &bits)) {
-    return DS_ERR_OVERFLOW;
-  }
   w = (unsigned long *)ds_context_calloc(ctx, bits / LD_W + 1,
                                          sizeof(unsigned long));
   if (w == NULL) {
@@ -23,8 +22,9 @@ static ds_status_t ld_build(ds_louds_t *t, const size_t *degree, size_t n,
   }
   w[0] = 1UL; /* the virtual root's "10" */
   for (v = 0; v < n; v++) {
+    size_t count = degree[order != NULL ? order[v] : v];
     size_t d;
-    for (d = 0; d < degree[v]; d++) {
+    for (d = 0; d < count; d++) {
       w[pos / LD_W] |= 1UL << (pos % LD_W);
       pos++;
     }
@@ -59,102 +59,71 @@ static bool ld_valid_degrees(const size_t *degree, size_t n) {
 ds_status_t ds_louds_from_degrees(ds_louds_t *t, const size_t *degree,
                                   size_t n, const ds_rs_ops_t *ops,
                                   ds_context_t *context) {
+  size_t bits;
   if (t == NULL || (degree == NULL && n > 0)) {
     return DS_ERR_NULL;
   }
   memset(t, 0, sizeof(*t));
+  if (!ds_size_mul_add(n, 2, 1, &bits) || n > (size_t)-1 / sizeof(*degree)) {
+    return DS_ERR_OVERFLOW;
+  }
   if (!ld_valid_degrees(degree, n)) {
     return DS_ERR_INVALID;
   }
-  return ld_build(t, degree, n, ops, context);
+  return ld_build(t, degree, NULL, n, bits, ops, context);
 }
 
 ds_status_t ds_louds_from_parents(ds_louds_t *t, const size_t *parent,
                                   size_t n, size_t *out_number,
                                   const ds_rs_ops_t *ops,
                                   ds_context_t *context) {
-  size_t *start = NULL; /* n + 1: children of v at kids[start[v] ..) */
-  size_t *kids = NULL;  /* n */
-  size_t *queue = NULL; /* n: input nodes in level order */
-  size_t *degree = NULL;
-  size_t root = DS_LOUDS_NONE;
-  size_t v;
-  size_t head = 0;
-  size_t tail = 0;
-  ds_status_t st = DS_ERR_ALLOC;
+  ds_child_index_t children;
+  size_t *queue;
+  size_t head = 0, tail = 0, bits;
+  ds_status_t st;
   if (t == NULL || (parent == NULL && n > 0)) {
     return DS_ERR_NULL;
   }
   memset(t, 0, sizeof(*t));
+  if (!ds_size_mul_add(n, 2, 1, &bits)) {
+    return DS_ERR_OVERFLOW;
+  }
   if (n == 0) {
-    return ld_build(t, NULL, 0, ops, context);
+    return ld_build(t, NULL, NULL, 0, bits, ops, context);
   }
-  for (v = 0; v < n; v++) {
-    if (parent[v] == DS_LOUDS_NONE) {
-      if (root != DS_LOUDS_NONE) {
-        return DS_ERR_INVALID; /* two roots */
-      }
-      root = v;
-    } else if (parent[v] >= n || parent[v] == v) {
-      return DS_ERR_INVALID;
-    }
+  st = child_index_init(&children, parent, n, context);
+  if (st != DS_OK) {
+    return st;
   }
-  if (root == DS_LOUDS_NONE) {
-    return DS_ERR_INVALID;
-  }
-  /* n entries of parent exist, so these sizes fit */
-  start = (size_t *)ds_context_calloc(context, n + 1, sizeof(size_t));
-  kids = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
   queue = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
-  degree = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
-  if (start == NULL || kids == NULL || queue == NULL || degree == NULL) {
-    goto done;
+  if (queue == NULL) {
+    child_index_destroy(&children, context);
+    return DS_ERR_ALLOC;
   }
-  /* children by counting sort on the parent, stable in input order */
-  for (v = 0; v < n; v++) {
-    if (v != root) {
-      start[parent[v] + 1]++;
-    }
-  }
-  for (v = 0; v < n; v++) {
-    start[v + 1] += start[v];
-  }
-  for (v = 0; v < n; v++) {
-    if (v != root) {
-      kids[start[parent[v]]++] = v;
-    }
-  }
-  /* start[p] now ends p's children; shift back to starts */
-  for (v = n; v > 0; v--) {
-    start[v] = start[v - 1];
-  }
-  start[0] = 0;
-  /* breadth first from the root; a cycle leaves nodes unreached */
-  queue[tail++] = root;
+  queue[tail++] = children.root;
   while (head < tail) {
-    size_t u = queue[head];
-    size_t k;
-    degree[head] = start[u + 1] - start[u];
-    head++;
-    for (k = start[u]; k < start[u + 1]; k++) {
-      queue[tail++] = kids[k];
+    size_t v = queue[head++];
+    size_t first = tail;
+    size_t c;
+    for (c = children.first[v]; c != DS_LOUDS_NONE; c = children.next[c]) {
+      queue[tail++] = c;
     }
+    /* Store the degree where the consumed child list began. */
+    children.first[v] = tail - first;
   }
   if (tail != n) {
     st = DS_ERR_INVALID;
-    goto done;
+  } else {
+    st = ld_build(t, children.first, queue, n, bits, ops, context);
   }
-  st = ld_build(t, degree, n, ops, context);
   if (st == DS_OK && out_number != NULL) {
+    size_t v;
     for (v = 0; v < n; v++) {
       out_number[queue[v]] = v;
     }
   }
-done:
-  ds_context_free(context, start);
-  ds_context_free(context, kids);
   ds_context_free(context, queue);
-  ds_context_free(context, degree);
+  child_index_destroy(&children, context);
   return st;
 }
 

@@ -1014,7 +1014,7 @@ static size_t lsm_get_varint(const unsigned char *p, size_t n, size_t *pos,
   *v = 0;
   while (*pos < n) {
     unsigned char b = p[(*pos)++];
-    if (shift >= 8 * sizeof(size_t) ||
+    if (shift >= DS_SIZE_BITS ||
         ((size_t)(b & 0x7F) << shift) >> shift != (size_t)(b & 0x7F)) {
       return 0;
     }

@@ -1,21 +1,12 @@
+#include "core/word.h"
 #include <dsa/structures/bitvector.h>
 #include <limits.h>
 #include <stdlib.h>
 
-#define DS_BV_BITS_PER_WORD (sizeof(unsigned long) * CHAR_BIT)
-/* one block == one word; a superblock groups DS_BV_BLOCKS_PER_SUPERBLOCK
- * blocks. block_rank holds the cumulative count within the superblock, which
- * fits in unsigned short as long as a superblock spans < 65536 bits. */
-#define DS_BV_BLOCKS_PER_SUPERBLOCK 8
-
-static size_t bv_popcount(unsigned long word) {
-  size_t count = 0;
-  while (word != 0UL) {
-    word &= word - 1UL;
-    count += 1;
-  }
-  return count;
-}
+#define DS_BV_BITS_PER_WORD DS_ULONG_BITS
+/* A block stores the count in preceding words of its superblock.
+ * Keep even the last offset representable as an unsigned short. */
+#define DS_BV_BLOCKS_PER_SUPERBLOCK (DS_ULONG_BITS <= USHRT_MAX / 7U ? 8U : 1U)
 
 static ds_bitvector_t *bitvector_create_internal(size_t num_bits,
                                                  ds_context_t *context) {
@@ -58,8 +49,8 @@ ds_bitvector_t *ds_bitvector_create(size_t num_bits, ds_context_t *context) {
 }
 ds_status_t ds_bitvector_create_context(size_t num_bits, ds_context_t *context,
                                         ds_bitvector_t **out) {
-  size_t words = num_bits / (sizeof(unsigned long) * CHAR_BIT) +
-                 (num_bits % (sizeof(unsigned long) * CHAR_BIT) != 0);
+  size_t words = num_bits / DS_ULONG_BITS +
+                 (num_bits % DS_ULONG_BITS != 0);
   if (out == NULL) {
     return DS_ERR_NULL;
   }
@@ -73,7 +64,7 @@ ds_status_t ds_bitvector_create_context(size_t num_bits, ds_context_t *context,
 }
 
 void ds_bitvector_set(ds_bitvector_t *bv, size_t index, bool value) {
-  if (index < bv->num_bits) {
+  if (bv != NULL && !bv->built && index < bv->num_bits) {
     size_t w = index / DS_BV_BITS_PER_WORD;
     unsigned long mask = 1UL << (index % DS_BV_BITS_PER_WORD);
     if (value) {
@@ -118,6 +109,9 @@ ds_status_t ds_bitvector_build_ex(ds_bitvector_t *bv) {
   if (bv == NULL) {
     return DS_ERR_NULL;
   }
+  if (bv->built) {
+    return DS_OK;
+  }
   blocks = bv->num_words;
   superblocks = blocks / DS_BV_BLOCKS_PER_SUPERBLOCK +
                 (blocks % DS_BV_BLOCKS_PER_SUPERBLOCK != 0 ? 1 : 0) + 1;
@@ -125,25 +119,15 @@ ds_status_t ds_bitvector_build_ex(ds_bitvector_t *bv) {
       blocks >= (size_t)-1 / sizeof(unsigned short)) {
     return DS_ERR_OVERFLOW;
   }
-  /* the new directory first: a failure leaves the old one in place */
+  /* Publish both levels together after both allocations succeed. */
   superblock_rank =
       (size_t *)ds_context_alloc(bv->context, superblocks * sizeof(size_t));
   block_rank = (unsigned short *)ds_context_alloc(
       bv->context, (blocks + 1) * sizeof(unsigned short));
   if (superblock_rank == NULL || block_rank == NULL) {
-    if (superblock_rank != NULL) {
-      ds_context_free(bv->context, superblock_rank);
-    }
-    if (block_rank != NULL) {
-      ds_context_free(bv->context, block_rank);
-    }
+    ds_context_free(bv->context, superblock_rank);
+    ds_context_free(bv->context, block_rank);
     return DS_ERR_ALLOC;
-  }
-  if (bv->superblock_rank != NULL) {
-    ds_context_free(bv->context, bv->superblock_rank);
-  }
-  if (bv->block_rank != NULL) {
-    ds_context_free(bv->context, bv->block_rank);
   }
   bv->num_blocks = blocks;
   bv->num_superblocks = superblocks;
@@ -157,11 +141,10 @@ ds_status_t ds_bitvector_build_ex(ds_bitvector_t *bv) {
       bv->superblock_rank[sb] = cumulative;
     }
     bv->block_rank[i] = (unsigned short)(cumulative - bv->superblock_rank[sb]);
-    cumulative += bv_popcount(bv->words[i]);
+    cumulative += DS_WORD_POPCOUNT(bv->words[i]);
   }
   bv->block_rank[bv->num_blocks] = 0;
-  bv->superblock_rank[(bv->num_blocks + DS_BV_BLOCKS_PER_SUPERBLOCK - 1) /
-                      DS_BV_BLOCKS_PER_SUPERBLOCK] = cumulative;
+  bv->superblock_rank[superblocks - 1] = cumulative;
   bv->total_ones = cumulative;
   bv->built = true;
   return DS_OK;
@@ -183,22 +166,17 @@ size_t ds_bitvector_count_ones(ds_bitvector_t *bv) {
   return result;
 }
 
-/* internal rank1 with no locking (callers hold the lock) */
-static size_t bv_rank1_nolock(ds_bitvector_t *bv, size_t index) {
+static size_t bv_rank1(ds_bitvector_t *bv, size_t index) {
   size_t block;
   size_t sb;
   size_t count;
   unsigned long word;
   unsigned long mask;
   size_t bit_in_word;
-  if (index >= bv->num_bits) {
-    index = bv->num_bits;
-  }
   if (index == 0) {
     return 0;
   }
-  /* if index lands exactly on the end, return the precomputed total */
-  if (index == bv->num_bits && bv->num_bits % DS_BV_BITS_PER_WORD == 0) {
+  if (index >= bv->num_bits) {
     return bv->total_ones;
   }
   block = index / DS_BV_BITS_PER_WORD;
@@ -208,14 +186,14 @@ static size_t bv_rank1_nolock(ds_bitvector_t *bv, size_t index) {
   if (bit_in_word != 0) {
     word = bv->words[block];
     mask = (1UL << bit_in_word) - 1UL;
-    count += bv_popcount(word & mask);
+    count += DS_WORD_POPCOUNT(word & mask);
   }
   return count;
 }
 
 size_t ds_bitvector_rank1(ds_bitvector_t *bv, size_t index) {
   size_t result;
-  result = bv_rank1_nolock(bv, index);
+  result = bv_rank1(bv, index);
   return result;
 }
 
@@ -224,53 +202,54 @@ size_t ds_bitvector_rank0(ds_bitvector_t *bv, size_t index) {
   if (index > bv->num_bits) {
     index = bv->num_bits;
   }
-  result = index - bv_rank1_nolock(bv, index);
+  result = index - bv_rank1(bv, index);
   return result;
+}
+
+/* Prefix count at a real block boundary. The last, possibly partial
+ * word never needs a count past the end of the bitvector. */
+static size_t bv_before(const ds_bitvector_t *bv, size_t block, bool ones) {
+  size_t count = bv->superblock_rank[block / DS_BV_BLOCKS_PER_SUPERBLOCK] +
+                 bv->block_rank[block];
+  return ones ? count : block * DS_BV_BITS_PER_WORD - count;
+}
+
+static size_t bv_select(const ds_bitvector_t *bv, size_t k, bool ones) {
+  size_t lo = 0;
+  size_t hi;
+  size_t rank = 0;
+  unsigned long word;
+  if (bv == NULL || !bv->built ||
+      k >= (ones ? bv->total_ones : bv->num_bits - bv->total_ones)) {
+    return DS_BITVECTOR_NPOS;
+  }
+  /* Find the last word whose prefix count is <= k. Only the selected
+   * word is loaded, even across a long run of empty words. */
+  hi = bv->num_blocks;
+  while (hi - lo > 1) {
+    size_t mid = lo + (hi - lo) / 2;
+    size_t before = bv_before(bv, mid, ones);
+    if (before <= k) {
+      lo = mid;
+      rank = before;
+    } else {
+      hi = mid;
+    }
+  }
+  word = ones ? bv->words[lo] : ~bv->words[lo];
+  while (rank < k) {
+    word &= word - 1UL;
+    rank++;
+  }
+  return lo * DS_BV_BITS_PER_WORD + DS_WORD_CTZ(word);
 }
 
 size_t ds_bitvector_select1(ds_bitvector_t *bv, size_t k) {
-  size_t lo;
-  size_t hi;
-  size_t result = DS_BITVECTOR_NPOS;
-  if (k < bv->total_ones) {
-    /* find smallest index i such that rank1(i+1) == k+1, i.e. the (k+1)-th one
-     * lives at position i; binary search on prefix rank */
-    lo = 0;
-    hi = bv->num_bits;
-    while (lo < hi) {
-      size_t mid = lo + (hi - lo) / 2;
-      if (bv_rank1_nolock(bv, mid + 1) >= k + 1) {
-        hi = mid;
-      } else {
-        lo = mid + 1;
-      }
-    }
-    result = lo;
-  }
-  return result;
+  return bv_select(bv, k, true);
 }
 
 size_t ds_bitvector_select0(ds_bitvector_t *bv, size_t k) {
-  size_t lo;
-  size_t hi;
-  size_t total_zeros;
-  size_t result = DS_BITVECTOR_NPOS;
-  total_zeros = bv->num_bits - bv->total_ones;
-  if (k < total_zeros) {
-    lo = 0;
-    hi = bv->num_bits;
-    while (lo < hi) {
-      size_t mid = lo + (hi - lo) / 2;
-      size_t zeros = (mid + 1) - bv_rank1_nolock(bv, mid + 1);
-      if (zeros >= k + 1) {
-        hi = mid;
-      } else {
-        lo = mid + 1;
-      }
-    }
-    result = lo;
-  }
-  return result;
+  return bv_select(bv, k, false);
 }
 
 void ds_bitvector_destroy(ds_bitvector_t *bv) {

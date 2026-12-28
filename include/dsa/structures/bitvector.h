@@ -16,7 +16,9 @@ extern "C" {
  * "mutable" phase (set/clear); calling ds_bitvector_build freezes the contents
  * and computes a two-level rank index (superblocks + blocks) so that rank1
  * answers in O(1) and select1 in O(log n) via binary search over the index.
- * After build the bit contents must not be modified.
+ * A successful build freezes the vector. The direct setter ignores
+ * further writes, and set_ex reports DS_ERR_STATE for a valid index.
+ * Repeating build on a frozen vector succeeds without allocating.
  */
 
 typedef struct bitvector {
@@ -50,9 +52,8 @@ ds_status_t ds_bitvector_rank0_ex(ds_bitvector_t *bv, size_t index,
 ds_status_t ds_bitvector_select1_ex(ds_bitvector_t *bv, size_t k, size_t *out);
 ds_status_t ds_bitvector_select0_ex(ds_bitvector_t *bv, size_t k, size_t *out);
 bool ds_bitvector_get(ds_bitvector_t *bv, size_t index);
-/* Direct build: when the rank directory cannot be allocated, the vector
- * keeps the directory it had (none before a first build, so rank and
- * select must not be called); build_ex reports it */
+/* Direct build leaves the vector mutable on allocation failure.
+ * Use build_ex to check for success before calling rank or select. */
 void ds_bitvector_build(ds_bitvector_t *bv);
 /* DS_ERR_ALLOC when the rank directory cannot be allocated, with the
  * vector unchanged */

@@ -1,9 +1,10 @@
+#include <dsa/core/platform.h>
 #include <dsa/core/checked.h>
 #include <dsa/structures/wavelet_matrix.h>
 #include <limits.h>
 #include <string.h>
 
-#define WM_W (sizeof(unsigned long) * CHAR_BIT)
+#define WM_W DS_ULONG_BITS
 
 static int wm_bit(unsigned long v, unsigned level, unsigned bits) {
   return (int)((v >> (bits - 1 - level)) & 1UL);
@@ -39,6 +40,9 @@ ds_status_t ds_wavelet_matrix_build(ds_wavelet_matrix_t *wm,
   if (bits > WM_W) {
     return DS_ERR_INVALID;
   }
+  if (!ds_size_mul(n == 0 ? 1 : n, sizeof(unsigned long), &bytes)) {
+    return DS_ERR_OVERFLOW;
+  }
   if (bits == 0) {
     unsigned long mx = 0;
     for (i = 0; i < n; i++) {
@@ -57,9 +61,6 @@ ds_status_t ds_wavelet_matrix_build(ds_wavelet_matrix_t *wm,
   }
   wm->n = n;
   wm->context = context != NULL ? context : ds_default_context();
-  if (!ds_size_mul(n == 0 ? 1 : n, sizeof(unsigned long), &bytes)) {
-    return DS_ERR_OVERFLOW;
-  }
   wm->levels = (ds_rs_t *)ds_context_calloc(context, bits, sizeof(ds_rs_t));
   wm->zeros = (size_t *)ds_context_calloc(context, bits, sizeof(size_t));
   cur = (unsigned long *)ds_context_alloc(context, bytes);

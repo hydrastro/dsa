@@ -1,7 +1,9 @@
+#include "core/child_index.h"
+#include <dsa/core/platform.h>
 #include <dsa/structures/dfuds.h>
 #include <string.h>
 
-#define W (8 * sizeof(unsigned long))
+#define W DS_ULONG_BITS
 #define NONE DS_BP_NONE
 
 static void df_set(unsigned long *w, size_t i) { w[i / W] |= 1UL << (i % W); }
@@ -36,105 +38,64 @@ ds_status_t ds_dfuds_from_parents(ds_dfuds_t *t, const size_t *parent,
                                   size_t n, size_t *out_number,
                                   const ds_rs_ops_t *rs_ops,
                                   ds_context_t *context) {
-  size_t *first = NULL;
-  size_t *list = NULL;
-  size_t *stack = NULL;
-  unsigned long *w = NULL;
-  size_t root = NONE;
-  size_t i;
-  size_t pos = 0;
-  size_t seen = 0;
-  ds_status_t st = DS_OK;
+  ds_child_index_t children;
+  unsigned long *w;
+  size_t v, pos = 0, seen = 0;
+  ds_status_t st;
   if (t == NULL || (n > 0 && parent == NULL)) {
     return DS_ERR_NULL;
   }
   memset(t, 0, sizeof(*t));
-  if (n > ((size_t)-1) / 4 - 1) {
+  if (n > ((size_t)-1) / 4) {
     return DS_ERR_OVERFLOW;
   }
-  for (i = 0; i < n; i++) {
-    if (parent[i] == NONE) {
-      if (root != NONE) {
-        return DS_ERR_INVALID;
-      }
-      root = i;
-    } else if (parent[i] >= n) {
-      return DS_ERR_INVALID;
-    }
+  st = child_index_init(&children, parent, n, context);
+  if (st != DS_OK) {
+    return st;
   }
-  if (n > 0 && root == NONE) {
-    return DS_ERR_INVALID;
-  }
-  first = (size_t *)ds_context_calloc(context, n + 2, sizeof(size_t));
-  list = (size_t *)ds_context_alloc(context, (n + 1) * sizeof(size_t));
-  stack = (size_t *)ds_context_alloc(context, (n + 1) * sizeof(size_t));
   w = (unsigned long *)ds_context_calloc(context, (2 * n) / W + 1,
                                          sizeof(unsigned long));
-  if (first == NULL || list == NULL || stack == NULL || w == NULL) {
-    st = DS_ERR_ALLOC;
-    goto done;
+  if (w == NULL) {
+    child_index_destroy(&children, context);
+    return DS_ERR_ALLOC;
   }
-  for (i = 0; i < n; i++) {
-    if (parent[i] != NONE) {
-      first[parent[i] + 1]++;
-    }
-  }
-  for (i = 0; i < n; i++) {
-    first[i + 1] += first[i];
-  }
-  for (i = 0; i < n; i++) {
-    if (parent[i] != NONE) {
-      list[first[parent[i]]++] = i;
-    }
-  }
-  /* first[v] now ends v's children; shift back to starts */
-  for (i = n; i > 0; i--) {
-    first[i] = first[i - 1];
-  }
-  first[0] = 0;
+  v = children.root;
   if (n > 0) {
-    size_t sp = 0;
-    df_set(w, pos++); /* the leading open */
-    stack[sp++] = root;
-    while (sp > 0) {
-      size_t v = stack[--sp];
-      size_t d = first[v + 1] - first[v];
-      size_t k;
-      if (seen >= n) {
-        st = DS_ERR_INVALID;
-        goto done;
-      }
-      if (out_number != NULL) {
-        out_number[v] = seen;
-      }
-      seen++;
-      for (k = 0; k < d; k++) {
-        df_set(w, pos++);
-      }
-      pos++; /* the close */
-      /* children in reverse so the first is visited first */
-      for (k = d; k > 0; k--) {
-        if (sp >= n) {
-          st = DS_ERR_INVALID;
-          goto done;
-        }
-        stack[sp++] = list[first[v] + k - 1];
-      }
+    df_set(w, pos++); /* leading open */
+  }
+  while (v != NONE) {
+    size_t child = children.first[v];
+    size_t c;
+    children.first[v] = seen++;
+    /* Each child contributes one open to its parent's unary degree. */
+    for (c = child; c != NONE; c = children.next[c]) {
+      df_set(w, pos++);
     }
-    if (seen != n) {
-      st = DS_ERR_INVALID;
-      goto done;
+    pos++; /* close */
+    if (child != NONE) {
+      v = child;
+    } else {
+      while (v != NONE && children.next[v] == NONE) {
+        v = parent[v];
+      }
+      if (v != NONE) {
+        v = children.next[v];
+      }
     }
   }
-  st = ds_parens_build(&t->p, w, 2 * n, rs_ops, context);
+  if (seen != n) {
+    st = DS_ERR_INVALID;
+  } else {
+    st = ds_parens_build(&t->p, w, 2 * n, rs_ops, context);
+  }
   if (st == DS_OK) {
     t->nodes = n;
+    if (out_number != NULL && n != 0) {
+      memcpy(out_number, children.first, n * sizeof(size_t));
+    }
   }
-done:
-  ds_context_free(context, first);
-  ds_context_free(context, list);
-  ds_context_free(context, stack);
   ds_context_free(context, w);
+  child_index_destroy(&children, context);
   return st;
 }
 

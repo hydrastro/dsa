@@ -1,3 +1,6 @@
+#include "core/child_index.h"
+#include <dsa/core/checked.h>
+#include <dsa/core/platform.h>
 #include <dsa/structures/bp_tree.h>
 #include <limits.h>
 #include <string.h>
@@ -97,7 +100,7 @@ static const unsigned char bp_fcnt[256] = {
     1, 1, 2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 1, 1, 1, 1,
     1, 1, 1, 1, 2, 2, 1, 1, 1, 1, 2, 2, 1, 1, 1, 1};
 
-#define W (8 * sizeof(unsigned long))
+#define W DS_ULONG_BITS
 #define B ((size_t)DS_PARENS_BLOCK)
 #define NONE DS_BP_NONE
 
@@ -105,9 +108,16 @@ static bool bp_bit(const ds_parens_t *p, size_t i) {
   return ((p->words[i / W] >> (i % W)) & 1UL) != 0;
 }
 
-/* the byte of bits i .. i + 7, i a multiple of 8 */
+/* The lookup tables describe eight logical bits. A group can cross
+ * a word boundary when the word width is not divisible by eight. */
 static unsigned bp_byte(const ds_parens_t *p, size_t i) {
-  return (unsigned)((p->words[i / W] >> (i % W)) & 0xFFUL);
+  size_t word = i / W;
+  size_t offset = i % W;
+  unsigned long bits = p->words[word] >> offset;
+  if (W % 8U != 0 && W - offset < 8U) {
+    bits |= p->words[word + 1] << (W - offset);
+  }
+  return (unsigned)(bits & 0xFFUL);
 }
 
 /* excess of the prefix of length k (k bits), 0 <= k <= n */
@@ -342,8 +352,8 @@ static void bp_scan_max(const ds_parens_t *p, size_t from, size_t to, long cur,
 
 /* the canonical tree nodes covering leaves [l, r], left to right */
 static size_t bp_cover(const ds_parens_t *p, size_t l, size_t r, size_t *out) {
-  size_t left[2 * 8 * sizeof(size_t)];
-  size_t right[2 * 8 * sizeof(size_t)];
+  size_t left[2 * DS_STORAGE_BITS(size_t)];
+  size_t right[2 * DS_STORAGE_BITS(size_t)];
   size_t nl = 0;
   size_t nr = 0;
   size_t i;
@@ -381,7 +391,7 @@ static void bp_min_range(const ds_parens_t *p, size_t a, size_t c, long *m,
   }
   bp_scan_min(p, a - 1, bp_block_end(p, ba), bp_e(p, a - 1), m, count);
   if (ba + 1 < bc) {
-    size_t nodes[4 * 8 * sizeof(size_t)];
+    size_t nodes[4 * DS_STORAGE_BITS(size_t)];
     size_t k = bp_cover(p, ba + 1, bc - 1, nodes);
     size_t i;
     for (i = 0; i < k; i++) {
@@ -407,7 +417,7 @@ static long bp_max_range(const ds_parens_t *p, size_t a, size_t c) {
   }
   bp_scan_max(p, a - 1, bp_block_end(p, ba), bp_e(p, a - 1), &m);
   if (ba + 1 < bc) {
-    size_t nodes[4 * 8 * sizeof(size_t)];
+    size_t nodes[4 * DS_STORAGE_BITS(size_t)];
     size_t k = bp_cover(p, ba + 1, bc - 1, nodes);
     size_t i;
     for (i = 0; i < k; i++) {
@@ -452,7 +462,7 @@ static size_t bp_select_min(const ds_parens_t *p, size_t a, size_t c, long m,
     return r;
   }
   if (ba + 1 < bc) {
-    size_t nodes[4 * 8 * sizeof(size_t)];
+    size_t nodes[4 * DS_STORAGE_BITS(size_t)];
     size_t n = bp_cover(p, ba + 1, bc - 1, nodes);
     size_t i;
     for (i = 0; i < n; i++) {
@@ -598,23 +608,27 @@ long ds_parens_excess(const ds_parens_t *p, size_t i) {
 
 size_t ds_parens_fwd_search(const ds_parens_t *p, size_t i, long d) {
   size_t k;
-  if (p == NULL || i >= p->n) {
+  long target;
+  if (p == NULL || i >= p->n ||
+      !ds_long_add(bp_e(p, i + 1), d, &target)) {
     return NONE;
   }
-  k = bp_fwd(p, i + 1, bp_e(p, i + 1) + d);
+  k = bp_fwd(p, i + 1, target);
   return k == NONE ? NONE : k - 1;
 }
 
 size_t ds_parens_bwd_search(const ds_parens_t *p, size_t i, long d,
                             bool *before) {
   size_t k;
+  long target;
   if (before != NULL) {
     *before = false;
   }
-  if (p == NULL || i >= p->n) {
+  if (p == NULL || i >= p->n ||
+      !ds_long_add(bp_e(p, i + 1), d, &target)) {
     return NONE;
   }
-  k = bp_bwd(p, i + 1, bp_e(p, i + 1) + d);
+  k = bp_bwd(p, i + 1, target);
   if (k == 0) {
     if (before != NULL) {
       *before = true;
@@ -743,109 +757,60 @@ ds_status_t ds_bp_from_parens(ds_bp_tree_t *t, const unsigned long *words,
 ds_status_t ds_bp_from_parents(ds_bp_tree_t *t, const size_t *parent, size_t n,
                                size_t *out_number, const ds_rs_ops_t *rs_ops,
                                ds_context_t *context) {
-  size_t *first = NULL; /* children of each node, in input order */
-  size_t *list = NULL;
-  size_t *stack = NULL;
-  size_t *next = NULL;
-  unsigned long *w = NULL;
-  size_t root = NONE;
-  size_t i;
-  size_t pos = 0;
-  size_t seen = 0;
-  ds_status_t st = DS_OK;
+  ds_child_index_t children;
+  unsigned long *w;
+  size_t v, pos = 0, seen = 0;
+  ds_status_t st;
   if (t == NULL || (n > 0 && parent == NULL)) {
     return DS_ERR_NULL;
   }
   memset(t, 0, sizeof(*t));
-  if (n > ((size_t)-1) / 4 - 1) {
+  if (n > ((size_t)-1) / 4) {
     return DS_ERR_OVERFLOW;
   }
-  for (i = 0; i < n; i++) {
-    if (parent[i] == NONE) {
-      if (root != NONE) {
-        return DS_ERR_INVALID;
-      }
-      root = i;
-    } else if (parent[i] >= n) {
-      return DS_ERR_INVALID;
-    }
+  st = child_index_init(&children, parent, n, context);
+  if (st != DS_OK) {
+    return st;
   }
-  if (n > 0 && root == NONE) {
-    return DS_ERR_INVALID;
-  }
-  first = (size_t *)ds_context_calloc(context, n + 1, sizeof(size_t));
-  list = (size_t *)ds_context_alloc(context, (n + 1) * sizeof(size_t));
-  stack = (size_t *)ds_context_alloc(context, (n + 1) * sizeof(size_t));
-  next = (size_t *)ds_context_alloc(context, (n + 1) * sizeof(size_t));
   w = (unsigned long *)ds_context_calloc(context, (2 * n) / W + 1,
                                          sizeof(unsigned long));
-  if (first == NULL || list == NULL || stack == NULL || next == NULL ||
-      w == NULL) {
-    st = DS_ERR_ALLOC;
-    goto done;
+  if (w == NULL) {
+    child_index_destroy(&children, context);
+    return DS_ERR_ALLOC;
   }
-  /* counting sort of the children by parent, keeping input order */
-  for (i = 0; i < n; i++) {
-    if (parent[i] != NONE) {
-      first[parent[i] + 1]++;
-    }
-  }
-  for (i = 0; i < n; i++) {
-    first[i + 1] += first[i];
-  }
-  for (i = 0; i <= n; i++) {
-    next[i] = first[i];
-  }
-  for (i = 0; i < n; i++) {
-    if (parent[i] != NONE) {
-      list[next[parent[i]]++] = i;
-    }
-  }
-  for (i = 0; i <= n; i++) {
-    next[i] = first[i]; /* reused as the next child to visit */
-  }
-  if (n > 0) {
-    size_t sp = 0;
-    stack[sp++] = root;
+  v = children.root;
+  while (v != NONE) {
+    size_t child = children.first[v];
+    /* The parent links are our return path. Reuse each consumed head
+     * for the preorder map until the rank/select backend succeeds. */
+    children.first[v] = seen++;
     bp_set(w, pos++);
-    if (out_number != NULL) {
-      out_number[root] = seen;
-    }
-    seen++;
-    while (sp > 0) {
-      size_t v = stack[sp - 1];
-      if (next[v] < first[v + 1]) {
-        size_t c = list[next[v]++];
-        if (seen >= n || sp >= n) {
-          st = DS_ERR_INVALID; /* a cycle */
-          goto done;
+    if (child != NONE) {
+      v = child;
+    } else {
+      while (v != NONE) {
+        pos++; /* close this node */
+        if (children.next[v] != NONE) {
+          v = children.next[v];
+          break;
         }
-        bp_set(w, pos++);
-        if (out_number != NULL) {
-          out_number[c] = seen;
-        }
-        seen++;
-        stack[sp++] = c;
-      } else {
-        pos++; /* the close: a zero bit */
-        sp--;
+        v = parent[v];
       }
     }
-    if (seen != n) {
-      st = DS_ERR_INVALID; /* nodes on cycles never reached */
-      goto done;
-    }
   }
-  st = ds_parens_build(&t->p, w, 2 * n, rs_ops, context);
+  if (seen != n) {
+    st = DS_ERR_INVALID;
+  } else {
+    st = ds_parens_build(&t->p, w, 2 * n, rs_ops, context);
+  }
   if (st == DS_OK) {
     t->nodes = n;
+    if (out_number != NULL && n != 0) {
+      memcpy(out_number, children.first, n * sizeof(size_t));
+    }
   }
-done:
-  ds_context_free(context, first);
-  ds_context_free(context, list);
-  ds_context_free(context, stack);
-  ds_context_free(context, next);
   ds_context_free(context, w);
+  child_index_destroy(&children, context);
   return st;
 }
 

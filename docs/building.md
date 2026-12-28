@@ -42,6 +42,33 @@ long. `DS_CRC32C_PORTABLE` disables the instruction path but keeps the
 tables. Wider bytes use the bitwise implementation. These switches
 affect the library build. Use a fresh `BUILD_DIR` when changing them.
 
+## Building just the succinct structures
+
+Use `make succinct` to build `build/libdsa-succinct.a`. It includes bitsets,
+bitvectors, packed arrays, rank/select, Elias–Fano, wavelet trees and
+matrices, and the LOUDS, balanced parentheses and DFUDS tree encodings.
+It also includes their core dependencies, bit operations and CRC-32C.
+The build skips the Unicode generator, file formats and shared library.
+
+For example, try the [device lookup](../examples/sparse_wavelet.c) with
+portable bit operations and a table-free checksum.
+
+```sh
+make -j4 BUILD_DIR=build/small CPPFLAGS="-DDS_BITS_PORTABLE -DDS_CRC32C_SMALL" succinct-examples
+./build/small/succinct/sparse_wavelet
+```
+
+Include the individual module headers and link against this archive alone.
+The same runtime requirements for the core still apply. The default
+allocator uses the C heap. The example supplies an arena for both the
+index and its construction buffers.
+
+The structures pack bits by the value width of `unsigned long`. A buffer
+size still counts native C bytes. For example, on a machine with 16-bit
+bytes and a 32-bit unsigned long without padding, a word occupies two
+bytes and carries 32 bits. Check the build on your target before relying
+on it for a particular compiler or ABI.
+
 ## Include only what you need
 
 | Header | Includes |

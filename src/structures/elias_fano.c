@@ -1,17 +1,10 @@
+#include "core/word.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/elias_fano.h>
 #include <limits.h>
 #include <string.h>
 
-#define EF_W (sizeof(unsigned long) * CHAR_BIT)
-
-/* SWAR popcount, valid for any word of up to 255 bits */
-static unsigned ef_popcount(unsigned long x) {
-  x = x - ((x >> 1) & (~0UL / 3));
-  x = (x & (~0UL / 5)) + ((x >> 2) & (~0UL / 5));
-  x = (x + (x >> 4)) & (~0UL / 17);
-  return (unsigned)((x * (~0UL / 255)) >> (EF_W - CHAR_BIT));
-}
+#define EF_W DS_ULONG_BITS
 
 static int ef_get_bit(const unsigned long *v, size_t i) {
   return (int)((v[i / EF_W] >> (i % EF_W)) & 1UL);
@@ -195,7 +188,7 @@ static ds_status_t ef_sel_build(ds_elias_fano_t *ef, ds_ef_select_t *s,
         if (!s->is_long[b] && ((m >> j) & 1u) != 0) {
           size_t slot =
               s->dir[b] +
-              ef_popcount((unsigned long)(m & ((1u << j) - 1u))) * DS_EF_SUB +
+              DS_WORD_POPCOUNT((unsigned long)(m & ((1u << j) - 1u))) * DS_EF_SUB +
               r % DS_EF_SUB;
           s->spos[slot] = (unsigned short)(i - s->start[b]);
         }
@@ -225,7 +218,7 @@ static size_t ef_select(const ds_elias_fano_t *ef, size_t k, int bit) {
   if (((m >> j) & 1u) != 0) {
     return s->start[b] +
            s->spos[s->dir[b] +
-                   ef_popcount((unsigned long)(m & ((1u << j) - 1u))) *
+                   DS_WORD_POPCOUNT((unsigned long)(m & ((1u << j) - 1u))) *
                        DS_EF_SUB +
                    left];
   }
@@ -235,20 +228,13 @@ static size_t ef_select(const ds_elias_fano_t *ef, size_t k, int bit) {
   word = bit ? ef->high[w] : ~ef->high[w];
   word &= ~0UL << (pos % EF_W); /* from pos on */
   for (;;) {
-    unsigned c = ef_popcount(word);
+    unsigned c = DS_WORD_POPCOUNT(word);
     if (left < c) {
       while (left > 0) {
         word &= word - 1;
         left--;
       }
-      /* lowest set bit */
-      {
-        unsigned bb = 0;
-        while (((word >> bb) & 1UL) == 0) {
-          bb++;
-        }
-        return w * EF_W + bb;
-      }
+      return w * EF_W + DS_WORD_CTZ(word);
     }
     left -= c;
     w++;
@@ -261,7 +247,8 @@ ds_status_t ds_elias_fano_build(ds_elias_fano_t *ef,
                                 unsigned long universe,
                                 ds_context_t *context) {
   size_t i;
-  size_t words;
+  size_t words, low_bits, high_bits;
+  unsigned long high;
   unsigned l = 0;
   if (ef == NULL || (n > 0 && values == NULL)) {
     return DS_ERR_NULL;
@@ -270,13 +257,13 @@ ds_status_t ds_elias_fano_build(ds_elias_fano_t *ef,
   if (universe == 0) {
     return DS_ERR_INVALID;
   }
+  if (n > ((size_t)-1) / sizeof(*values)) {
+    return DS_ERR_OVERFLOW;
+  }
   for (i = 0; i < n; i++) {
     if (values[i] >= universe || (i > 0 && values[i] < values[i - 1])) {
       return DS_ERR_INVALID;
     }
-  }
-  if (n > (size_t)-1 / EF_W / 4) {
-    return DS_ERR_OVERFLOW;
   }
   if (n == 0) {
     /* nothing to encode: the widest low part keeps the high part at one
@@ -286,15 +273,24 @@ ds_status_t ds_elias_fano_build(ds_elias_fano_t *ef,
   while (n > 0 && l + 1 < EF_W && (universe >> (l + 1)) >= n) {
     l++;
   }
+  /* Check the chosen partition. A dense sequence may need no low
+   * bits at all, even on a target with a small size_t. */
+  high = universe >> l;
+  if ((unsigned long)(size_t)high != high ||
+      !ds_size_add(n, (size_t)high, &high_bits) ||
+      !ds_size_add(high_bits, 1, &high_bits) ||
+      !ds_size_mul(n, l, &low_bits)) {
+    return DS_ERR_OVERFLOW;
+  }
   ef->n = n;
   ef->universe = universe;
   ef->low_bits = l;
   ef->context = context != NULL ? context : ds_default_context();
-  ef->high_bits = n + (size_t)(universe >> l) + 1;
+  ef->high_bits = high_bits;
   words = ef->high_bits / EF_W + 2;
   ef->high = (unsigned long *)ds_context_calloc(context, words,
                                                 sizeof(unsigned long));
-  ef->low = (unsigned long *)ds_context_calloc(context, (n * l) / EF_W + 2,
+  ef->low = (unsigned long *)ds_context_calloc(context, low_bits / EF_W + 2,
                                                sizeof(unsigned long));
   if (ef->high == NULL || ef->low == NULL) {
     ds_elias_fano_destroy(ef);
@@ -341,7 +337,7 @@ static size_t ef_sel_bytes(const ds_ef_select_t *s) {
     if (s->is_long[i]) {
       longs++;
     } else {
-      subs += ef_popcount((unsigned long)s->mask[i]);
+      subs += DS_WORD_POPCOUNT((unsigned long)s->mask[i]);
     }
   }
   return s->blocks * (2 * sizeof(size_t) + sizeof(unsigned short) + 1 +

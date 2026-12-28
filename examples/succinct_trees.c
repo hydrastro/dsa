@@ -1,13 +1,14 @@
-#include <stdlib.h>
 /*
- * One tree in three succinct forms: LOUDS (level order), balanced
+ * One tree in two succinct forms, balanced
  * parentheses (preorder, range min-max tree) and DFUDS (preorder, unary
  * degrees). Each answers navigation in about 2 bits per node plus its
  * directories; they number nodes differently, so each reports which input
  * node it means.
  */
-#include <dsa.h>
+#include <dsa/structures/bp_tree.h>
+#include <dsa/structures/dfuds.h>
 #include <stdio.h>
+#include <stdlib.h>
 
 /*        0
  *      / | \
@@ -26,8 +27,11 @@ int main(void) {
   size_t df_num[10];
   size_t bp_of[10]; /* preorder number -> input node */
   size_t i;
-  if (ds_bp_from_parents(&bp, parent, 10, bp_num, NULL, NULL) != DS_OK ||
-      ds_dfuds_from_parents(&df, parent, 10, df_num, NULL, NULL) != DS_OK) {
+  if (ds_bp_from_parents(&bp, parent, 10, bp_num, NULL, NULL) != DS_OK) {
+    return EXIT_FAILURE;
+  }
+  if (ds_dfuds_from_parents(&df, parent, 10, df_num, NULL, NULL) != DS_OK) {
+    ds_bp_destroy(&bp);
     return EXIT_FAILURE;
   }
   for (i = 0; i < 10; i++) {

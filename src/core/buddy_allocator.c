@@ -1,4 +1,5 @@
 #include <dsa/core/buddy_allocator.h>
+#include <dsa/core/platform.h>
 #include <string.h>
 
 #define BD_NONE ((size_t)-1)
@@ -37,7 +38,7 @@ ds_status_t ds_buddy_init(ds_buddy_t *b, void *buffer, size_t min_block,
     return DS_ERR_NULL;
   }
   if (min_block == 0 || (min_block & (min_block - 1)) != 0 || max_order > 40 ||
-      max_order >= sizeof(size_t) * 8 - 1) {
+      max_order >= DS_SIZE_BITS - 1U) {
     return DS_ERR_INVALID;
   }
   memset(b, 0, sizeof(*b));

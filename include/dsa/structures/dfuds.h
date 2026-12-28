@@ -45,7 +45,8 @@ typedef struct ds_dfuds {
 } ds_dfuds_t;
 
 /* parent[i] is the parent of input node i (DS_BP_NONE for the root);
- * out_number (optional) receives each input node's preorder number */
+ * out_number (optional) receives each input node's preorder number
+ * on success and is unchanged on failure. */
 ds_status_t ds_dfuds_from_parents(ds_dfuds_t *t, const size_t *parent,
                                   size_t n, size_t *out_number,
                                   const ds_rs_ops_t *rs_ops,

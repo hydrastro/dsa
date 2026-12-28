@@ -1,6 +1,5 @@
 #include <dsa/core/allocators.h>
 #include <dsa/core/checked.h>
-#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 

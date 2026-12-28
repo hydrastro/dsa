@@ -1,8 +1,9 @@
+#include "core/word.h"
 #include <dsa/structures/bitset.h>
 #include <limits.h>
 #include <stdlib.h>
 
-#define DS_BITSET_BITS_PER_WORD (sizeof(unsigned long) * CHAR_BIT)
+#define DS_BITSET_BITS_PER_WORD DS_ULONG_BITS
 
 static size_t bitset_word_index(size_t bit) {
   return bit / DS_BITSET_BITS_PER_WORD;
@@ -10,15 +11,6 @@ static size_t bitset_word_index(size_t bit) {
 
 static unsigned long bitset_bit_mask(size_t bit) {
   return 1UL << (bit % DS_BITSET_BITS_PER_WORD);
-}
-
-static size_t bitset_popcount_word(unsigned long word) {
-  size_t count = 0;
-  while (word != 0UL) {
-    word &= word - 1UL;
-    count += 1;
-  }
-  return count;
 }
 
 static ds_bitset_t *bitset_create_internal(size_t num_bits,
@@ -57,8 +49,8 @@ ds_bitset_t *ds_bitset_create(size_t num_bits, ds_context_t *context) {
 }
 ds_status_t ds_bitset_create_context(size_t num_bits, ds_context_t *context,
                                      ds_bitset_t **out) {
-  size_t words = num_bits / (sizeof(unsigned long) * CHAR_BIT) +
-                 (num_bits % (sizeof(unsigned long) * CHAR_BIT) != 0);
+  size_t words = num_bits / DS_ULONG_BITS +
+                 (num_bits % DS_ULONG_BITS != 0);
   if (out == NULL) {
     return DS_ERR_NULL;
   }
@@ -158,7 +150,7 @@ size_t ds_bitset_count(ds_bitset_t *bitset) {
   size_t count = 0;
   size_t i;
   for (i = 0; i < bitset->num_words; i++) {
-    count += bitset_popcount_word(bitset->words[i]);
+    count += DS_WORD_POPCOUNT(bitset->words[i]);
   }
   return count;
 }
@@ -205,19 +197,6 @@ size_t ds_bitset_find_first(ds_bitset_t *bitset) {
   return ds_bitset_find_next(bitset, DS_BITSET_NPOS);
 }
 
-static size_t bitset_lowest_bit(unsigned long word) {
-  size_t bit = 0;
-  while ((word & 0xFFUL) == 0UL) {
-    word >>= 8;
-    bit += 8;
-  }
-  while ((word & 1UL) == 0UL) {
-    word >>= 1;
-    bit++;
-  }
-  return bit;
-}
-
 /* skips empty words whole */
 size_t ds_bitset_find_next(ds_bitset_t *bitset, size_t index) {
   size_t start;
@@ -238,7 +217,7 @@ size_t ds_bitset_find_next(ds_bitset_t *bitset, size_t index) {
   for (;;) {
     word &= bitset_word_mask(bitset, w);
     if (word != 0UL) {
-      return w * DS_BITSET_BITS_PER_WORD + bitset_lowest_bit(word);
+      return w * DS_BITSET_BITS_PER_WORD + DS_WORD_CTZ(word);
     }
     if (++w >= bitset->num_words) {
       return DS_BITSET_NPOS;

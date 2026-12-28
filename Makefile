@@ -45,16 +45,29 @@ GEN_BIN := $(BUILD_DIR)/tools/gen_ucd
 INCLUDES := -Iinclude -Isrc -I$(GEN_DIR)
 LIB_STATIC := $(BUILD_DIR)/libdsa.a
 LIB_SHARED := $(BUILD_DIR)/libdsa.so
+# This standalone subset has no Unicode generator or on-disk formats.
+LIB_SUCCINCT := $(BUILD_DIR)/libdsa-succinct.a
+SUCCINCT_CORE := allocators buddy_allocator checked context diagnostic error platform status
+SUCCINCT_ALGO := bits crc32c
+SUCCINCT_STRUCTURES := bitset bitvector bp_tree dfuds elias_fano louds \
+                       packed_array rank_select wavelet_matrix wavelet_tree
+SUCCINCT_OBJ := $(addprefix $(BUILD_DIR)/obj/core/,$(addsuffix .o,$(SUCCINCT_CORE))) \
+                $(addprefix $(BUILD_DIR)/obj/algorithms/,$(addsuffix .o,$(SUCCINCT_ALGO))) \
+                $(addprefix $(BUILD_DIR)/obj/structures/,$(addsuffix .o,$(SUCCINCT_STRUCTURES)))
+SUCCINCT_EXAMPLES := frame_checksum sparse_wavelet succinct_structures succinct_trees
+
 EXAMPLE_SRC := $(sort $(wildcard examples/*.c))
 EXAMPLE_BIN := $(patsubst examples/%.c,$(BUILD_DIR)/examples/%,$(EXAMPLE_SRC))
 UCD_FILES := data/UnicodeData.txt data/CaseFolding.txt \
              data/CompositionExclusions.txt data/GraphemeBreakProperty.txt \
              data/emoji-data.txt data/DerivedCoreProperties.txt
 
-.PHONY: all examples unicode-data install uninstall clean check-headers \
+.PHONY: all examples succinct succinct-examples unicode-data install uninstall clean check-headers \
         check-noinline check-o3 format format-check lint
 all: $(LIB_STATIC) $(LIB_SHARED)
 examples: $(EXAMPLE_BIN)
+succinct: $(LIB_SUCCINCT)
+succinct-examples: $(addprefix $(BUILD_DIR)/succinct/,$(SUCCINCT_EXAMPLES))
 unicode-data: $(GEN_C) $(GEN_H)
 
 $(GEN_BIN): tools/gen_ucd.c Makefile
@@ -91,6 +104,14 @@ $(GEN_OBJ): $(GEN_C) $(GEN_H) Makefile
 $(LIB_STATIC): $(LIB_OBJ) $(GEN_OBJ) Makefile
 	@rm -f $@
 	$(AR) $(ARFLAGS) $@ $(LIB_OBJ) $(GEN_OBJ)
+
+$(LIB_SUCCINCT): $(SUCCINCT_OBJ) Makefile
+	@rm -f $@
+	$(AR) $(ARFLAGS) $@ $(SUCCINCT_OBJ)
+
+$(BUILD_DIR)/succinct/%: examples/%.c $(LIB_SUCCINCT) Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(EXAMPLE_CFLAGS) -Iinclude $(LDFLAGS) -o $@ $< $(LIB_SUCCINCT) $(LDLIBS)
 
 $(LIB_SHARED): $(LIB_OBJ) $(GEN_OBJ) Makefile
 	$(CC) $(CFLAGS) $(LDFLAGS) -shared -o $@ $(LIB_OBJ) $(GEN_OBJ) $(LDLIBS)

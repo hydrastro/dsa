@@ -1,156 +1,94 @@
+#include <dsa/core/platform.h>
 #include <dsa/structures/wavelet_tree.h>
 #include <stdlib.h>
 
 static void wavelet_destroy_node(ds_wavelet_tree_t *wt,
                                  ds_wavelet_node_t *node);
 
-/* the subtree over symbols lo..hi of seq; NULL when memory runs out, with
- * everything it took released. The recursion is log2(sigma) deep. */
-static ds_wavelet_node_t *wavelet_build(ds_wavelet_tree_t *wt, size_t *seq,
-                                        size_t length, size_t lo, size_t hi) {
+/* Both extrema occur in this slice. Splitting at their midpoint makes
+ * both children nonempty and at least halves the width (rounded up).
+ * Children partition disjoint slices of the same two work buffers. */
+static ds_status_t wavelet_build(ds_wavelet_tree_t *wt, const size_t *seq,
+                                 size_t *dest, size_t *spare, size_t length,
+                                 size_t lo, size_t hi, ds_wavelet_node_t **out) {
   ds_wavelet_node_t *node;
-  size_t mid;
-  size_t i;
-  size_t left_len = 0;
-  size_t right_len = 0;
-  size_t *left_seq;
-  size_t *right_seq;
-  size_t li;
-  size_t ri;
-  node = (ds_wavelet_node_t *)ds_context_alloc(wt->context,
-                                               sizeof(ds_wavelet_node_t));
+  size_t mid = lo + (hi - lo) / 2;
+  size_t left_hi = lo, right_lo = hi;
+  size_t left = 0, right, i;
+  ds_status_t st;
+  node = (ds_wavelet_node_t *)ds_context_alloc(wt->context, sizeof(*node));
   if (node == NULL) {
-    return NULL;
+    return DS_ERR_ALLOC;
   }
-  node->left = NULL;
-  node->right = NULL;
   node->lo = lo;
   node->hi = hi;
+  node->left = NULL;
+  node->right = NULL;
   node->bv = NULL;
   if (lo == hi) {
-    /* leaf: a run of a single symbol, no bitvector needed */
-    return node;
+    *out = node;
+    return DS_OK;
   }
-  mid = lo + (hi - lo) / 2;
-  if (ds_bitvector_create_context(length, wt->context, &node->bv) != DS_OK) {
-    node->bv = NULL;
-  }
-  if (node->bv == NULL) {
-    wavelet_destroy_node(wt, node);
-    return NULL;
+  st = ds_bitvector_create_context(length, wt->context, &node->bv);
+  if (st != DS_OK) {
+    ds_context_free(wt->context, node);
+    return st;
   }
   for (i = 0; i < length; i++) {
-    if (seq[i] > mid) {
+    if (seq[i] <= mid) {
+      left++;
+      if (seq[i] > left_hi) {
+        left_hi = seq[i];
+      }
+    } else {
       ds_bitvector_set(node->bv, i, true);
-      right_len += 1;
-    } else {
-      left_len += 1;
+      if (seq[i] < right_lo) {
+        right_lo = seq[i];
+      }
     }
   }
-  /* partition into child subsequences (stable order preserved) */
-  left_seq =
-      left_len > 0
-          ? (size_t *)ds_context_alloc(wt->context, left_len * sizeof(size_t))
-          : NULL;
-  right_seq =
-      right_len > 0
-          ? (size_t *)ds_context_alloc(wt->context, right_len * sizeof(size_t))
-          : NULL;
-  if (ds_bitvector_build_ex(node->bv) != DS_OK ||
-      (left_len > 0 && left_seq == NULL) ||
-      (right_len > 0 && right_seq == NULL)) {
-    if (left_seq != NULL) {
-      ds_context_free(wt->context, left_seq);
+  st = ds_bitvector_build_ex(node->bv);
+  if (st == DS_OK) {
+    /* Finish the stable partition before reusing the input as scratch. */
+    right = left;
+    left = 0;
+    for (i = 0; i < length; i++) {
+      if (seq[i] <= mid) {
+        dest[left++] = seq[i];
+      } else {
+        dest[right++] = seq[i];
+      }
     }
-    if (right_seq != NULL) {
-      ds_context_free(wt->context, right_seq);
+    st = wavelet_build(wt, dest, spare, dest, left, lo, left_hi, &node->left);
+    if (st == DS_OK) {
+      st = wavelet_build(wt, dest + left, spare + left, dest + left,
+                         length - left, right_lo, hi, &node->right);
     }
+  }
+  if (st != DS_OK) {
     wavelet_destroy_node(wt, node);
-    return NULL;
+    return st;
   }
-  li = 0;
-  ri = 0;
-  for (i = 0; i < length; i++) {
-    if (seq[i] > mid) {
-      right_seq[ri] = seq[i];
-      ri += 1;
-    } else {
-      left_seq[li] = seq[i];
-      li += 1;
-    }
-  }
-  node->left = wavelet_build(wt, left_seq, left_len, lo, mid);
-  if (left_seq != NULL) {
-    ds_context_free(wt->context, left_seq);
-  }
-  if (node->left != NULL) {
-    node->right = wavelet_build(wt, right_seq, right_len, mid + 1, hi);
-  }
-  if (right_seq != NULL) {
-    ds_context_free(wt->context, right_seq);
-  }
-  if (node->left == NULL || node->right == NULL) {
-    wavelet_destroy_node(wt, node);
-    return NULL;
-  }
-  return node;
+  *out = node;
+  return DS_OK;
 }
 
-static ds_wavelet_tree_t *wavelet_tree_create_internal(const size_t *sequence,
-                                                       size_t length,
-                                                       size_t sigma,
-                                                       ds_context_t *context) {
-  ds_wavelet_tree_t *wt;
-  size_t *work;
-  size_t i;
-  if ((length > 0 && sequence == NULL) ||
-      length > (size_t)-1 / sizeof(size_t)) {
-    return NULL;
-  }
-  for (i = 0; i < length; i++) {
-    if (sequence[i] >= (sigma > 0 ? sigma : 1)) {
-      return NULL;
-    }
-  }
-  wt = (ds_wavelet_tree_t *)ds_context_alloc(context,
-                                             sizeof(ds_wavelet_tree_t));
-  if (wt == NULL) {
-    return NULL;
-  }
-  wt->context = context != NULL ? context : ds_default_context();
-
-  wt->length = length;
-  wt->sigma = sigma < 1 ? 1 : sigma;
-  work = length > 0
-             ? (size_t *)ds_context_alloc(context, length * sizeof(size_t))
-             : NULL;
-  if (length > 0 && work == NULL) {
-    ds_context_free(context, wt);
-    return NULL;
-  }
-  for (i = 0; i < length; i++) {
-    work[i] = sequence[i];
-  }
-  wt->root = wavelet_build(wt, work, length, 0, wt->sigma - 1);
-  if (work != NULL) {
-    ds_context_free(context, work);
-  }
-  if (wt->root == NULL) {
-    ds_context_free(context, wt);
-    return NULL;
-  }
-  return wt;
-}
 ds_wavelet_tree_t *ds_wavelet_tree_create(const size_t *sequence,
                                           size_t length, size_t sigma,
                                           ds_context_t *context) {
-  return wavelet_tree_create_internal(sequence, length, sigma, context);
+  ds_wavelet_tree_t *wt;
+  (void)ds_wavelet_tree_create_context(sequence, length, sigma, context, &wt);
+  return wt;
 }
+
 ds_status_t ds_wavelet_tree_create_context(const size_t *sequence,
                                            size_t length, size_t sigma,
                                            ds_context_t *context,
                                            ds_wavelet_tree_t **out) {
-  size_t i;
+  ds_wavelet_tree_t *wt;
+  size_t lo = sigma, hi = 0, i;
+  size_t *dest = NULL, *spare = NULL;
+  ds_status_t st = DS_OK;
   if (out == NULL) {
     return DS_ERR_NULL;
   }
@@ -168,11 +106,41 @@ ds_status_t ds_wavelet_tree_create_context(const size_t *sequence,
     if (sequence[i] >= sigma) {
       return DS_ERR_RANGE;
     }
+    if (sequence[i] < lo) {
+      lo = sequence[i];
+    }
+    if (sequence[i] > hi) {
+      hi = sequence[i];
+    }
   }
-  *out = wavelet_tree_create_internal(sequence, length, sigma,
-                                      context != NULL ? context
-                                                      : ds_default_context());
-  return *out != NULL ? DS_OK : DS_ERR_ALLOC;
+  wt = (ds_wavelet_tree_t *)ds_context_alloc(context, sizeof(*wt));
+  if (wt == NULL) {
+    return DS_ERR_ALLOC;
+  }
+  wt->context = context != NULL ? context : ds_default_context();
+  wt->root = NULL;
+  wt->length = length;
+  wt->sigma = sigma;
+  if (lo < hi) {
+    dest = (size_t *)ds_context_alloc(context, length * sizeof(*dest));
+    if (dest != NULL) {
+      spare = (size_t *)ds_context_alloc(context, length * sizeof(*spare));
+    }
+    if (spare == NULL) {
+      st = DS_ERR_ALLOC;
+    }
+  }
+  if (st == DS_OK && length != 0) {
+    st = wavelet_build(wt, sequence, dest, spare, length, lo, hi, &wt->root);
+  }
+  ds_context_free(context, dest);
+  ds_context_free(context, spare);
+  if (st != DS_OK) {
+    ds_context_free(context, wt);
+    return st;
+  }
+  *out = wt;
+  return DS_OK;
 }
 
 static size_t wavelet_access_nolock(ds_wavelet_tree_t *wt, size_t index) {
@@ -201,33 +169,32 @@ size_t ds_wavelet_tree_access(ds_wavelet_tree_t *wt, size_t index) {
 
 size_t ds_wavelet_tree_rank(ds_wavelet_tree_t *wt, size_t symbol,
                             size_t index) {
-  ds_wavelet_node_t *node;
-  size_t result;
-  if (symbol >= wt->sigma || index > wt->length) {
-    result = 0;
-  } else {
-    node = wt->root;
-    while (node->lo != node->hi) {
-      size_t mid = node->lo + (node->hi - node->lo) / 2;
-      if (symbol > mid) {
-        index = ds_bitvector_rank1(node->bv, index);
-        node = node->right;
-      } else {
-        index = ds_bitvector_rank0(node->bv, index);
-        node = node->left;
-      }
-    }
-    result = index;
+  ds_wavelet_node_t *node = wt->root;
+  if (index > wt->length) {
+    return 0;
   }
-  return result;
+  while (index != 0 && symbol >= node->lo && symbol <= node->hi) {
+    size_t mid = node->lo + (node->hi - node->lo) / 2;
+    if (node->lo == node->hi) {
+      return index;
+    }
+    if (symbol > mid) {
+      index = ds_bitvector_rank1(node->bv, index);
+      node = node->right;
+    } else {
+      index = ds_bitvector_rank0(node->bv, index);
+      node = node->left;
+    }
+  }
+  return 0;
 }
 
 size_t ds_wavelet_tree_select(ds_wavelet_tree_t *wt, size_t symbol, size_t k) {
-  ds_wavelet_node_t *path[8 * sizeof(size_t) + 2];
+  ds_wavelet_node_t *path[DS_STORAGE_BITS(size_t) + 2];
   size_t depth = 0;
   ds_wavelet_node_t *node;
   size_t result;
-  if (symbol >= wt->sigma) {
+  if (symbol >= wt->sigma || k >= wt->length) {
     return DS_WAVELET_NPOS;
   }
   /* descend to the leaf for `symbol`, recording the path */
@@ -237,6 +204,9 @@ size_t ds_wavelet_tree_select(ds_wavelet_tree_t *wt, size_t symbol, size_t k) {
     path[depth] = node;
     depth += 1;
     node = (symbol > mid) ? node->right : node->left;
+  }
+  if (node->lo != symbol) {
+    return DS_WAVELET_NPOS;
   }
   /* climb back up, mapping the k-th position down-to-up */
   result = k;
@@ -261,30 +231,27 @@ size_t ds_wavelet_tree_select(ds_wavelet_tree_t *wt, size_t symbol, size_t k) {
 size_t ds_wavelet_tree_quantile(ds_wavelet_tree_t *wt, size_t left,
                                 size_t right, size_t k) {
   ds_wavelet_node_t *node;
-  size_t result;
-  if (left >= right || right > wt->length || k >= (right - left)) {
+  if (left >= right || right > wt->length || k >= right - left) {
     return DS_WAVELET_NPOS;
   }
   node = wt->root;
   while (node->lo != node->hi) {
-    size_t left_zeros_before = ds_bitvector_rank0(node->bv, left);
-    size_t left_zeros_in =
-        ds_bitvector_rank0(node->bv, right) - left_zeros_before;
-    if (k < left_zeros_in) {
-      left = left_zeros_before;
-      right = left_zeros_before + left_zeros_in;
+    size_t zeros_left = ds_bitvector_rank0(node->bv, left);
+    size_t zeros_right = ds_bitvector_rank0(node->bv, right);
+    size_t zeros = zeros_right - zeros_left;
+    if (k < zeros) {
+      left = zeros_left;
+      right = zeros_right;
       node = node->left;
     } else {
-      size_t ones_before = ds_bitvector_rank1(node->bv, left);
-      size_t ones_in = ds_bitvector_rank1(node->bv, right) - ones_before;
-      k -= left_zeros_in;
-      left = ones_before;
-      right = ones_before + ones_in;
+      /* rank1(i) is i - rank0(i) at both endpoints. */
+      k -= zeros;
+      left -= zeros_left;
+      right -= zeros_right;
       node = node->right;
     }
   }
-  result = node->lo;
-  return result;
+  return node->lo;
 }
 
 size_t ds_wavelet_tree_length(ds_wavelet_tree_t *wt) {
@@ -307,6 +274,9 @@ static void wavelet_destroy_node(ds_wavelet_tree_t *wt,
 }
 
 void ds_wavelet_tree_destroy(ds_wavelet_tree_t *wt) {
+  if (wt == NULL) {
+    return;
+  }
   wavelet_destroy_node(wt, wt->root);
   ds_context_free(wt->context, wt);
 }

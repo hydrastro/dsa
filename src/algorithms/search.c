@@ -1,3 +1,4 @@
+#include <dsa/core/platform.h>
 #include <dsa/algorithms/search.h>
 
 #define CAT(base, i, es) ((const unsigned char *)(base) + (i) * (es))
@@ -223,7 +224,8 @@ void ds_minmax_element(const void *base, size_t count, size_t elem_size,
 
 static size_t search_isqrt(size_t n) {
   size_t r = 0;
-  size_t bit = (size_t)1 << (sizeof(size_t) * 8 - 2);
+  /* Largest representable power of four, even for an odd width. */
+  size_t bit = (size_t)1 << ((DS_SIZE_BITS - 1U) & ~1U);
   while (bit > n) {
     bit >>= 2;
   }

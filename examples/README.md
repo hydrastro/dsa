@@ -14,6 +14,7 @@ The source is deliberately small enough to read alongside its public headers.
 | [container_contexts.c](container_contexts.c) | One explicit allocation owner across container families. |
 | [intrusive_sequences.c](intrusive_sequences.c) | Callbacks, traversal and owned clones for intrusive sequences. |
 | [frame_checksum.c](frame_checksum.c) | Compute one CRC-32C over separate header and payload octets. |
+| [sparse_wavelet.c](sparse_wavelet.c) | Count packets and find a device's second transmission using a fixed arena. |
 | [hash_table_config.c](hash_table_config.c) | Hashing, equality and ownership policies. |
 | [composed_callbacks.c](composed_callbacks.c) | Nullable hash/trie values and callback policies. |
 | [graph_queues.c](graph_queues.c) | Graph algorithms with different priority-queue backends. |

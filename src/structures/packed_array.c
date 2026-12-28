@@ -1,23 +1,33 @@
+#include <dsa/core/platform.h>
 #include <dsa/structures/packed_array.h>
 #include <limits.h>
 
 #define PA_SIZE_MAX ((size_t)-1)
-#define PA_WORD_BITS ((unsigned int)(CHAR_BIT * sizeof(unsigned long)))
+#define PA_WORD_BITS DS_ULONG_BITS
 #define PA_MIN_WORDS 4
 
+/* Divide before multiplying. The bit offset can exceed SIZE_MAX even
+ * when both the element index and the storage size fit in size_t. */
+static size_t pa_position(size_t index, unsigned int bits,
+                          unsigned int *offset) {
+  unsigned long tail = (unsigned long)(index % PA_WORD_BITS) * bits;
+  *offset = (unsigned int)(tail % PA_WORD_BITS);
+  return (index / PA_WORD_BITS) * bits + (size_t)(tail / PA_WORD_BITS);
+}
+
 static size_t pa_capacity_of(size_t word_count, unsigned int bits) {
-  size_t q = word_count / bits;
-  size_t r = word_count % bits;
-  if (q > PA_SIZE_MAX / PA_WORD_BITS) {
-    return PA_SIZE_MAX / bits;
+  size_t whole = word_count / bits;
+  size_t tail = (size_t)((unsigned long)(word_count % bits) * PA_WORD_BITS /
+                         bits);
+  if (whole > (PA_SIZE_MAX - tail) / PA_WORD_BITS) {
+    return PA_SIZE_MAX;
   }
-  return q * PA_WORD_BITS + (r * PA_WORD_BITS) / bits;
+  return whole * PA_WORD_BITS + tail;
 }
 
 static unsigned long pa_read(const ds_packed_array_t *array, size_t index) {
-  size_t bit = index * array->bits;
-  size_t word = bit / PA_WORD_BITS;
-  unsigned int offset = (unsigned int)(bit % PA_WORD_BITS);
+  unsigned int offset;
+  size_t word = pa_position(index, array->bits, &offset);
   unsigned int low_bits = PA_WORD_BITS - offset;
   unsigned long value = array->words[word] >> offset;
   if (array->bits > low_bits) {
@@ -28,40 +38,41 @@ static unsigned long pa_read(const ds_packed_array_t *array, size_t index) {
 
 static void pa_write(ds_packed_array_t *array, size_t index,
                      unsigned long value) {
-  size_t bit = index * array->bits;
-  size_t word = bit / PA_WORD_BITS;
-  unsigned int offset = (unsigned int)(bit % PA_WORD_BITS);
+  unsigned int offset;
+  size_t word = pa_position(index, array->bits, &offset);
   unsigned int low_bits = PA_WORD_BITS - offset;
-  array->words[word] =
-      (array->words[word] & ~(array->mask << offset)) | (value << offset);
+  /* The first write to a caller-owned word must initialize it. */
+  bool append = index >= array->size;
+  if (append && offset == 0) {
+    array->words[word] = value;
+  } else {
+    array->words[word] =
+        (array->words[word] & ~(array->mask << offset)) | (value << offset);
+  }
   if (array->bits > low_bits) {
-    array->words[word + 1] =
-        (array->words[word + 1] & ~(array->mask >> low_bits)) |
-        (value >> low_bits);
+    unsigned long high = value >> low_bits;
+    if (!append) {
+      high |= array->words[word + 1] & ~(array->mask >> low_bits);
+    }
+    array->words[word + 1] = high;
   }
 }
 
 static ds_status_t pa_set_words(ds_packed_array_t *array, size_t word_count) {
   unsigned long *words;
-  size_t i;
+  size_t used;
   if (array->fixed) {
     return DS_ERR_OVERFLOW;
   }
   if (word_count > PA_SIZE_MAX / sizeof(unsigned long)) {
     return DS_ERR_OVERFLOW;
   }
-  if (array->words == NULL) {
-    words = (unsigned long *)ds_context_alloc(
-        array->context, word_count * sizeof(unsigned long));
-  } else {
-    words = (unsigned long *)ds_context_realloc(
-        array->context, array->words, word_count * sizeof(unsigned long));
-  }
+  used = ds_packed_array_words_for(array->size, array->bits);
+  words = (unsigned long *)ds_context_resize(
+      array->context, array->words, used * sizeof(*words),
+      word_count * sizeof(*words));
   if (words == NULL) {
     return DS_ERR_ALLOC;
-  }
-  for (i = array->word_count; i < word_count; i++) {
-    words[i] = 0;
   }
   array->words = words;
   array->word_count = word_count;
@@ -78,13 +89,13 @@ static unsigned long pa_mask(unsigned int bits) {
 }
 
 size_t ds_packed_array_words_for(size_t count, unsigned int bits) {
+  size_t words;
+  unsigned int offset;
   if (pa_check_bits(bits) != DS_OK || count == 0) {
     return 0;
   }
-  if (count > PA_SIZE_MAX / bits) {
-    return 0;
-  }
-  return (count * bits + PA_WORD_BITS - 1) / PA_WORD_BITS;
+  words = pa_position(count, bits, &offset);
+  return words + (offset != 0);
 }
 
 ds_status_t ds_packed_array_init(ds_packed_array_t *array, unsigned int bits,
@@ -115,6 +126,9 @@ ds_status_t ds_packed_array_init_buffer(ds_packed_array_t *array,
   }
   if (pa_check_bits(bits) != DS_OK) {
     return DS_ERR_INVALID;
+  }
+  if (word_count > PA_SIZE_MAX / sizeof(*words)) {
+    return DS_ERR_OVERFLOW;
   }
   array->words = words;
   array->word_count = word_count;
@@ -190,14 +204,17 @@ ds_status_t ds_packed_array_push(ds_packed_array_t *array,
     return DS_ERR_OVERFLOW;
   }
   if (array->size == array->capacity) {
-    if (array->fixed) {
+    size_t max_words = PA_SIZE_MAX / sizeof(unsigned long);
+    if (array->fixed || array->size == PA_SIZE_MAX ||
+        array->word_count == max_words) {
       return DS_ERR_OVERFLOW;
     }
-    if (array->word_count > PA_SIZE_MAX / 2) {
-      return DS_ERR_OVERFLOW;
+    if (array->word_count > max_words / 2) {
+      words = max_words;
+    } else {
+      words = array->word_count < PA_MIN_WORDS ? PA_MIN_WORDS
+                                               : array->word_count * 2;
     }
-    words = array->word_count < PA_MIN_WORDS ? PA_MIN_WORDS
-                                             : array->word_count * 2;
     status = pa_set_words(array, words);
     if (status != DS_OK) {
       return status;

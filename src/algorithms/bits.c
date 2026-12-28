@@ -1,19 +1,10 @@
-#include <dsa/algorithms/bits.h>
-#include <limits.h>
+#include "core/word.h"
 
-#define BITS_ULONG ((unsigned int)(CHAR_BIT * sizeof(unsigned long)))
-#define BITS_SIZE ((unsigned int)(CHAR_BIT * sizeof(size_t)))
 #define M32 0xFFFFFFFFUL
 
-#if defined(__GNUC__) || defined(__clang__)
-#define BITS_HAVE_BUILTINS 1
-#else
-#define BITS_HAVE_BUILTINS 0
-#endif
-
 unsigned int ds_popcount(unsigned long x) {
-#if BITS_HAVE_BUILTINS
-  return (unsigned int)__builtin_popcountl(x);
+#if DS_WORD_BUILTINS
+  return DS_WORD_POPCOUNT(x);
 #else
   unsigned int n = 0;
   while (x != 0) {
@@ -26,14 +17,14 @@ unsigned int ds_popcount(unsigned long x) {
 
 unsigned int ds_clz(unsigned long x) {
   if (x == 0) {
-    return BITS_ULONG;
+    return DS_ULONG_BITS;
   }
-#if BITS_HAVE_BUILTINS
+#if DS_WORD_BUILTINS
   return (unsigned int)__builtin_clzl(x);
 #else
   {
     unsigned int n = 0;
-    unsigned long top = 1UL << (BITS_ULONG - 1);
+    unsigned long top = 1UL << (DS_ULONG_BITS - 1);
     while ((x & top) == 0) {
       x <<= 1;
       n++;
@@ -45,10 +36,10 @@ unsigned int ds_clz(unsigned long x) {
 
 unsigned int ds_ctz(unsigned long x) {
   if (x == 0) {
-    return BITS_ULONG;
+    return DS_ULONG_BITS;
   }
-#if BITS_HAVE_BUILTINS
-  return (unsigned int)__builtin_ctzl(x);
+#if DS_WORD_BUILTINS
+  return DS_WORD_CTZ(x);
 #else
   {
     unsigned int n = 0;
@@ -72,7 +63,7 @@ size_t ds_next_pow2(size_t x) {
   if (x <= 1) {
     return 1;
   }
-  if (x > ((size_t)1 << (BITS_SIZE - 1))) {
+  if (x > ((size_t)1 << (DS_SIZE_BITS - 1))) {
     return 0; /* would overflow */
   }
   while (p < x) {
@@ -122,7 +113,7 @@ unsigned long ds_gray_encode(unsigned long x) { return x ^ (x >> 1); }
 unsigned long ds_gray_decode(unsigned long gray) {
   unsigned long x = gray;
   unsigned int shift;
-  for (shift = 1; shift < BITS_ULONG; shift <<= 1) {
+  for (shift = 1; shift < DS_ULONG_BITS; shift <<= 1) {
     x ^= x >> shift;
   }
   return x;

@@ -57,7 +57,8 @@ ds_status_t ds_louds_from_degrees(ds_louds_t *t, const size_t *degree,
 /* parent[v] for nodes in any numbering, DS_LOUDS_NONE for the root;
  * siblings keep increasing input order. out_number (optional, n entries)
  * receives each input node's level-order number. DS_ERR_INVALID unless
- * the parents form one tree (one root, in range, no cycle). */
+ * the parents form one tree (one root, in range, no cycle). On failure
+ * out_number is unchanged. */
 ds_status_t ds_louds_from_parents(ds_louds_t *t, const size_t *parent,
                                   size_t n, size_t *out_number,
                                   const ds_rs_ops_t *ops,

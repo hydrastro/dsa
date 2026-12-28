@@ -1,3 +1,4 @@
+#include <dsa/core/platform.h>
 #include <dsa/algorithms/graph_struct.h>
 #include <math.h>
 #include <stdlib.h>
@@ -797,14 +798,14 @@ ds_status_t ds_gview_transitive_reduction(const ds_gview_t *g,
   size_t maxdeg = 0;
   unsigned long *rv;
   unsigned long *rw;
-  const size_t bits = sizeof(unsigned long) * 8;
+  const size_t bits = DS_ULONG_BITS;
   ds_status_t status;
   if (g == NULL || out_keep == NULL) {
     return DS_ERR_NULL;
   }
   n = g->vertex_count;
-  words = (n + bits - 1) / bits;
-  if (words > 0 && n > ((size_t)-1) / words / sizeof(unsigned long)) {
+  words = n / bits + (n % bits != 0);
+  if (words > 0 && n > (((size_t)-1) / sizeof(unsigned long) - 1) / words) {
     return DS_ERR_OVERFLOW;
   }
   order = (size_t *)gs_alloc(context, n, sizeof(size_t));

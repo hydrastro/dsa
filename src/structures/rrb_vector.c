@@ -1,9 +1,10 @@
+#include <dsa/core/platform.h>
 #include <dsa/core/checked.h>
 #include <dsa/structures/rrb_vector.h>
 #include <string.h>
 
 #define RB_E 2 /* extra nodes a level may keep over the optimum */
-#define RB_W (8 * sizeof(size_t))
+#define RB_W DS_SIZE_BITS
 
 typedef ds_rrb_node_t node_t;
 typedef const ds_rrb_config_t cfg_t;

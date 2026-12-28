@@ -16,7 +16,20 @@ Lengths for memory, allocations and element strides count C bytes, the
 units of `sizeof`. Each holds `CHAR_BIT` bits. An octet always holds eight.
 `<dsa/core/platform.h>` exposes `DS_NATIVE_OCTETS` for this distinction and
 `DS_ULONG_IS_32` and `DS_ULONG_IS_64` for the value width of unsigned long.
-Storage size alone does not establish how many value bits a type has.
+For a shift or a packed word, use `DS_ULONG_BITS` or `DS_SIZE_BITS`.
+These exclude padding. They may call a function on uncommon targets.
+For a fixed array bound, `DS_STORAGE_BITS(type)` is a constant upper
+bound that includes padding.
+
+The three rank/select backends, wavelet matrix, LOUDS, balanced
+parentheses and DFUDS share the same packing. Bit zero is the low
+bit of the first unsigned long. Consecutive words each carry
+`DS_ULONG_BITS` bits. Ignore unused high bits in the final word.
+An eight-bit lookup in the parentheses index can cross a word boundary.
+
+When building LOUDS, balanced parentheses or DFUDS from a parent array,
+siblings retain their input order. The optional numbering array is written
+only on success, including when a custom rank/select backend is used.
 
 The Swiss map uses one C byte per control code. Its word probes pack
 four or eight logical lanes. A direct load requires a known byte order

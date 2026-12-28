@@ -1,5 +1,6 @@
 #include <dsa/algorithms/prefix_code.h>
 #include <dsa/core/checked.h>
+#include <dsa/core/platform.h>
 #include <string.h>
 
 #define PC_NONE ((size_t)-1)
@@ -251,7 +252,7 @@ ds_status_t ds_huffman_limit_lengths(unsigned char *lengths, size_t n,
   if (maxseen <= max_length) {
     return DS_OK;
   }
-  if (max_length < sizeof(size_t) * 8 && used > ((size_t)1 << max_length)) {
+  if (max_length < DS_SIZE_BITS && used > ((size_t)1 << max_length)) {
     return DS_ERR_INVALID;
   }
   /* move pairs of the longest codes up, splitting a shorter code */

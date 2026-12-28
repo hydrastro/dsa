@@ -1,3 +1,4 @@
+#include <dsa/core/platform.h>
 #include <dsa/structures/dynamic_msf.h>
 #include <float.h>
 #include <stdlib.h>
@@ -693,7 +694,7 @@ static ds_status_t dy_update(ds_dyn_msf_t *g, const size_t *d, size_t dn) {
       }
     }
     n = u;
-    if (j + 1 >= 8 * sizeof(size_t) || n <= ((size_t)1 << j)) {
+    if (j + 1 >= DS_SIZE_BITS || n <= ((size_t)1 << j)) {
       break;
     }
   }

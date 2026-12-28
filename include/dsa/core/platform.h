@@ -2,6 +2,7 @@
 #define DS_PLATFORM_H
 
 #include <limits.h>
+#include <stddef.h>
 
 /* sizeof, allocator sizes and memory operations count C bytes. Serialized
  * octets have exactly eight bits, regardless of the native byte width. */
@@ -12,5 +13,36 @@
  * unsigned long has only the minimum 32 value bits required by C89. */
 #define DS_ULONG_IS_32 (ULONG_MAX == 0xFFFFFFFFUL)
 #define DS_ULONG_IS_64 (((ULONG_MAX >> 16) >> 16) == 0xFFFFFFFFUL)
+
+/* Storage includes padding. Use this constant expression for array
+ * bounds, and the value widths below for shifts and packed data. */
+#define DS_STORAGE_BITS(type) (sizeof(type) * CHAR_BIT)
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+unsigned int ds_ulong_value_bits(void);
+unsigned int ds_size_value_bits(void);
+
+#ifdef __cplusplus
+}
+#endif
+
+/* These expressions can call the width functions on unusual targets.
+ * Neither requires a particular relationship between size_t and long. */
+#if DS_ULONG_IS_32
+#define DS_ULONG_BITS 32U
+#elif DS_ULONG_IS_64
+#define DS_ULONG_BITS 64U
+#else
+#define DS_ULONG_BITS ds_ulong_value_bits()
+#endif
+
+#ifdef __SIZE_WIDTH__
+#define DS_SIZE_BITS ((unsigned int)__SIZE_WIDTH__)
+#else
+#define DS_SIZE_BITS ds_size_value_bits()
+#endif
 
 #endif /* DS_PLATFORM_H */

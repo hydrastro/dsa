@@ -18,8 +18,8 @@
  *   position of the minimum, how many times it occurs and where its k-th
  *   occurrence is
  *
- * A search scans the bits of its own block a byte at a time (constant
- * tables say whether a byte reaches the target), then climbs and
+ * A search scans its own block eight bits at a time (constant tables
+ * say whether a group reaches the target), then climbs and
  * descends a complete binary tree over the blocks whose nodes keep the
  * least and greatest excess of their range and how often the least one
  * occurs: O(B / 8 + log(n / B)) for blocks of B = DS_PARENS_BLOCK bits.
@@ -42,7 +42,7 @@
  *   level_ancestor(v, d)                 one backward search
  *   postorder number
  *
- * Trees come from a parent array (siblings in input order; the level
+ * Trees come from a parent array (siblings in input order; the preorder
  * numbers of the input nodes are reported) or from a parentheses
  * sequence; both are checked to be one tree (DS_ERR_INVALID otherwise).
  * Memory comes from the context.
@@ -111,7 +111,8 @@ typedef struct ds_bp_tree {
 } ds_bp_tree_t;
 
 /* parent[i] is the parent of input node i (DS_BP_NONE for the root);
- * out_number (optional) receives each input node's preorder number */
+ * out_number (optional) receives each input node's preorder number
+ * on success and is unchanged on failure. */
 ds_status_t ds_bp_from_parents(ds_bp_tree_t *t, const size_t *parent, size_t n,
                                size_t *out_number, const ds_rs_ops_t *rs_ops,
                                ds_context_t *context);
