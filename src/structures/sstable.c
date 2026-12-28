@@ -3,6 +3,10 @@
 #include <dsa/structures/sstable.h>
 #include <limits.h>
 #include <string.h>
+#if defined(__GNUC__) && defined(__x86_64__) && !defined(DS_CRC32C_PORTABLE)
+#include <cpuid.h>
+#define SST_CRC_HARDWARE 1
+#endif
 
 #define SST_MAGIC_V1 0x53535442UL /* version 1 */
 #define SST_MAGIC_V2 0x32545353UL /* bytes "SST2" */
@@ -502,12 +506,56 @@ static unsigned long sst_crc_update(unsigned long c, const unsigned char *p,
   return c & 0xFFFFFFFFUL;
 }
 
+#ifdef SST_CRC_HARDWARE
+/* SSE 4.2's crc32 instruction, which is Castagnoli's polynomial: eight
+ * bytes a step, read in memory order as the tables read them. */
+__attribute__((target("sse4.2"))) static unsigned long
+sst_crc_sse42(unsigned long c, const unsigned char *p, size_t n) {
+  unsigned long word;
+  while (n >= 8) {
+    memcpy(&word, p, 8);
+    c = (unsigned long)__builtin_ia32_crc32di(c, word);
+    p += 8;
+    n -= 8;
+  }
+  while (n--) {
+    c = __builtin_ia32_crc32qi((unsigned int)c, *p++);
+  }
+  return c & 0xFFFFFFFFUL;
+}
+
+/* 0 until asked, then 1 with the instruction, 2 without; threads that ask
+ * at once store the same answer. */
+static int sst_crc_hardware;
+
+static int sst_crc_has_sse42(void) {
+  if (sst_crc_hardware == 0) {
+    unsigned int a, b, c, d;
+    sst_crc_hardware =
+        __get_cpuid(1, &a, &b, &c, &d) && (c & bit_SSE4_2) != 0 ? 1 : 2;
+  }
+  return sst_crc_hardware == 1;
+}
+#endif
+
+/* The register over n more bytes: the processor's instruction where it
+ * has one (DS_CRC32C_PORTABLE keeps the tables), else the tables. */
+static unsigned long sst_crc(unsigned long c, const unsigned char *p,
+                             size_t n) {
+#ifdef SST_CRC_HARDWARE
+  if (sst_crc_has_sse42()) {
+    return sst_crc_sse42(c, p, n);
+  }
+#endif
+  return sst_crc_update(c, p, n);
+}
+
 unsigned long ds_sstable_crc32c(unsigned long crc, const void *p, size_t n) {
   if (p == NULL || n == 0) {
     return crc & 0xFFFFFFFFUL;
   }
-  return sst_crc_update((crc & 0xFFFFFFFFUL) ^ 0xFFFFFFFFUL,
-                        (const unsigned char *)p, n) ^
+  return sst_crc((crc & 0xFFFFFFFFUL) ^ 0xFFFFFFFFUL,
+                 (const unsigned char *)p, n) ^
          0xFFFFFFFFUL;
 }
 
@@ -1143,8 +1191,8 @@ ds_status_t ds_sstable_builder_finish(ds_sstable_builder_t *b,
                       (b->keyed ? DS_SSTABLE_FILTER_KEYED : 0U));
     }
     /* the checksum covers the data and the footer fields before it */
-    crc = sst_crc_update(0xFFFFFFFFUL, b->buf, b->len);
-    crc = sst_crc_update(crc, foot, fields) ^ 0xFFFFFFFFUL;
+    crc = sst_crc(0xFFFFFFFFUL, b->buf, b->len);
+    crc = sst_crc(crc, foot, fields) ^ 0xFFFFFFFFUL;
     sst_put_u32(foot + fields, crc);
     sst_put_u32(foot + fields + 4,
                 foot_len == SST_FOOTER_V3 ? SST_MAGIC_V3 : SST_MAGIC_V2);
@@ -1371,7 +1419,7 @@ ds_status_t ds_sstable_open_cmp(ds_sstable_t *t, const void *data, size_t len,
     unsigned long actual =
         t->version == 1
             ? sst_fnv(p, len - foot)
-            : (sst_crc_update(0xFFFFFFFFUL, p, len - 8) ^ 0xFFFFFFFFUL);
+            : (sst_crc(0xFFFFFFFFUL, p, len - 8) ^ 0xFFFFFFFFUL);
     if (sst_get_u32(p + len - 8) != actual) {
       st = DS_ERR_INVALID;
     }
@@ -1446,7 +1494,7 @@ ds_status_t ds_sstable_open_reader(ds_sstable_t *t,
         checksum = ((checksum ^ scratch[i]) * 16777619UL) & 0xFFFFFFFFUL;
       }
     } else {
-      checksum = sst_crc_update(checksum, scratch, n);
+      checksum = sst_crc(checksum, scratch, n);
     }
     pos += n;
   }

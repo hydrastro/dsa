@@ -180,6 +180,14 @@ static void wal_group_seal(wal_t *w, bool commit) {
   wal_put4(h + 44, crc);
 }
 
+/* the next group's header: only the bytes the last one wrote are not
+ * zeros, since its header and entries are all it writes */
+static void wal_group_clear(wal_t *w) {
+  memset(w->hdr, 0, WAL_HDR + w->gentries * WAL_ENTRY);
+  w->gentries = 0;
+  w->gdata = 0;
+}
+
 /* writes the open, full group's header and starts the next group */
 static ds_status_t wal_group_flush(wal_t *w) {
   ds_status_t st;
@@ -189,9 +197,7 @@ static ds_status_t wal_group_flush(wal_t *w) {
     return st;
   }
   w->tail += 1 + w->gdata;
-  w->gentries = 0;
-  w->gdata = 0;
-  memset(w->hdr, 0, w->ps);
+  wal_group_clear(w);
   return DS_OK;
 }
 
@@ -275,9 +281,7 @@ static ds_status_t wal_commit(wal_t *w) {
   w->txn = false;
   w->seq++;
   w->tail += 1 + w->gdata;
-  w->gentries = 0;
-  w->gdata = 0;
-  memset(w->hdr, 0, w->ps);
+  wal_group_clear(w);
   w->stats.commits++;
   return DS_OK;
 }

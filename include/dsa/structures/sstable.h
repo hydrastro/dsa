@@ -245,7 +245,9 @@ typedef struct ds_sstable {
  * bytes must outlive the table. DS_ERR_INVALID for anything malformed or
  * for a table written with another comparator. */
 /* CRC-32C (Castagnoli), the checksum tables carry, for other formats to
- * share: the CRC of n bytes at p continuing from crc (0 to start) */
+ * share: the CRC of n bytes at p continuing from crc (0 to start). On
+ * x86-64 with GCC or Clang it takes SSE 4.2's crc32 instruction when the
+ * processor has one; built with DS_CRC32C_PORTABLE, the tables always. */
 unsigned long ds_sstable_crc32c(unsigned long crc, const void *p, size_t n);
 
 ds_status_t ds_sstable_open(ds_sstable_t *t, const void *data, size_t len);
