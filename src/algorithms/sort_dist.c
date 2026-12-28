@@ -4,7 +4,7 @@
 
 #define AT(base, i, es) ((unsigned char *)(base) + (size_t)(i) * (es))
 #define CAT(base, i, es) ((const unsigned char *)(base) + (size_t)(i) * (es))
-#define SD_NONE (~(size_t)0)
+#define SD_NONE ((size_t)-1)
 #define SD_SMALL 16
 #define SD_RADIX 257 /* end-of-key bucket + 256 byte values */
 #define SD_STACK_INLINE 192

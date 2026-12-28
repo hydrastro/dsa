@@ -1,7 +1,7 @@
 #include <dsa/structures/sparse_table.h>
 #include <string.h>
 
-#define ST_SIZE_MAX (~(size_t)0)
+#define ST_SIZE_MAX ((size_t)-1)
 
 static size_t st_floor_log2(size_t x) {
   size_t r = 0;

@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define SN_NONE (~(size_t)0)
+#define SN_NONE ((size_t)-1)
 
 /* All-pairs shortest paths with next hops (Floyd-Warshall). */
 static void sn_floyd(const double *w, size_t n, double *d, size_t *nx) {

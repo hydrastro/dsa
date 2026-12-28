@@ -60,7 +60,7 @@
 extern "C" {
 #endif
 
-#define DS_EXT_UNKNOWN (~(size_t)0)
+#define DS_EXT_UNKNOWN ((size_t)-1)
 
 typedef struct ds_ext_tape_ops {
   ds_status_t (*write)(size_t tape, const void *elem, void *tapes);

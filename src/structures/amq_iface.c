@@ -1,4 +1,6 @@
+#include <dsa/algorithms/hash.h>
 #include <dsa/core/checked.h>
+#include <dsa/core/platform.h>
 #include <dsa/structures/amq_iface.h>
 #include <dsa/structures/cuckoo_filter.h>
 #include <dsa/structures/quotient_filter.h>
@@ -9,7 +11,7 @@
 #define AMQ_W (sizeof(unsigned long) * CHAR_BIT)
 
 static unsigned long amq_mix(unsigned long h) {
-#if ULONG_MAX > 0xFFFFFFFFUL
+#if DS_ULONG_IS_64
   h ^= h >> 33;
   h *= 0xFF51AFD7ED558CCDUL;
   h ^= h >> 33;
@@ -53,24 +55,6 @@ static ds_status_t amq_unsupported(void *f, unsigned long hash) {
 #define AMQ_WB (sizeof(unsigned long)) /* bytes per word */
 #define AMQ_BLOOM_MAX_K 64u
 
-/* CRC-32C (Castagnoli, reflected 0x82F63B78), four bits at a time */
-static const unsigned long amq_crc_nibble[16] = {
-    0x00000000UL, 0x105EC76FUL, 0x20BD8EDEUL, 0x30E349B1UL,
-    0x417B1DBCUL, 0x5125DAD3UL, 0x61C69362UL, 0x7198540DUL,
-    0x82F63B78UL, 0x92A8FC17UL, 0xA24BB5A6UL, 0xB21572C9UL,
-    0xC38D26C4UL, 0xD3D3E1ABUL, 0xE330A81AUL, 0xF36E6F75UL};
-
-static unsigned long amq_crc32c(const unsigned char *p, size_t n) {
-  unsigned long c = 0xFFFFFFFFUL;
-  size_t i;
-  for (i = 0; i < n; i++) {
-    c ^= p[i];
-    c = (c >> 4) ^ amq_crc_nibble[c & 15UL];
-    c = (c >> 4) ^ amq_crc_nibble[c & 15UL];
-  }
-  return c ^ 0xFFFFFFFFUL;
-}
-
 static void amq_put32(unsigned char *p, unsigned long v) {
   p[0] = (unsigned char)(v & 0xFFUL);
   p[1] = (unsigned char)((v >> 8) & 0xFFUL);
@@ -83,20 +67,26 @@ static unsigned long amq_get32(const unsigned char *p) {
          ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
 }
 
-/* 8-byte fields from size_t and unsigned long of any width */
+/* Eight little-endian octets. Each shift must also work on targets
+ * with a 16-bit size_t and a 16-bit int. */
 static void amq_put_size(unsigned char *p, size_t v) {
-  amq_put32(p, (unsigned long)(v & 0xFFFFFFFFUL));
-  amq_put32(p + 4, (unsigned long)(((v >> 16) >> 16) & 0xFFFFFFFFUL));
+  unsigned int i;
+  for (i = 0; i < 8; i++) {
+    p[i] = (unsigned char)(v & 0xFFU);
+    v = (size_t)(v >> 8);
+  }
 }
 
 static bool amq_get_size(const unsigned char *p, size_t *out) {
-  unsigned long lo = amq_get32(p), hi = amq_get32(p + 4);
-  size_t v = (size_t)lo, h = (size_t)hi;
-  if ((unsigned long)v != lo || (unsigned long)h != hi ||
-      (((h << 16) << 16) >> 16) >> 16 != h) {
-    return false; /* does not fit in size_t */
+  unsigned int i = 8;
+  size_t v = 0;
+  while (i > 0) {
+    if (v > (((size_t)-1) >> 8)) {
+      return false;
+    }
+    v = (size_t)((v << 8) | p[--i]);
   }
-  *out = v | ((h << 16) << 16);
+  *out = v;
   return true;
 }
 
@@ -107,13 +97,12 @@ static void amq_put_ulong(unsigned char *p, unsigned long v) {
 
 static bool amq_get_ulong(const unsigned char *p, unsigned long *out) {
   unsigned long hi = amq_get32(p + 4);
-#if ULONG_MAX > 0xFFFFFFFFUL
-  *out = amq_get32(p) | ((hi << 16) << 16);
+  unsigned long upper = (hi << 16) << 16;
+  if (((upper >> 16) >> 16) != hi) {
+    return false;
+  }
+  *out = amq_get32(p) | upper;
   return true;
-#else
-  *out = amq_get32(p);
-  return hi == 0;
-#endif
 }
 
 /* bytes of a bit stream of n bits */
@@ -819,6 +808,9 @@ ds_status_t ds_amq_save(const ds_amq_t *f, void *out, size_t cap,
   if (f == NULL || f->ops == NULL || out_len == NULL) {
     return DS_ERR_NULL;
   }
+  if (!DS_NATIVE_OCTETS) {
+    return DS_ERR_UNSUPPORTED;
+  }
   if (f->ops->save == NULL || f->ops->id == 0 || f->ops->id > 255) {
     return DS_ERR_UNSUPPORTED;
   }
@@ -849,7 +841,7 @@ ds_status_t ds_amq_save(const ds_amq_t *f, void *out, size_t cap,
   if (plen2 != plen) {
     return DS_ERR_INTERNAL;
   }
-  amq_put32(p + total - 4, amq_crc32c(p, total - 4));
+  amq_put32(p + total - 4, ds_crc32c(0, p, total - 4));
   return DS_OK;
 }
 
@@ -859,6 +851,9 @@ ds_status_t ds_amq_image_info(const void *in, size_t avail,
   size_t length;
   if (p == NULL || info == NULL) {
     return DS_ERR_NULL;
+  }
+  if (!DS_NATIVE_OCTETS) {
+    return DS_ERR_UNSUPPORTED;
   }
   memset(info, 0, sizeof(*info));
   if (avail < DS_AMQ_IMAGE_OVERHEAD || amq_get32(p) != AMQ_MAGIC) {
@@ -870,7 +865,7 @@ ds_status_t ds_amq_image_info(const void *in, size_t avail,
   }
   if (p[7] != 0 || !amq_get_size(p + 8, &length) ||
       length < DS_AMQ_IMAGE_OVERHEAD || length > avail ||
-      amq_get32(p + length - 4) != amq_crc32c(p, length - 4)) {
+      amq_get32(p + length - 4) != ds_crc32c(0, p, length - 4)) {
     return DS_ERR_INVALID;
   }
   info->id = p[5];

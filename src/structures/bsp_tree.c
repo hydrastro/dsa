@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define BSP_NONE (~(size_t)0)
+#define BSP_NONE ((size_t)-1)
 #define BSP_MAXD DS_BSP_MAX_DIM
 
 static bool bsp_finite(const double *x, size_t n) {

@@ -7,7 +7,7 @@
 #define OM_FULL 1U
 #define OM_DELETED 2U
 #define OM_PENDING 3U /* only during an in-place rebuild */
-#define OM_NONE (~(size_t)0)
+#define OM_NONE ((size_t)-1)
 #define OM_MIN_CAPACITY 8U
 
 typedef union om_max {

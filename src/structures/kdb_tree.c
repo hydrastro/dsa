@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define KD_NONE (~(size_t)0)
+#define KD_NONE ((size_t)-1)
 #define KD_MAXD DS_KDB_MAX_DIM
 
 /* ---- shared helpers

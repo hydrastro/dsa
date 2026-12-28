@@ -37,7 +37,7 @@
 extern "C" {
 #endif
 
-#define DS_PDA_EPSILON (~(size_t)0)
+#define DS_PDA_EPSILON ((size_t)-1)
 
 typedef enum ds_pda_acceptance {
   DS_PDA_FINAL_STATE,

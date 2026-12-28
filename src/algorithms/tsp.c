@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define TS_NONE (~(size_t)0)
+#define TS_NONE ((size_t)-1)
 
 double ds_tsp_tour_length(const double *dist, size_t n, const size_t *tour) {
   size_t i;

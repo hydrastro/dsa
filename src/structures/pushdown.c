@@ -1,7 +1,7 @@
 #include <dsa/structures/pushdown.h>
 #include <string.h>
 
-#define PD_NONE (~(size_t)0)
+#define PD_NONE ((size_t)-1)
 #define PD_EPS DS_PDA_EPSILON
 
 ds_status_t ds_pda_init(ds_pda_t *pda, size_t states, size_t input_symbols,

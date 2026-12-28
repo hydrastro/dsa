@@ -7,8 +7,8 @@
  *
  * Every slot has a one-byte control code: empty, deleted, or "full" plus
  * the low 7 bits of the key's hash (H2). Lookups probe whole groups of
- * control bytes at a time (one machine word: 8 slots with a 64-bit unsigned
- * long, 4 with 32-bit), matching H2 with word-parallel bit tricks, so a
+ * control bytes at a time (8 slots on an octet machine with a 64-bit
+ * unsigned long, 4 otherwise). Word-parallel H2 matching means a
  * lookup typically compares the key only once and stops at the first group
  * that contains an empty slot. Groups are probed triangularly, which visits
  * every group of a power-of-two table. The rest of the hash (H1) picks the
@@ -27,6 +27,10 @@
  * DS_ERR_OVERFLOW once 7/8 full. Hash and equality functions have the same
  * shape as rh_map's, so ds_rh_map_hash_ulong() and friends can be used.
  *
+ * put, insert and emplace accept keys and values borrowed from live
+ * entries, including during growth and in-place compaction. Caller-owned
+ * control, key and value arrays must be disjoint.
+ *
  * Pointers and slot cursors expire on insertion, removal, clear, reserve,
  * compaction or destruction (including failed mutations, conservatively).
  * Complexity: expected O(1) get, put, remove; O(capacity) iteration and
@@ -35,6 +39,7 @@
 
 #include <dsa/core/common.h>
 #include <dsa/core/context.h>
+#include <dsa/core/platform.h>
 #include <dsa/core/status.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -43,8 +48,14 @@
 extern "C" {
 #endif
 
-#define DS_SWISS_MAP_GROUP (sizeof(unsigned long))
-#define DS_SWISS_MAP_CTRL_SIZE(capacity) ((capacity) + DS_SWISS_MAP_GROUP)
+/* Probe groups must be powers of two. Each control occupies a C byte. */
+#if DS_NATIVE_OCTETS && DS_ULONG_IS_64
+#define DS_SWISS_MAP_GROUP 8U
+#else
+#define DS_SWISS_MAP_GROUP 4U
+#endif
+#define DS_SWISS_MAP_CTRL_SIZE(capacity)                                      \
+  ((size_t)(capacity) + DS_SWISS_MAP_GROUP)
 
 typedef unsigned long (*ds_swiss_map_hash_func_t)(const void *key, void *user);
 typedef bool (*ds_swiss_map_equal_func_t)(const void *a, const void *b,

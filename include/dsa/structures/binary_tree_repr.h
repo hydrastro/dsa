@@ -37,7 +37,7 @@
 extern "C" {
 #endif
 
-#define DS_LCRS_NONE (~(size_t)0)
+#define DS_LCRS_NONE ((size_t)-1)
 
 typedef struct ds_lcrs_tree {
   unsigned char *data;

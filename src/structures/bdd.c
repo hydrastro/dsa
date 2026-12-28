@@ -1,7 +1,7 @@
 #include <dsa/structures/bdd.h>
 #include <string.h>
 
-#define BDD_NONE (~(size_t)0)
+#define BDD_NONE ((size_t)-1)
 #define BDD_CACHE_BITS 14
 #define BDD_FRAME 8 /* f, g, h, v, stage, r0, unused, unused */
 

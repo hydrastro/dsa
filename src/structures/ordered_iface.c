@@ -18,7 +18,7 @@ typedef struct oa {
 } oa_t;
 
 static ds_status_t oa_grow(ds_context_t *ctx, void **p, size_t *cap,
-                           size_t need, size_t elem) {
+                           size_t count, size_t need, size_t elem) {
   size_t nc, bytes;
   void *q;
   if (need <= *cap || elem == 0) {
@@ -34,7 +34,7 @@ static ds_status_t oa_grow(ds_context_t *ctx, void **p, size_t *cap,
   if (!ds_size_mul(nc, elem, &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  q = ds_context_realloc(ctx, *p, bytes);
+  q = ds_context_resize(ctx, *p, count * elem, bytes);
   if (q == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -44,11 +44,17 @@ static ds_status_t oa_grow(ds_context_t *ctx, void **p, size_t *cap,
 }
 
 static ds_status_t oa_reserve(oa_t *a, size_t need) {
-  ds_status_t st = oa_grow(a->context, (void **)&a->keys, &a->key_capacity,
+  void *keys = a->keys;
+  void *values = a->values;
+  ds_status_t st = oa_grow(a->context, &keys, &a->key_capacity, a->count,
                            need, sizeof(unsigned long));
   if (st == DS_OK) {
-    st = oa_grow(a->context, (void **)&a->values, &a->value_capacity, need,
+    a->keys = (unsigned long *)keys;
+    st = oa_grow(a->context, &values, &a->value_capacity, a->count, need,
                  a->value_size);
+    if (st == DS_OK) {
+      a->values = (unsigned char *)values;
+    }
   }
   return st;
 }

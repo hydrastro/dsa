@@ -1,7 +1,7 @@
 #include <dsa/structures/packed_array.h>
 #include <limits.h>
 
-#define PA_SIZE_MAX (~(size_t)0)
+#define PA_SIZE_MAX ((size_t)-1)
 #define PA_WORD_BITS ((unsigned int)(CHAR_BIT * sizeof(unsigned long)))
 #define PA_MIN_WORDS 4
 

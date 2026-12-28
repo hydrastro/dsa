@@ -4,7 +4,7 @@
 #include <math.h>
 #include <string.h>
 
-#define LP_NONE (~(size_t)0)
+#define LP_NONE ((size_t)-1)
 #define LP_EPS 1e-9
 
 static bool lp_finite(double v) { return v >= -DBL_MAX && v <= DBL_MAX; }

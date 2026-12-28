@@ -1,7 +1,7 @@
 #include <dsa/structures/dynamic_hash.h>
 #include <string.h>
 
-#define DH_NONE (~(size_t)0)
+#define DH_NONE ((size_t)-1)
 
 static size_t dh_mix(size_t h) {
   h ^= h >> 16;

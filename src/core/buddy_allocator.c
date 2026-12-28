@@ -1,7 +1,7 @@
 #include <dsa/core/buddy_allocator.h>
 #include <string.h>
 
-#define BD_NONE (~(size_t)0)
+#define BD_NONE ((size_t)-1)
 #define BD_INSIDE 0
 #define BD_FREE 1
 #define BD_USED 2

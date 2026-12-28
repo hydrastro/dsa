@@ -3,7 +3,7 @@
 #include <math.h>
 #include <string.h>
 
-#define CMS_SIZE_MAX (~(size_t)0)
+#define CMS_SIZE_MAX ((size_t)-1)
 
 static unsigned long cms_mix(unsigned long h) {
   h &= 0xFFFFFFFFUL;

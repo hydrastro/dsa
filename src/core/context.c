@@ -115,12 +115,49 @@ void *ds_context_realloc(ds_context_t *context, void *ptr, size_t size) {
   return memory;
 }
 
+void *ds_context_resize(ds_context_t *context, void *ptr, size_t used,
+                        size_t size) {
+  void *next;
+  if (size == 0) {
+    ds_context_free(context, ptr);
+    return NULL;
+  }
+  if (ptr == NULL) {
+    return ds_context_alloc(context, size);
+  }
+  if (context == NULL) {
+    context = ds_default_context();
+  }
+  if ((context->resource & DS_RESOURCE_REALLOC) != 0 &&
+      context->realloc != NULL) {
+    return ds_context_realloc(context, ptr, size);
+  }
+  if (context->free == NULL) {
+    DS_CONTEXT_ERROR(context, DS_ERR_UNSUPPORTED, "ds.alloc/free_unsupported",
+                     "context", "Release callback is unavailable");
+    return NULL;
+  }
+  next = ds_context_alloc(context, size);
+  if (next != NULL) {
+    if (used != 0) {
+      memcpy(next, ptr, used < size ? used : size);
+    }
+    ds_context_free(context, ptr);
+  }
+  return next;
+}
+
 void ds_context_free(ds_context_t *context, void *ptr) {
   if (ptr == NULL) {
     return;
   }
   if (context == NULL) {
     context = ds_default_context();
+  }
+  if (context->free == NULL) {
+    DS_CONTEXT_ERROR(context, DS_ERR_UNSUPPORTED, "ds.alloc/free_unsupported",
+                     "context", "Release callback is unavailable");
+    return;
   }
   context->free(ptr, context->user);
 }

@@ -1830,7 +1830,7 @@ typedef struct cw {
   size_t *pat_next;
 } cw_t;
 
-#define CW_NONE (~(size_t)0)
+#define CW_NONE ((size_t)-1)
 
 static size_t cw_slot(const cw_t *t, size_t key) {
   size_t h = (key * (size_t)2654435761u) & t->hmask;

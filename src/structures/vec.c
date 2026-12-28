@@ -1,7 +1,7 @@
 #include <dsa/structures/vec.h>
 #include <string.h>
 
-#define VEC_SIZE_MAX (~(size_t)0)
+#define VEC_SIZE_MAX ((size_t)-1)
 #define VEC_MIN_CAPACITY 4
 
 static unsigned char *vec_ptr(const ds_vec_t *vec, size_t index) {
@@ -32,13 +32,9 @@ static ds_status_t vec_set_capacity(ds_vec_t *vec, size_t capacity) {
     vec->capacity = 0;
     return DS_OK;
   }
-  if (vec->data == NULL) {
-    data = (unsigned char *)ds_context_alloc(vec->context,
-                                             capacity * vec->elem_size);
-  } else {
-    data = (unsigned char *)ds_context_realloc(vec->context, vec->data,
-                                               capacity * vec->elem_size);
-  }
+  data = (unsigned char *)ds_context_resize(
+      vec->context, vec->data, vec->size * vec->elem_size,
+      capacity * vec->elem_size);
   if (data == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -183,6 +179,9 @@ ds_status_t ds_vec_init_buffer(ds_vec_t *vec, size_t elem_size, void *buffer,
   }
   if (elem_size == 0) {
     return DS_ERR_INVALID;
+  }
+  if (capacity > VEC_SIZE_MAX / elem_size) {
+    return DS_ERR_OVERFLOW;
   }
   vec->data = (unsigned char *)buffer;
   vec->size = 0;

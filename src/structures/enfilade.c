@@ -2,7 +2,7 @@
 #include <dsa/structures/enfilade.h>
 #include <string.h>
 
-#define EN_NONE (~(size_t)0)
+#define EN_NONE ((size_t)-1)
 
 static size_t en_cnt(const ds_enfilade_t *e, size_t v) {
   return v == EN_NONE ? 0 : e->cnt[v];

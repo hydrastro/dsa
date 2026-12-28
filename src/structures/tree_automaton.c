@@ -2,7 +2,7 @@
 #include <limits.h>
 #include <string.h>
 
-#define TA_NONE (~(size_t)0)
+#define TA_NONE ((size_t)-1)
 #define TA_BITS (sizeof(unsigned long) * CHAR_BIT)
 
 static size_t ta_words(size_t n) { return n / TA_BITS + 1; }

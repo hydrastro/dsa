@@ -42,7 +42,7 @@
 extern "C" {
 #endif
 
-#define DS_VISIBILITY_NONE (~(size_t)0)
+#define DS_VISIBILITY_NONE ((size_t)-1)
 
 typedef enum ds_visibility_axis {
   DS_VISIBILITY_VERTICAL,  /* rays towards +y ("up") and -y */

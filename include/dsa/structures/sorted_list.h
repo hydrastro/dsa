@@ -74,7 +74,7 @@ const void *ds_sorted_array_at(const ds_sorted_array_t *a, size_t index);
 ds_status_t ds_sorted_array_merge(ds_sorted_array_t *a,
                                   const ds_sorted_array_t *src);
 
-#define DS_SORTED_LIST_END (~(size_t)0)
+#define DS_SORTED_LIST_END ((size_t)-1)
 
 typedef struct ds_sorted_list {
   unsigned char *data;

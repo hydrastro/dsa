@@ -10,6 +10,27 @@ layout and ownership, on order, on memory, on what a failure leaves behind,
 on how long cursors and handles live, and on what each operation costs. This
 document collects those agreements and points to where each is implemented.
 
+## Native bytes and octets
+
+Lengths for memory, allocations and element strides count C bytes, the
+units of `sizeof`. Each holds `CHAR_BIT` bits. An octet always holds eight.
+`<dsa/core/platform.h>` exposes `DS_NATIVE_OCTETS` for this distinction and
+`DS_ULONG_IS_32` and `DS_ULONG_IS_64` for the value width of unsigned long.
+Storage size alone does not establish how many value bits a type has.
+
+The Swiss map uses one C byte per control code. Its word probes pack
+four or eight logical lanes. A direct load requires a known byte order
+and a padding-free word of matching size. Other targets pack the lanes
+explicitly. Define `DS_SWISS_MAP_PORTABLE` when compiling the library to
+select explicit packing without changing the table layout.
+
+`ds_crc32c` consumes all the bits of each native byte, least significant
+bit first. For a file or protocol, `ds_crc32c_octets` takes one octet per
+`unsigned char` and refuses values over 255. Both start with zero and
+accept the previous CRC to continue a stream. On an eight-bit-byte
+machine they give identical answers for the same input. On a wider
+machine, do not mix the two units within a stream.
+
 ## Element schema
 
 `dsa/core/schema.h` describes the values a container stores: size, alignment, copy
@@ -70,8 +91,15 @@ A `ds_context_t` describes its allocator through resource traits:
 The C heap, arena, pool, buddy and debug contexts describe themselves; custom
 functions should be described with `ds_context_set_resource`.
 
-- `ds_context_require` lets a structure refuse a context early. The map
-  capability does this: every backend grows by `realloc`.
+- `ds_context_resize` preserves a known live prefix. It uses general
+  `realloc` when available. Otherwise it allocates a new block, copies
+  the prefix and releases the old block only after success. On arenas
+  both blocks consume capacity until reset. Reserve early when possible.
+- All seven built-in map backends can grow without general `realloc`.
+  Custom maps can declare `DS_MAP_REQUIRES_REALLOC`. The map interface
+  and X-fast and Y-fast tries call `ds_map_check_context` before allocating
+  their tables. Incompatible contexts return `DS_ERR_UNSUPPORTED`.
+  A successful check does not guarantee space for a particular request.
 - `ds_context_compatible` says whether memory from one context may be
   released through the other. Moving nodes between containers needs exactly
   that, not the same context object. Priority-queue meld and ordered
@@ -143,15 +171,17 @@ copies the source into the new block before the old one is freed, and an
 operation in place stages it where the move cannot reach. No path
 compares pointers into unrelated objects.
 
-The hash maps stage their key and value arguments with `dsa/core/stage.h`: a
-copy on the stack up to `DS_STAGE_BYTES` (256 by default, a compile-time
-setting), a block from the map's context beyond that. A map in fixed
-storage must not allocate, so it stages only what fits on the stack.
-That is all the Swiss and coalesced maps need there, since without growth
-an insertion moves no entry; the cuckoo map (displacement chains) and the
-open-addressing map (Robin Hood placement) still move entries, so in
-fixed storage their arguments over `DS_STAGE_BYTES` must not come from
-the map.
+The Swiss map writes borrowed inputs into a vacant slot before moving
+entries or releasing the old arrays. This works for any key and value
+size, even during compaction in caller-owned buffers.
+
+Other hash maps use `dsa/core/stage.h` to copy arguments before a move.
+The public `ds_stage_t` reserves 256 C bytes (`DS_STAGE_BYTES`) including
+alignment padding. This size is fixed by the ABI. Larger
+arguments use the context in dynamic maps. The fixed coalesced map can
+read its arguments in place. In fixed cuckoo and open-addressing maps,
+displacement can overwrite an input, so arguments that do not fit in the
+stage must come from outside the map.
 
 | Module | Operations |
 |---|---|
@@ -375,8 +405,10 @@ not guess them from diagnostics.
   - Finger-tree pops return a clone for owned elements.
   - SSTable values and LSM values point into the structure and are borrowed.
   - `ds_pq_pop` copies the item out.
-  - A native meld transfers nodes and their handles; a copying meld
-    invalidates the absorbed queue's handles.
+  - A native meld transfers nodes and their handles. A copying meld
+    invalidates only the source handles of items already transferred.
+    A backend must leave items intact on failed push or pop and support
+    immediate removal of a fresh copy by handle without allocation.
 - **Why a run stopped.** Annealing reports its stop reason (iterations,
   temperature, target, callback) and the largest energy correction made
   when move-mode deltas are resynchronized.

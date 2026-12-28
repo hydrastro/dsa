@@ -1,7 +1,7 @@
 #include <dsa/structures/gap_buffer.h>
 #include <string.h>
 
-#define GB_SIZE_MAX (~(size_t)0)
+#define GB_SIZE_MAX ((size_t)-1)
 #define GB_MIN_CAPACITY 64
 
 static size_t gb_gap(const ds_gap_buffer_t *gb) {

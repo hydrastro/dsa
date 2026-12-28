@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define RT_NONE (~(size_t)0)
+#define RT_NONE ((size_t)-1)
 
 /* ---- box helpers
  * ------------------------------------------------------------

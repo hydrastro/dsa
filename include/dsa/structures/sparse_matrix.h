@@ -34,7 +34,7 @@
 extern "C" {
 #endif
 
-#define DS_SPARSE_NONE (~(size_t)0)
+#define DS_SPARSE_NONE ((size_t)-1)
 
 typedef struct ds_sparse_matrix {
   size_t rows;

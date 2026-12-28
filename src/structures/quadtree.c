@@ -2,7 +2,7 @@
 #include <math.h>
 #include <string.h>
 
-#define QT_NONE (~(size_t)0)
+#define QT_NONE ((size_t)-1)
 
 /* ---- region trees (PR quadtree, octree, bintree)
  * ----------------------------

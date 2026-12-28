@@ -1,4 +1,3 @@
-#include <dsa/core/stage.h>
 #include <dsa/structures/swiss_map.h>
 #include <limits.h>
 #include <string.h>
@@ -6,12 +5,27 @@
 #define SW_G DS_SWISS_MAP_GROUP
 #define SW_EMPTY 0x80U
 #define SW_DELETED 0xFEU
-#define SW_LSB (~0UL / 0xFFUL)
+#if SW_G == 8
+#define SW_LSB 0x0101010101010101UL
+#else
+#define SW_LSB 0x01010101UL
+#endif
 #define SW_MSB (SW_LSB << 7)
-#define SW_NONE (~(size_t)0)
+#define SW_NONE ((size_t)-1)
+
+/* A direct load needs a padding-free word in a known byte order. */
+#if DS_NATIVE_OCTETS && defined(__SIZEOF_LONG__) && defined(__BYTE_ORDER__) && \
+    defined(__ORDER_LITTLE_ENDIAN__) && defined(__ORDER_BIG_ENDIAN__) &&      \
+    !defined(DS_SWISS_MAP_PORTABLE)
+#if __SIZEOF_LONG__ == SW_G && (DS_ULONG_IS_32 || DS_ULONG_IS_64) &&          \
+    (__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ ||                             \
+     __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__)
+#define SW_DIRECT_LOAD 1
+#endif
+#endif
 
 static unsigned long sw_mix(unsigned long h) {
-#if ULONG_MAX > 0xFFFFFFFFUL
+#if DS_ULONG_IS_64
   h ^= h >> 33;
   h *= 0xFF51AFD7ED558CCDUL;
   h ^= h >> 33;
@@ -28,14 +42,27 @@ static unsigned long sw_mix(unsigned long h) {
 }
 
 static unsigned int sw_lane_shift(size_t lane) {
-  static const unsigned long one = 1;
-  bool little = *(const unsigned char *)&one == 1;
-  return (unsigned int)(8 * (little ? lane : SW_G - 1 - lane));
+#ifdef SW_DIRECT_LOAD
+#if __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+  lane = SW_G - 1 - lane;
+#endif
+#endif
+  return (unsigned int)(DS_OCTET_BITS * lane);
 }
 
 static unsigned long sw_load(const ds_swiss_map_t *map, size_t pos) {
   unsigned long w;
+#ifdef SW_DIRECT_LOAD
   memcpy(&w, map->ctrl + pos, sizeof w);
+#else
+  /* The codes fit in eight bits even when unsigned char is wider.
+   * Pack the logical lanes explicitly, low lane first. */
+  size_t lane;
+  w = 0;
+  for (lane = 0; lane < SW_G; lane++) {
+    w |= (unsigned long)map->ctrl[pos + lane] << sw_lane_shift(lane);
+  }
+#endif
   return w;
 }
 
@@ -161,7 +188,9 @@ static void sw_reset_counts(ds_swiss_map_t *map) {
   map->growth_left = sw_max_load(map->capacity) - map->size;
 }
 
-void ds_swiss_map_compact(ds_swiss_map_t *map) {
+/* Follow an inserted slot through compaction so emplace can return its
+ * final address even when the caller supplied a key borrowed from the map. */
+static size_t sw_compact(ds_swiss_map_t *map, size_t tracked) {
   size_t i;
   size_t mask = map->capacity - 1;
   size_t target;
@@ -169,7 +198,7 @@ void ds_swiss_map_compact(ds_swiss_map_t *map) {
   unsigned long h;
   unsigned int c;
   if (map->capacity == 0) {
-    return;
+    return tracked;
   }
   /* deleted -> empty, full -> deleted (meaning "still to place") */
   for (i = 0; i < map->capacity; i++) {
@@ -189,6 +218,11 @@ void ds_swiss_map_compact(ds_swiss_map_t *map) {
     if (((i - start) & mask) / SW_G == ((target - start) & mask) / SW_G) {
       sw_set_ctrl(map, i, (unsigned int)(h & 0x7FUL)); /* already in place */
       continue;
+    }
+    if (tracked == i) {
+      tracked = target;
+    } else if (tracked == target) {
+      tracked = i;
     }
     if (map->ctrl[target] == SW_EMPTY) {
       sw_set_ctrl(map, target, (unsigned int)(h & 0x7FUL));
@@ -210,6 +244,11 @@ void ds_swiss_map_compact(ds_swiss_map_t *map) {
     }
   }
   sw_reset_counts(map);
+  return tracked;
+}
+
+void ds_swiss_map_compact(ds_swiss_map_t *map) {
+  (void)sw_compact(map, SW_NONE);
 }
 
 static ds_status_t sw_alloc_arrays(const ds_swiss_map_t *map, size_t capacity,
@@ -237,8 +276,10 @@ static ds_status_t sw_alloc_arrays(const ds_swiss_map_t *map, size_t capacity,
   return DS_OK;
 }
 
-static ds_status_t sw_resize(ds_swiss_map_t *map, size_t capacity) {
-  ds_swiss_map_t old = *map;
+/* On success the caller keeps the old table alive until all borrowed
+ * arguments have been copied to their destinations. */
+static ds_status_t sw_resize(ds_swiss_map_t *map, size_t capacity,
+                             ds_swiss_map_t *old) {
   unsigned char *ctrl;
   unsigned char *keys;
   unsigned char *values;
@@ -253,26 +294,24 @@ static ds_status_t sw_resize(ds_swiss_map_t *map, size_t capacity) {
   if (status != DS_OK) {
     return status;
   }
+  *old = *map;
   map->ctrl = ctrl;
   map->keys = keys;
   map->values = values;
   map->capacity = capacity;
-  for (i = 0; i < old.capacity; i++) {
-    if (old.ctrl[i] >= SW_EMPTY) {
+  for (i = 0; i < old->capacity; i++) {
+    if (old->ctrl[i] >= SW_EMPTY) {
       continue;
     }
-    h = sw_hash(map, sw_key(&old, i));
+    h = sw_hash(map, sw_key(old, i));
     j = sw_find_free(map, h);
     sw_set_ctrl(map, j, (unsigned int)(h & 0x7FUL));
-    memcpy(sw_key(map, j), sw_key(&old, i), map->config.key_size);
+    memcpy(sw_key(map, j), sw_key(old, i), map->config.key_size);
     if (map->config.value_size > 0) {
-      memcpy(sw_value(map, j), sw_value(&old, i), map->config.value_size);
+      memcpy(sw_value(map, j), sw_value(old, i), map->config.value_size);
     }
   }
   sw_reset_counts(map);
-  ds_context_free(map->config.context, old.ctrl);
-  ds_context_free(map->config.context, old.keys);
-  ds_context_free(map->config.context, old.values);
   return DS_OK;
 }
 
@@ -350,6 +389,11 @@ ds_status_t ds_swiss_map_init_buffer(ds_swiss_map_t *map,
   if (capacity < SW_G || (capacity & (capacity - 1)) != 0) {
     return DS_ERR_INVALID;
   }
+  if (capacity > ((size_t)-1) - SW_G ||
+      config->key_size > ((size_t)-1) / capacity ||
+      config->value_size > ((size_t)-1) / capacity) {
+    return DS_ERR_OVERFLOW;
+  }
   map->config = *config;
   map->ctrl = ctrl;
   map->keys = (unsigned char *)keys;
@@ -380,122 +424,106 @@ void ds_swiss_map_destroy(ds_swiss_map_t *map) {
   map->growth_left = 0;
 }
 
-static void *sw_emplace(ds_swiss_map_t *map, const void *key,
-                        bool *out_inserted, ds_status_t *out_status) {
+/* DS_EXISTS returns the original slot, DS_OK a newly inserted slot.
+ * Write borrowed inputs directly into a vacant slot. No staging, even
+ * when a fixed table needs to move entries or the value is large. */
+static ds_status_t sw_emplace(ds_swiss_map_t *map, const void *key,
+                              const void *value, void **slot) {
   unsigned long h = sw_hash(map, key);
   size_t i = sw_find(map, key, h);
+  size_t capacity = map->capacity;
+  ds_swiss_map_t old;
   ds_status_t status;
-  *out_inserted = false;
-  *out_status = DS_OK;
+  bool compact = false;
+  bool grow = capacity == 0;
   if (i != SW_NONE) {
-    return sw_value(map, i);
+    *slot = sw_value(map, i);
+    return DS_EXISTS;
   }
-  if (map->capacity == 0) {
-    status = sw_resize(map, SW_G * 2);
+  if (!grow) {
+    i = sw_find_free(map, h);
+    if (map->growth_left == 0 && map->ctrl[i] == SW_EMPTY) {
+      compact = map->deleted > 0 &&
+                (map->fixed || map->size <= capacity / 32 * 25);
+      grow = !compact;
+    }
+  }
+  if (grow) {
+    if (map->fixed || capacity > ((size_t)-1) / 2) {
+      return DS_ERR_OVERFLOW;
+    }
+    status = sw_resize(map, capacity == 0 ? SW_G * 2 : capacity * 2, &old);
     if (status != DS_OK) {
-      *out_status = status;
-      return NULL;
-    }
-  }
-  i = sw_find_free(map, h);
-  if (map->growth_left == 0 && map->ctrl[i] == SW_EMPTY) {
-    if (map->deleted > 0 &&
-        (map->fixed || map->size <= map->capacity / 32 * 25)) {
-      ds_swiss_map_compact(map);
-    } else {
-      status =
-          map->fixed ? DS_ERR_OVERFLOW : sw_resize(map, map->capacity * 2);
-      if (status != DS_OK) {
-        *out_status = status;
-        return NULL;
-      }
-    }
-    if (map->growth_left == 0) {
-      *out_status = DS_ERR_OVERFLOW;
-      return NULL;
+      return status;
     }
     i = sw_find_free(map, h);
   }
   if (map->ctrl[i] == SW_DELETED) {
     map->deleted--;
-  } else {
+  } else if (!compact) {
     map->growth_left--;
   }
-  sw_set_ctrl(map, i, (unsigned int)(h & 0x7FUL));
   memcpy(sw_key(map, i), key, map->config.key_size);
+  if (map->config.value_size > 0) {
+    if (value != NULL) {
+      memcpy(sw_value(map, i), value, map->config.value_size);
+    } else if (compact) {
+      /* A swap must not read an uninitialized value. */
+      memset(sw_value(map, i), 0, map->config.value_size);
+    }
+  }
+  sw_set_ctrl(map, i, (unsigned int)(h & 0x7FUL));
   map->size++;
-  *out_inserted = true;
-  return sw_value(map, i);
+  if (compact) {
+    /* At least one tombstone becomes empty before the first probe.
+     * Compaction recomputes the growth budget from the new live count. */
+    i = sw_compact(map, i);
+  } else if (grow) {
+    ds_swiss_map_destroy(&old);
+  }
+  *slot = sw_value(map, i);
+  return DS_OK;
 }
 
 void *ds_swiss_map_emplace(ds_swiss_map_t *map, const void *key,
                            bool *out_inserted) {
-  bool inserted = false;
-  ds_status_t status;
   void *slot = NULL;
-  ds_stage_t stage;
-  /* the key may be read from the map itself (see stage.h) */
-  if (ds_stage_copy(&stage, map->config.context, !map->fixed, key,
-                    map->config.key_size, NULL, 0) == DS_OK) {
-    slot = sw_emplace(map, stage.key, &inserted, &status);
-    ds_stage_release(&stage);
+  ds_status_t status = DS_ERR_NULL;
+  if (map != NULL && key != NULL) {
+    status = sw_emplace(map, key, NULL, &slot);
   }
   if (out_inserted != NULL) {
-    *out_inserted = inserted;
+    *out_inserted = status == DS_OK;
   }
   return slot;
 }
 
 ds_status_t ds_swiss_map_put(ds_swiss_map_t *map, const void *key,
                              const void *value) {
-  bool inserted = false;
-  ds_status_t status;
   void *slot;
-  ds_stage_t stage;
-  if (key == NULL || (value == NULL && map->config.value_size > 0)) {
+  ds_status_t status;
+  if (map == NULL || key == NULL ||
+      (value == NULL && map->config.value_size > 0)) {
     return DS_ERR_NULL;
   }
-  /* key and value may be read from the map itself (see stage.h) */
-  status = ds_stage_copy(&stage, map->config.context, !map->fixed, key,
-                         map->config.key_size, value, map->config.value_size);
-  if (status != DS_OK) {
+  status = sw_emplace(map, key, value, &slot);
+  if (status != DS_EXISTS) {
     return status;
   }
-  slot = sw_emplace(map, stage.key, &inserted, &status);
-  if (slot != NULL) {
-    status = DS_OK;
-    if (map->config.value_size > 0) {
-      memmove(slot, stage.value, map->config.value_size);
-    }
+  if (map->config.value_size > 0) {
+    memmove(slot, value, map->config.value_size);
   }
-  ds_stage_release(&stage);
-  return status;
+  return DS_OK;
 }
 
 ds_status_t ds_swiss_map_insert(ds_swiss_map_t *map, const void *key,
                                 const void *value) {
-  bool inserted = false;
-  ds_status_t status;
   void *slot;
-  ds_stage_t stage;
-  if (key == NULL || (value == NULL && map->config.value_size > 0)) {
+  if (map == NULL || key == NULL ||
+      (value == NULL && map->config.value_size > 0)) {
     return DS_ERR_NULL;
   }
-  /* key and value may be read from the map itself (see stage.h) */
-  status = ds_stage_copy(&stage, map->config.context, !map->fixed, key,
-                         map->config.key_size, value, map->config.value_size);
-  if (status != DS_OK) {
-    return status;
-  }
-  slot = sw_emplace(map, stage.key, &inserted, &status);
-  if (slot != NULL) {
-    status = inserted ? DS_OK : DS_EXISTS;
-    if (inserted && map->config.value_size > 0) {
-      memcpy(slot, stage.value, map->config.value_size);
-    }
-  }
-  ds_stage_release(&stage);
-  return status;
+  return sw_emplace(map, key, value, &slot);
 }
 
 void *ds_swiss_map_get(const ds_swiss_map_t *map, const void *key) {
@@ -541,6 +569,8 @@ void ds_swiss_map_clear(ds_swiss_map_t *map) {
 
 ds_status_t ds_swiss_map_reserve(ds_swiss_map_t *map, size_t count) {
   size_t c;
+  ds_swiss_map_t old;
+  ds_status_t status;
   if (count <= sw_max_load(map->capacity)) {
     if (count > map->size + map->growth_left && map->deleted > 0) {
       ds_swiss_map_compact(map);
@@ -554,7 +584,11 @@ ds_status_t ds_swiss_map_reserve(ds_swiss_map_t *map, size_t count) {
   if (c == 0) {
     return DS_ERR_OVERFLOW;
   }
-  return sw_resize(map, c);
+  status = sw_resize(map, c, &old);
+  if (status == DS_OK) {
+    ds_swiss_map_destroy(&old);
+  }
+  return status;
 }
 
 size_t ds_swiss_map_size(const ds_swiss_map_t *map) { return map->size; }

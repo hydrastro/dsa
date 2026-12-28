@@ -2,7 +2,7 @@
 #include <limits.h>
 #include <string.h>
 
-#define RH_SIZE_MAX (~(size_t)0)
+#define RH_SIZE_MAX ((size_t)-1)
 #define RH_MIN_CAPACITY 8
 
 static unsigned long rh_mix(unsigned long h) {

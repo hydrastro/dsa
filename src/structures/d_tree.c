@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define DT_NONE (~(size_t)0)
+#define DT_NONE ((size_t)-1)
 
 typedef struct dt_edge {
   double x0;

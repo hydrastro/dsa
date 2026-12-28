@@ -2,7 +2,7 @@
 #include <string.h>
 
 #define CF_MAX_KICKS 500
-#define CF_SIZE_MAX (~(size_t)0)
+#define CF_SIZE_MAX ((size_t)-1)
 
 static unsigned long cf_mix(unsigned long h) {
   h &= 0xFFFFFFFFUL;

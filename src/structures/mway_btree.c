@@ -1,7 +1,7 @@
 #include <dsa/structures/mway_btree.h>
 #include <string.h>
 
-#define MW_NONE (~(size_t)0)
+#define MW_NONE ((size_t)-1)
 
 static unsigned char *mw_key(const ds_mway_btree_t *t, size_t v, size_t i) {
   return t->keys + (v * t->order + i) * t->elem_size;

@@ -92,7 +92,7 @@
 extern "C" {
 #endif
 
-#define DS_INVIDX_NONE (~(size_t)0)
+#define DS_INVIDX_NONE ((size_t)-1)
 
 typedef enum ds_invidx_mode {
   DS_INVIDX_DOCUMENT,
@@ -178,7 +178,7 @@ typedef struct ds_invidx_skip {
 } ds_invidx_skip_t;
 
 #define DS_INVIDX_SKIP_DEFAULT ((size_t)64)
-#define DS_INVIDX_NO_SKIPS (~(size_t)0)
+#define DS_INVIDX_NO_SKIPS ((size_t)-1)
 
 /*
  * How boolean queries combine lists. MERGE decodes every list involved

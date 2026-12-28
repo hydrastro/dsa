@@ -2,7 +2,7 @@
 #include <limits.h>
 #include <string.h>
 
-#define DT_NONE (~(size_t)0)
+#define DT_NONE ((size_t)-1)
 
 ds_status_t ds_diet_init(ds_diet_t *d, ds_context_t *context) {
   if (d == NULL) {

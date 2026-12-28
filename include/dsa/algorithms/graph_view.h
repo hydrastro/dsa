@@ -32,7 +32,7 @@
 extern "C" {
 #endif
 
-#define DS_GVIEW_NONE (~(size_t)0)
+#define DS_GVIEW_NONE ((size_t)-1)
 
 typedef struct ds_gview {
   size_t vertex_count;

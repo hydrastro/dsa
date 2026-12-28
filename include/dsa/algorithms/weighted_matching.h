@@ -55,7 +55,7 @@
 extern "C" {
 #endif
 
-#define DS_WMATCH_NONE (~(size_t)0)
+#define DS_WMATCH_NONE ((size_t)-1)
 /* largest weight magnitude of integer mode (2^50) */
 #define DS_WMATCH_EXACT_MAX 1125899906842624.0
 

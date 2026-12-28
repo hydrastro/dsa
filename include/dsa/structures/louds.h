@@ -40,7 +40,7 @@
 extern "C" {
 #endif
 
-#define DS_LOUDS_NONE (~(size_t)0)
+#define DS_LOUDS_NONE ((size_t)-1)
 
 typedef struct ds_louds {
   ds_rs_t bits; /* 2n + 1 bits */

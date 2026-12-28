@@ -1,6 +1,6 @@
 #include <dsa/structures/rollback_union_find.h>
 
-#define RUF_SIZE_MAX (~(size_t)0)
+#define RUF_SIZE_MAX ((size_t)-1)
 
 static size_t ruf_root(const ds_rollback_uf_t *uf, size_t x) {
   while (uf->parent[x] != x) {

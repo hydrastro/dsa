@@ -1,7 +1,7 @@
 #include <dsa/algorithms/model_check.h>
 #include <string.h>
 
-#define MC_NONE (~(size_t)0)
+#define MC_NONE ((size_t)-1)
 #define MC_MAX_DEPTH 256
 
 static ds_status_t mc_reserve(ds_context_t *ctx, void **p, size_t *cap,

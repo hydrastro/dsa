@@ -2,7 +2,7 @@
 #include <dsa/core/checked.h>
 #include <string.h>
 
-#define PC_NONE (~(size_t)0)
+#define PC_NONE ((size_t)-1)
 #define PC_MAXLEN 255
 #define PC_HUFF_LIMIT 24
 #define PC_HEADER (4 + 256)

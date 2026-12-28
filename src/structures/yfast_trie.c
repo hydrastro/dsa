@@ -4,26 +4,36 @@
 
 #define YF_MAXBITS (sizeof(unsigned long) * CHAR_BIT)
 
-static ds_status_t yf_reserve(ds_context_t *ctx, void **p, size_t *cap,
-                              size_t need, size_t elem) {
-  size_t nc;
-  void *q;
-  if (need <= *cap) {
-    return DS_OK;
+/* Grow only when there are no free IDs, so the new free list starts
+ * empty. If either allocation fails, both original arrays stay valid. */
+static ds_status_t yf_grow(ds_yfast_t *t) {
+  size_t capacity = t->bucket_capacity;
+  size_t *ids;
+  void **buckets;
+  size_t stride = sizeof(*ids) > sizeof(*buckets) ? sizeof(*ids)
+                                                  : sizeof(*buckets);
+  if (capacity > ((size_t)-1) / 2) {
+    return DS_ERR_OVERFLOW;
   }
-  nc = *cap < 4 ? 8 : *cap;
-  while (nc < need) {
-    if (nc > (size_t)-1 / 2 / (elem == 0 ? 1 : elem)) {
-      return DS_ERR_OVERFLOW;
-    }
-    nc *= 2;
+  capacity = capacity == 0 ? 8 : capacity * 2;
+  if (capacity > ((size_t)-1) / stride) {
+    return DS_ERR_OVERFLOW;
   }
-  q = ds_context_realloc(ctx, *p, nc * (elem == 0 ? 1 : elem));
-  if (q == NULL) {
+  ids = (size_t *)ds_context_alloc(t->context, capacity * sizeof(*ids));
+  if (ids == NULL) {
     return DS_ERR_ALLOC;
   }
-  *p = q;
-  *cap = nc;
+  buckets = (void **)ds_context_resize(t->context, t->buckets,
+                                       t->nbuckets * sizeof(*buckets),
+                                       capacity * sizeof(*buckets));
+  if (buckets == NULL) {
+    ds_context_free(t->context, ids);
+    return DS_ERR_ALLOC;
+  }
+  ds_context_free(t->context, t->free_ids);
+  t->buckets = buckets;
+  t->free_ids = ids;
+  t->bucket_capacity = capacity;
   return DS_OK;
 }
 
@@ -43,21 +53,14 @@ static ds_status_t yf_new_bucket(ds_yfast_t *t, size_t *out) {
   if (t->nfree > 0) {
     id = t->free_ids[--t->nfree];
   } else {
-    /* each array gets its own copy of the capacity: a failure between
-     * the two reallocations must not make either look larger */
-    size_t cap = t->bucket_capacity, fcap = t->bucket_capacity;
-    st = yf_reserve(t->context, (void **)&t->buckets, &cap, t->nbuckets + 1,
-                    sizeof(void *));
-    if (st == DS_OK) {
-      st = yf_reserve(t->context, (void **)&t->free_ids, &fcap,
-                      t->nbuckets + 1, sizeof(size_t));
+    if (t->nbuckets == t->bucket_capacity) {
+      st = yf_grow(t);
+      if (st != DS_OK) {
+        t->bucket_ops->destroy(b);
+        ds_context_free(t->context, b);
+        return st;
+      }
     }
-    if (st != DS_OK) {
-      t->bucket_ops->destroy(b);
-      ds_context_free(t->context, b);
-      return st;
-    }
-    t->bucket_capacity = cap < fcap ? cap : fcap;
     id = t->nbuckets++;
   }
   t->buckets[id] = b;

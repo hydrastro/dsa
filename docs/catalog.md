@@ -55,7 +55,8 @@ of the consumer's behavior.
 | [allocators.h](../include/dsa/core/allocators.h) | [buddy_allocator.h](../include/dsa/core/buddy_allocator.h) | [checked.h](../include/dsa/core/checked.h) | [common.h](../include/dsa/core/common.h) |
 | [context.h](../include/dsa/core/context.h) | [diagnostic.h](../include/dsa/core/diagnostic.h) | [error.h](../include/dsa/core/error.h) | [executor.h](../include/dsa/core/executor.h) |
 | [i18n.h](../include/dsa/core/i18n.h) | [i18n_catalog.h](../include/dsa/core/i18n_catalog.h) | [i18n_locale.h](../include/dsa/core/i18n_locale.h) | [iter.h](../include/dsa/core/iter.h) |
-| [result.h](../include/dsa/core/result.h) | [schema.h](../include/dsa/core/schema.h) | [stage.h](../include/dsa/core/stage.h) | [status.h](../include/dsa/core/status.h) |
+| [platform.h](../include/dsa/core/platform.h) | [result.h](../include/dsa/core/result.h) | [schema.h](../include/dsa/core/schema.h) | [stage.h](../include/dsa/core/stage.h) |
+| [status.h](../include/dsa/core/status.h) | | | |
 
 ## Data structures
 

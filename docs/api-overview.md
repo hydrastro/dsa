@@ -102,8 +102,9 @@ lifetime rules that its consumer can rely on. A custom backend must satisfy
 those contracts, not just provide matching function signatures.
 
 For example, a native priority-queue meld needs compatible ordering and memory
-ownership. A copying meld can use a different destination backend but has
-different costs and handle lifetimes. See [component contracts](contracts.md)
+ownership. Both queues must use the same operations table and item size.
+When orders or contexts differ, a copying meld can transfer one item at a time.
+If a transfer fails, handles to the remaining source items stay valid. See [component contracts](contracts.md)
 and the [backend examples](../examples/README.md).
 
 ## Keep domain Results separate from operation status

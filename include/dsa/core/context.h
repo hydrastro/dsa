@@ -71,6 +71,14 @@ void ds_context_set_diagnostic_sink(ds_context_t *context,
 void *ds_context_alloc(ds_context_t *context, size_t size);
 void *ds_context_calloc(ds_context_t *context, size_t count, size_t size);
 void *ds_context_realloc(ds_context_t *context, void *ptr, size_t size);
+/* Resize a block when the caller knows the length of its live prefix.
+ * Preserve min(used, size) C bytes. For a live ptr, used must be within
+ * the allocation. A NULL ptr requests a new block. Size zero releases
+ * ptr and returns NULL. Nonzero failure leaves ptr untouched.
+ * Without general realloc, allocate and copy before releasing the old
+ * block. An arena retains that storage until reset. */
+void *ds_context_resize(ds_context_t *context, void *ptr, size_t used,
+                        size_t size);
 void ds_context_free(ds_context_t *context, void *ptr);
 /* the resource traits (NULL: the default context) */
 unsigned int ds_context_resource(const ds_context_t *context);

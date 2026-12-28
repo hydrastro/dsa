@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define BF_NONE (~(size_t)0)
+#define BF_NONE ((size_t)-1)
 #define BF_MAXD DS_BANG_MAX_DIM
 #define BF_B DS_BANG_BITS
 #define BF_SCALE 1073741824.0 /* 2^30 */

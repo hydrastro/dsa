@@ -1,7 +1,7 @@
 #include <dsa/structures/indexed_heap.h>
 #include <string.h>
 
-#define IHEAP_SIZE_MAX (~(size_t)0)
+#define IHEAP_SIZE_MAX ((size_t)-1)
 #define IHEAP_DEFAULT_ARITY 4
 
 static const unsigned char *iheap_key_of(const ds_indexed_heap_t *heap,

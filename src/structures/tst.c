@@ -1,7 +1,7 @@
 #include <dsa/structures/tst.h>
 #include <string.h>
 
-#define TS_NONE (~(size_t)0)
+#define TS_NONE ((size_t)-1)
 
 ds_status_t ds_tst_init(ds_tst_t *t, ds_context_t *context) {
   if (t == NULL) {

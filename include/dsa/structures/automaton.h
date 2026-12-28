@@ -37,8 +37,8 @@
 extern "C" {
 #endif
 
-#define DS_AUTOMATON_NONE (~(size_t)0)
-#define DS_NFA_EPSILON (~(size_t)0)
+#define DS_AUTOMATON_NONE ((size_t)-1)
+#define DS_NFA_EPSILON ((size_t)-1)
 
 /* Truth tables for ds_dfa_product: bit (accept_a * 2 + accept_b). */
 #define DS_AUTOMATON_UNION 0xEu

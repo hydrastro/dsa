@@ -33,7 +33,7 @@
 extern "C" {
 #endif
 
-#define DS_CONFLUENT_EMPTY (~(size_t)0)
+#define DS_CONFLUENT_EMPTY ((size_t)-1)
 
 typedef struct ds_confluent_store {
   size_t elem_size;

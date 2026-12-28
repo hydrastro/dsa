@@ -3,7 +3,7 @@
 #include <limits.h>
 #include <string.h>
 
-#define CM_NONE (~(size_t)0)
+#define CM_NONE ((size_t)-1)
 #define CM_MIN_CAPACITY 8U
 
 typedef union cm_max {

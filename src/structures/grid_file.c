@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define GF_NONE (~(size_t)0)
+#define GF_NONE ((size_t)-1)
 #define GF_MAXD DS_GRID_MAX_DIM
 
 /* ---- helpers

@@ -5,7 +5,7 @@
 
 #define AT(base, i, es) ((unsigned char *)(base) + (size_t)(i) * (es))
 #define CAT(base, i, es) ((const unsigned char *)(base) + (size_t)(i) * (es))
-#define SH_NONE (~(size_t)0)
+#define SH_NONE ((size_t)-1)
 #define SH_LEO_MAX 100
 
 typedef struct sh_ctx {

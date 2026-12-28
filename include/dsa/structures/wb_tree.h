@@ -54,7 +54,7 @@ typedef struct ds_wb_tree {
   ds_context_t *context;
 } ds_wb_tree_t;
 
-#define DS_WB_NONE (~(size_t)0)
+#define DS_WB_NONE ((size_t)-1)
 
 /* All four 0 for the defaults (3, 2); otherwise 1 < delta, 1 <= gamma <
  * delta, numerators and denominators at most 1024. */

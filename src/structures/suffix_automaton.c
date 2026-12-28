@@ -1,7 +1,7 @@
 #include <dsa/structures/suffix_automaton.h>
 #include <string.h>
 
-#define SAM_NONE (~(size_t)0)
+#define SAM_NONE ((size_t)-1)
 
 static void *sam_realloc(ds_context_t *ctx, void *p, size_t count,
                          size_t size) {

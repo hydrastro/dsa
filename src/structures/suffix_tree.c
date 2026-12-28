@@ -2,8 +2,8 @@
 #include <limits.h>
 #include <string.h>
 
-#define ST_NONE (~(size_t)0)
-#define ST_LEAF_END (~(size_t)0)
+#define ST_NONE ((size_t)-1)
+#define ST_LEAF_END ((size_t)-1)
 
 static void *st_alloc(ds_context_t *ctx, size_t count, size_t size) {
   if (count == 0) {

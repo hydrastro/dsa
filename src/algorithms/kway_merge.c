@@ -9,7 +9,7 @@ typedef union km_align {
 } km_align_t;
 
 #define KM_ALIGN (sizeof(km_align_t))
-#define KM_SIZE_MAX (~(size_t)0)
+#define KM_SIZE_MAX ((size_t)-1)
 
 static size_t km_round(size_t n) {
   size_t r = n % KM_ALIGN;

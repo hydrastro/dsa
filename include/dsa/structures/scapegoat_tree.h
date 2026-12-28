@@ -26,7 +26,7 @@
 extern "C" {
 #endif
 
-#define DS_SCAPEGOAT_NONE (~(size_t)0)
+#define DS_SCAPEGOAT_NONE ((size_t)-1)
 
 typedef int (*ds_scapegoat_compare_func_t)(const void *a, const void *b,
                                            void *user);

@@ -2,7 +2,7 @@
 #include <dsa/structures/zdd.h>
 #include <string.h>
 
-#define ZDD_NONE (~(size_t)0)
+#define ZDD_NONE ((size_t)-1)
 #define ZDD_CACHE_BITS 15
 
 /* operations */

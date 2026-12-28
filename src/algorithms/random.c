@@ -5,7 +5,7 @@
 #include <math.h>
 
 #define M32 0xFFFFFFFFUL
-#define RNG_SIZE_MAX (~(size_t)0)
+#define RNG_SIZE_MAX ((size_t)-1)
 
 static unsigned long rng_rotl(unsigned long x, unsigned int r) {
   return ((x << r) | ((x & M32) >> (32U - r))) & M32;

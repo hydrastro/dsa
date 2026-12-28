@@ -4,7 +4,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define FC_NONE (~(size_t)0)
+#define FC_NONE ((size_t)-1)
 
 static double fc_w(const double *weight, size_t i) {
   return weight == NULL ? 1.0 : weight[i];

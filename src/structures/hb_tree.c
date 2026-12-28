@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define HB_NONE (~(size_t)0)
+#define HB_NONE ((size_t)-1)
 #define HB_MAXD DS_HB_MAX_DIM
 #define HB_B 30
 #define HB_SCALE 1073741824.0

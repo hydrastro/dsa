@@ -3,7 +3,7 @@
 #include <limits.h>
 #include <string.h>
 
-#define CK_NONE (~(size_t)0)
+#define CK_NONE ((size_t)-1)
 #define CK_SEARCH_MAX 256U
 #define CK_MIN_BUCKETS 4U
 

@@ -106,7 +106,7 @@ const void *ds_self_org_list_at(const ds_self_org_list_t *list, size_t index);
 size_t ds_self_org_list_count_at(const ds_self_org_list_t *list, size_t index);
 size_t ds_self_org_list_probes(const ds_self_org_list_t *list);
 
-#define DS_MTR_NONE (~(size_t)0)
+#define DS_MTR_NONE ((size_t)-1)
 
 typedef enum ds_mtr_policy {
   DS_MTR_MOVE_TO_ROOT = 0,

@@ -94,6 +94,10 @@ ds_status_t ds_xfast_init(ds_xfast_t *t, unsigned bits, size_t value_size,
   if (value_size > (size_t)-1 / 2) {
     return DS_ERR_OVERFLOW;
   }
+  st = ds_map_check_context(ops, context);
+  if (st != DS_OK) {
+    return st;
+  }
   t->levels =
       (ds_map_t *)ds_context_calloc(context, bits + 1, sizeof(ds_map_t));
   if (t->levels == NULL) {

@@ -6,7 +6,9 @@
  *
  * Two storage modes:
  *   - dynamic: ds_vec_init() grows the block through a ds_context_t
- *     (amortized O(1) push);
+ *     (amortized O(1) push). Without DS_RESOURCE_REALLOC, reserve
+ *     and shrink_to_fit copy the live elements into a new allocation.
+ *     For an arena, reserve once to limit space retained until reset.
  *   - fixed: ds_vec_init_buffer() uses caller-owned memory (a static array,
  *     a stack array, arena memory) and never allocates. Operations that would
  *     need more room return DS_ERR_OVERFLOW.

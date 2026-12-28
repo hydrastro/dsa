@@ -2,7 +2,7 @@
 #include <limits.h>
 #include <string.h>
 
-#define SORT_SIZE_MAX (~(size_t)0)
+#define SORT_SIZE_MAX ((size_t)-1)
 #define SORT_INSERTION_CUTOFF 16
 #define SORT_MERGE_RUN 32
 #define SORT_STABLE_BLOCK 20

@@ -37,7 +37,7 @@
 extern "C" {
 #endif
 
-#define DS_TREE_EDIT_NONE (~(size_t)0)
+#define DS_TREE_EDIT_NONE ((size_t)-1)
 
 typedef struct ds_tree_edit_costs {
   double (*remove)(const void *label, void *user);

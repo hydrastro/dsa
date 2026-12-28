@@ -159,8 +159,10 @@ concatenation requires compatible contexts (`ds_context_compatible`).
 running out of blocks and an arena refusing to `realloc` an existing
 pointer are limits of those allocators. Fallible APIs report both as
 `DS_ERR_ALLOC`, indistinguishable from exhaustion by status alone, so pick
-an allocator whose limits suit the structure (anything that grows by
-`realloc` needs a context with general `realloc`).
+an allocator whose limits suit the structure. Vectors and built-in maps
+can grow by copying into a fresh block through `ds_context_resize`. A
+custom map can require general resizing with `DS_MAP_REQUIRES_REALLOC`,
+which lets a caller detect an unsupported context before allocating.
 
 **Other failures are separate.** I/O errors (`DS_ERR_STATE`, as in
 `dsa/algorithms/external_sort.h` and `dsa/structures/pager.h`), integer overflow

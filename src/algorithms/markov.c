@@ -2,7 +2,7 @@
 #include <math.h>
 #include <string.h>
 
-#define MK_NONE (~(size_t)0)
+#define MK_NONE ((size_t)-1)
 
 static void *mk_alloc(ds_context_t *ctx, size_t count, size_t size) {
   if (count != 0 && size > (size_t)-1 / count) {

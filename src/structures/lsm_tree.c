@@ -1,7 +1,13 @@
+#include <dsa/algorithms/hash.h>
 #include <dsa/core/checked.h>
+#include <dsa/core/platform.h>
 #include <dsa/core/stage.h>
 #include <dsa/structures/lsm_tree.h>
 #include <string.h>
+
+#if !DS_NATIVE_OCTETS
+#error "DSA lsm_tree storage requires eight-bit C bytes (CHAR_BIT == 8)"
+#endif
 
 #define LSM_NONE ((size_t) - 1)
 
@@ -651,8 +657,8 @@ static ds_status_t lsm_log_write_page(ds_lsm_t *l, int sealed) {
   pg[37] = pg[38] = pg[39] = 0;
   memset(pg + LSM_LOG_HEADER + l->log_used, 0,
          ps - LSM_LOG_HEADER - l->log_used);
-  crc = ds_sstable_crc32c(0, pg, 40);
-  crc = ds_sstable_crc32c(crc, pg + LSM_LOG_HEADER, l->log_used);
+  crc = ds_crc32c(0, pg, 40);
+  crc = ds_crc32c(crc, pg + LSM_LOG_HEADER, l->log_used);
   lsm_put4(pg + 40, crc);
   st = ds_page_store_write(l->config.store,
                            l->log_slot + (l->log_version & 1UL), pg);
@@ -832,8 +838,8 @@ static ds_status_t lsm_publish(ds_lsm_t *l) {
     lsm_put8(slot + 8, seq);
     lsm_put8(slot + 16, mstart);
     lsm_put8(slot + 24, (unsigned long)len);
-    lsm_put4(slot + 32, ds_sstable_crc32c(0, man, len));
-    lsm_put4(slot + 36, ds_sstable_crc32c(0, slot, 36));
+    lsm_put4(slot + 32, ds_crc32c(0, man, len));
+    lsm_put4(slot + 36, ds_crc32c(0, slot, 36));
     st = ds_page_store_write(l->config.store, seq & 1UL, slot);
     if (st == DS_OK) {
       st = ds_page_store_sync(l->config.store);
@@ -893,7 +899,7 @@ static ds_status_t lsm_read_slot(ds_lsm_t *l, unsigned long page,
     return st;
   }
   if (memcmp(buf, lsm_slot_magic, 8) != 0 ||
-      lsm_get4(buf + 36) != ds_sstable_crc32c(0, buf, 36) ||
+      lsm_get4(buf + 36) != ds_crc32c(0, buf, 36) ||
       !lsm_get8(buf + 8, &s->seq) || !lsm_get8(buf + 16, &s->start) ||
       !lsm_get8(buf + 24, &s->len) || (s->seq & 1UL) != page || s->start < 2 ||
       s->seq == 0 || s->len < 72) {
@@ -921,7 +927,7 @@ static ds_status_t lsm_load(ds_lsm_t *l, const lsm_slot_t *slot,
     return st;
   }
   st = DS_ERR_INVALID;
-  if (ds_sstable_crc32c(0, man, (size_t)slot->len) != slot->crc ||
+  if (ds_crc32c(0, man, (size_t)slot->len) != slot->crc ||
       memcmp(man, lsm_man_magic, 8) != 0 || !lsm_get8(man + 8, &v) ||
       v != slot->seq || !lsm_get8(man + 16, &v) ||
       v != (unsigned long)lsm_page_size(l) || !lsm_get8(man + 24, &v) ||
@@ -1069,7 +1075,7 @@ static ds_status_t lsm_replay(ds_lsm_t *l, unsigned long head) {
       if ((ver & 1UL) != (unsigned long)k || u > ps - LSM_LOG_HEADER ||
           !lsm_get8(pg[k] + 24, &nx) ||
           lsm_get4(pg[k] + 40) !=
-              ds_sstable_crc32c(ds_sstable_crc32c(0, pg[k], 40),
+              ds_crc32c(ds_crc32c(0, pg[k], 40),
                                 pg[k] + LSM_LOG_HEADER, (size_t)u)) {
         continue;
       }
@@ -1152,13 +1158,13 @@ static void lsm_init_encode(unsigned char *page, size_t ps) {
   memset(page, 0, ps);
   memcpy(page, lsm_init_magic, 8);
   lsm_put4(page + 8, (unsigned long)ps);
-  lsm_put4(page + 12, ds_sstable_crc32c(0, page, 12));
+  lsm_put4(page + 12, ds_crc32c(0, page, 12));
 }
 
 static bool lsm_init_marked(const unsigned char *page, size_t ps) {
   return memcmp(page, lsm_init_magic, 8) == 0 &&
          lsm_get4(page + 8) == (unsigned long)ps &&
-         lsm_get4(page + 12) == ds_sstable_crc32c(0, page, 12);
+         lsm_get4(page + 12) == ds_crc32c(0, page, 12);
 }
 
 /* page 0 of a one-page store: a prefix of the marker page, zeros after
@@ -1174,7 +1180,7 @@ static bool lsm_init_torn(const unsigned char *page, size_t ps) {
     return false;
   }
   lsm_put4(m + 8, (unsigned long)ps);
-  lsm_put4(m + 12, ds_sstable_crc32c(0, m, 12));
+  lsm_put4(m + 12, ds_crc32c(0, m, 12));
   i = 8;
   while (i < 16 && page[i] == m[i]) {
     i++;

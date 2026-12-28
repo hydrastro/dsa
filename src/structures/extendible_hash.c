@@ -106,8 +106,9 @@ static ds_status_t eh_double(ds_extendible_hash_t *map) {
       n > ((size_t)-1) / 2 / sizeof(eh_bucket_t *)) {
     return DS_ERR_OVERFLOW;
   }
-  dir = (eh_bucket_t **)ds_context_realloc(map->config.context, map->directory,
-                                           2 * n * sizeof(eh_bucket_t *));
+  dir = (eh_bucket_t **)ds_context_resize(
+      map->config.context, map->directory, n * sizeof(*dir),
+      2 * n * sizeof(*dir));
   if (dir == NULL) {
     return DS_ERR_ALLOC;
   }

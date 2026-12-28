@@ -504,7 +504,7 @@ ds_status_t ds_lcrs_tree_from_parents(ds_lcrs_tree_t *t, const size_t *parents,
 /* ---- doubly-chained tree (de la Briandais trie) --------------------------
  */
 
-#define DC_NONE (~(size_t)0)
+#define DC_NONE ((size_t)-1)
 
 ds_status_t ds_dc_trie_init(ds_dc_trie_t *t, ds_context_t *context) {
   if (t == NULL) {
@@ -793,7 +793,7 @@ done:
 bool ds_binary_tree_is_stack_tree(const size_t *left, const size_t *right,
                                   size_t n, size_t root,
                                   ds_context_t *context) {
-  size_t none = ~(size_t)0;
+  size_t none = (size_t)-1;
   size_t *stack;
   unsigned char *seen;
   size_t top = 0;
@@ -844,7 +844,7 @@ bool ds_binary_tree_is_stack_tree(const size_t *left, const size_t *right,
 }
 
 ds_status_t ds_stack_tree_build(size_t internal, size_t *left, size_t *right) {
-  size_t none = ~(size_t)0;
+  size_t none = (size_t)-1;
   size_t total;
   size_t i;
   size_t next;

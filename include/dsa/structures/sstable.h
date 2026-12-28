@@ -241,15 +241,13 @@ typedef struct ds_sstable {
   struct ds_sstable_reader *reader; /* owned callback-reader state, or NULL */
 } ds_sstable_t;
 
+/* The table checksum uses ds_crc32c from <dsa/algorithms/hash.h>.
+ * Start with zero and pass each result to the next call. */
+unsigned long ds_sstable_crc32c(unsigned long crc, const void *p, size_t n);
+
 /* Checks the footer, checksum and region layout (bytewise order); the
  * bytes must outlive the table. DS_ERR_INVALID for anything malformed or
  * for a table written with another comparator. */
-/* CRC-32C (Castagnoli), the checksum tables carry, for other formats to
- * share: the CRC of n bytes at p continuing from crc (0 to start). On
- * x86-64 with GCC or Clang it takes SSE 4.2's crc32 instruction when the
- * processor has one; built with DS_CRC32C_PORTABLE, the tables always. */
-unsigned long ds_sstable_crc32c(unsigned long crc, const void *p, size_t n);
-
 ds_status_t ds_sstable_open(ds_sstable_t *t, const void *data, size_t len);
 /* the same with the table's key order (NULL: bytewise) */
 ds_status_t ds_sstable_open_cmp(ds_sstable_t *t, const void *data, size_t len,

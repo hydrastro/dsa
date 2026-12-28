@@ -45,7 +45,7 @@
 extern "C" {
 #endif
 
-#define DS_TOURNAMENT_NONE (~(size_t)0)
+#define DS_TOURNAMENT_NONE ((size_t)-1)
 
 typedef enum ds_tournament_kind {
   DS_TOURNAMENT_LOSER = 0,

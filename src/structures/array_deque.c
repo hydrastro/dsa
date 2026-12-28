@@ -1,7 +1,7 @@
 #include <dsa/structures/array_deque.h>
 #include <string.h>
 
-#define ADQ_SIZE_MAX (~(size_t)0)
+#define ADQ_SIZE_MAX ((size_t)-1)
 #define ADQ_MIN_CAPACITY 4
 
 static size_t adq_phys(const ds_array_deque_t *deque, size_t index) {

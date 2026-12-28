@@ -1,7 +1,7 @@
 #include <dsa/algorithms/graph_np.h>
 #include <string.h>
 
-#define NP_NONE (~(size_t)0)
+#define NP_NONE ((size_t)-1)
 
 static bool np_adj(const unsigned char *adj, size_t n, size_t u, size_t v) {
   return adj[u * n + v] != 0;

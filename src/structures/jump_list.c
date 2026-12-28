@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define JL_NONE (~(size_t)0)
+#define JL_NONE ((size_t)-1)
 
 static size_t jl_icbrt(size_t i) {
   size_t c = 1;

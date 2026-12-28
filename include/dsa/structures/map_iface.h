@@ -18,6 +18,7 @@
  *   DS_MAP_EXPECTED_O1    expected O(1) operations under the hashing
  *                         assumptions (a parent's bounds inherit this)
  *   DS_MAP_WORST_O1_GET   worst-case O(1) lookups
+ *   DS_MAP_REQUIRES_REALLOC  backend needs general block resizing
  *
  * ds_map_t pairs an ops table with an instance allocated from the
  * context. Backends: Robin Hood hashing (dsa/structures/rh_map.h), the Swiss
@@ -53,9 +54,10 @@
  *               records to DS_MAX_ALIGN. Copy
  *               with memcpy, or choose value sizes that are multiples of
  *               the alignment a stored type needs
- *   resources   every backend grows by realloc: ds_map_init returns
- *               DS_ERR_UNSUPPORTED for a context without
- *               DS_RESOURCE_REALLOC (an arena or a fixed pool)
+ *   resources   built-in maps work without DS_RESOURCE_REALLOC.
+ *               Allocations must still fit the context. An arena retains
+ *               every old table until reset. Custom backends that rely
+ *               on general realloc must set DS_MAP_REQUIRES_REALLOC.
  */
 
 #include <dsa/core/context.h>
@@ -73,6 +75,7 @@ typedef bool (*ds_map_equal_fn)(const void *a, const void *b, void *user);
 #define DS_MAP_STABLE_VALUES 0x1u
 #define DS_MAP_EXPECTED_O1 0x2u
 #define DS_MAP_WORST_O1_GET 0x4u
+#define DS_MAP_REQUIRES_REALLOC 0x8u
 
 /* the cursor value of an iteration ended by a position it cannot hold */
 #define DS_MAP_CURSOR_OVERFLOW ((size_t) - 1)
@@ -107,6 +110,11 @@ const ds_map_ops_t *ds_map_linear_hash_ops(void);
 const ds_map_ops_t *ds_map_extendible_ops(void);
 const ds_map_ops_t *ds_map_coalesced_ops(void);
 const ds_map_ops_t *ds_map_open_ops(void);
+
+/* Check declared requirements without allocating. DS_ERR_UNSUPPORTED
+ * means the context lacks a required capability. NULL selects defaults. */
+ds_status_t ds_map_check_context(const ds_map_ops_t *ops,
+                                 const ds_context_t *context);
 
 /* ops NULL selects ds_map_rh_ops() */
 ds_status_t ds_map_init(ds_map_t *map, const ds_map_ops_t *ops,

@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define PT_NONE (~(size_t)0)
+#define PT_NONE ((size_t)-1)
 #define PT_E(t) ((t)->max_entries + 1)
 
 static double *pt_slab(const ds_p_tree_t *t, size_t v, size_t i) {

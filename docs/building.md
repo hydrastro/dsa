@@ -20,6 +20,28 @@ generated Unicode tables and example executables all live under `build/`.
 `make clean` removes that directory. You can choose a separate output directory
 with `BUILD_DIR=build/debug`; use the same setting for each command in that build.
 
+## Byte width and checksums
+
+The full build requires `CHAR_BIT == 8`. SSTable, LSM and WAL files use
+octet offsets. Their implementation files reject other byte widths at
+compile time. The AMQ image API returns `DS_ERR_UNSUPPORTED` on those
+targets. Public headers remain usable independently. See the [native
+byte and octet rules](contracts.md#native-bytes-and-octets).
+
+The CRC-32C implementation can also be compiled on its own. For a small
+target, this builds a table-free version without CPU dispatch.
+
+```sh
+cc -std=c89 -pedantic-errors -Os -DDS_CRC32C_SMALL -Iinclude \
+  src/algorithms/crc32c.c examples/frame_checksum.c -o frame_checksum
+```
+
+With eight-bit bytes the default build uses slicing by eight and can use
+SSE4.2 at runtime on supported x86-64 compilers with a 64-bit unsigned
+long. `DS_CRC32C_PORTABLE` disables the instruction path but keeps the
+tables. Wider bytes use the bitwise implementation. These switches
+affect the library build. Use a fresh `BUILD_DIR` when changing them.
+
 ## Include only what you need
 
 | Header | Includes |

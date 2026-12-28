@@ -26,7 +26,7 @@
 extern "C" {
 #endif
 
-#define DS_CACTUS_EMPTY (~(size_t)0)
+#define DS_CACTUS_EMPTY ((size_t)-1)
 
 typedef struct ds_cactus_stack {
   unsigned char *data;

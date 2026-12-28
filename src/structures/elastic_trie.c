@@ -1,7 +1,7 @@
 #include <dsa/structures/elastic_trie.h>
 #include <string.h>
 
-#define ET_NONE (~(size_t)0)
+#define ET_NONE ((size_t)-1)
 #define ET_END ((size_t)0) /* sorts before every byte (symbols b + 1) */
 
 /* ---- key store ------------------------------------------------------------

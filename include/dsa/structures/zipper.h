@@ -40,7 +40,7 @@
 extern "C" {
 #endif
 
-#define DS_ZIPPER_EMPTY (~(size_t)0)
+#define DS_ZIPPER_EMPTY ((size_t)-1)
 
 typedef struct ds_zipper_store {
   size_t elem_size;

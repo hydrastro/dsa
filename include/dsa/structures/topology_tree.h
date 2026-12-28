@@ -45,7 +45,7 @@
 extern "C" {
 #endif
 
-#define DS_TOPOLOGY_NONE (~(size_t)0)
+#define DS_TOPOLOGY_NONE ((size_t)-1)
 
 typedef void (*ds_topology_combine_fn)(void *out, const void *a, const void *b,
                                        void *user);

@@ -11,57 +11,33 @@
 extern "C" {
 #endif
 
-/* A node keeps its color in the low bit of its parent pointer, so nodes
- * must be at least 2-aligned: a struct holding an unsigned long is. GCC
- * and clang are told so explicitly; other compilers need nothing. */
-#if defined(__GNUC__)
-#define DS_RBT_ALIGNED __attribute__((aligned(sizeof(long))))
-#else
-#define DS_RBT_ALIGNED
-#endif
-
+/* Embed this node in an application record. Insertion initializes all
+ * four fields. The tree owns the links while the node is in the tree.
+ * No pointer bits are reserved and no integer needs to hold an address. */
 typedef struct rbt_node {
-  unsigned long parent_color;
+  struct rbt_node *parent;
   struct rbt_node *right;
   struct rbt_node *left;
-} DS_RBT_ALIGNED ds_rbt_node_t;
+  unsigned char color;
+} ds_rbt_node_t;
 
 #define RBT_RED 0
 #define RBT_BLACK 1
 
-#define RBT_GET_PARENT_FROM_COLOR(color)                                      \
-  ((ds_rbt_node_t *)((color) & (long unsigned int)~3))
-#define RBT_GET_COLOR_FROM_COLOR(color) ((color) & 1)
-#define RBT_IS_RED_FROM_COLOR(color)                                          \
-  (RBT_GET_COLOR_FROM_COLOR(color) == RBT_RED)
-#define RBT_IS_BLACK_FROM_COLOR(color)                                        \
-  (RBT_GET_COLOR_FROM_COLOR(color) == RBT_BLACK)
-#define RBT_SET_RED_FROM_COLOR(color) ((color) &= (long unsigned int)~1)
-#define RBT_SET_BLACK_FROM_COLOR(color) ((color) |= (long unsigned int)1)
-
-#define RBT_GET_PARENT_FROM_NODE(node)                                        \
-  (RBT_GET_PARENT_FROM_COLOR((node)->parent_color))
-#define RBT_GET_COLOR_FROM_NODE(node)                                         \
-  (RBT_GET_COLOR_FROM_COLOR((node)->parent_color))
-#define RBT_IS_RED_FROM_NODE(node)                                            \
-  (RBT_IS_RED_FROM_COLOR(RBT_GET_COLOR_FROM_NODE(node)))
-#define RBT_IS_BLACK_FROM_NODE(node)                                          \
-  (RBT_IS_BLACK_FROM_COLOR(RBT_GET_COLOR_FROM_NODE(node)))
-#define RBT_SET_RED_FROM_NODE(node)                                           \
-  (RBT_SET_RED_FROM_COLOR((node)->parent_color))
-#define RBT_SET_BLACK_FROM_NODE(node)                                         \
-  (RBT_SET_BLACK_FROM_COLOR((node)->parent_color))
-#define RBT_SET_COLOR_FROM_NODE(node, color)                                  \
-  ((node)->parent_color = (unsigned long)RBT_GET_PARENT_FROM_NODE(node) |     \
-                          ((long unsigned int)color))
+#define RBT_GET_PARENT_FROM_NODE(node) ((node)->parent)
+#define RBT_GET_COLOR_FROM_NODE(node) ((node)->color)
+#define RBT_IS_RED_FROM_NODE(node) ((node)->color == RBT_RED)
+#define RBT_IS_BLACK_FROM_NODE(node) ((node)->color == RBT_BLACK)
+#define RBT_SET_RED_FROM_NODE(node) ((node)->color = RBT_RED)
+#define RBT_SET_BLACK_FROM_NODE(node) ((node)->color = RBT_BLACK)
+#define RBT_SET_COLOR_FROM_NODE(node, value) ((node)->color = (unsigned char)(value))
 
 typedef struct rbt {
   ds_rbt_node_t *root;
   ds_rbt_node_t *nil;
   size_t size;
   ds_context_t *context; /* borrowed allocation owner */
-
-} DS_RBT_ALIGNED ds_rbt_t;
+} ds_rbt_t;
 
 void ds_rbt_set_parent(ds_rbt_node_t *node, ds_rbt_node_t *parent);
 void ds_rbt_set_parent_color(ds_rbt_node_t *node, ds_rbt_node_t *parent,

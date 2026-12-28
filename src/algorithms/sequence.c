@@ -4,7 +4,7 @@
 
 #define AT(base, i, es) ((unsigned char *)(base) + (i) * (es))
 #define CAT(base, i, es) ((const unsigned char *)(base) + (i) * (es))
-#define SEQ_SIZE_MAX (~(size_t)0)
+#define SEQ_SIZE_MAX ((size_t)-1)
 #define SEQ_U32 0xFFFFFFFFUL
 
 /* Uniform value in [0, bound) from a 32-bit generator, by rejection. */

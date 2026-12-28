@@ -47,7 +47,7 @@
 extern "C" {
 #endif
 
-#define DS_FLOW_NONE (~(size_t)0)
+#define DS_FLOW_NONE ((size_t)-1)
 
 typedef struct ds_flow_network {
   size_t vertex_count;

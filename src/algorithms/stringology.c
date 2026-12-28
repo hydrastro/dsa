@@ -1,13 +1,13 @@
 #include <dsa/algorithms/stringology.h>
 #include <string.h>
 
-#define SG_NONE (~(size_t)0)
+#define SG_NONE ((size_t)-1)
 
 static void *sg_alloc(ds_context_t *context, size_t count, size_t size) {
   if (count == 0) {
     count = 1;
   }
-  if (count > (~(size_t)0) / size) {
+  if (count > ((size_t)-1) / size) {
     return NULL;
   }
   return ds_context_alloc(context, count * size);

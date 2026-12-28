@@ -47,7 +47,7 @@
 extern "C" {
 #endif
 
-#define DS_VORONOI_NONE (~(size_t)0)
+#define DS_VORONOI_NONE ((size_t)-1)
 
 typedef struct ds_voronoi_edge {
   /* the sites it separates: walking from origin along dir, site[0] is on

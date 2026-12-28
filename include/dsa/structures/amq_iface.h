@@ -54,7 +54,8 @@
  *               values above 32 count as 32.
  *
  * Images: ds_amq_save writes a filter as bytes and ds_amq_load restores
- * it, for filters kept in files, pages or SSTables. An image is
+ * it, for filters kept in files, pages or SSTables. The image API
+ * returns DS_ERR_UNSUPPORTED unless CHAR_BIT is eight. An image is
  *
  *   0    magic "DSAQ"
  *   4    format version (1)

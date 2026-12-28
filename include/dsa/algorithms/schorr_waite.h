@@ -28,7 +28,7 @@
 extern "C" {
 #endif
 
-#define DS_SCHORR_WAITE_NONE (~(size_t)0)
+#define DS_SCHORR_WAITE_NONE ((size_t)-1)
 
 /* Marks from each of the roots; *out_marked (may be NULL) counts the nodes
  * newly marked. */

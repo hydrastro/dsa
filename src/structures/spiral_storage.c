@@ -2,7 +2,7 @@
 #include <math.h>
 #include <string.h>
 
-#define SP_NONE (~(size_t)0)
+#define SP_NONE ((size_t)-1)
 
 /* The active window is [first, floor(d first) + 1). */
 static unsigned long sp_end(const ds_spiral_map_t *m, unsigned long first) {

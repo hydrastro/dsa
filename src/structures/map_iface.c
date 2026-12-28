@@ -12,9 +12,8 @@
 /* put through the backend's insert, so every backend reports DS_EXISTS on
  * replacement (as ds_rh_map_put does) and its own status on failure
  * (DS_ERR_OVERFLOW from cuckoo or extendible hashing for too many equal
- * hashes, say). The insert stages key and value (see stage.h); a
- * replacement then moves the value over the existing one, which nothing
- * moved. */
+ * hashes, say). An insert that returns DS_EXISTS leaves the existing
+ * entry in place, so the replacement can read a borrowed value. */
 static ds_status_t mi_put_status(ds_status_t status, void *existing,
                                  const void *value, size_t value_size) {
   if (status == DS_EXISTS && existing != NULL && value_size > 0) {
@@ -475,6 +474,23 @@ const ds_map_ops_t *ds_map_swiss_ops(void) { return &mi_sw_ops; }
 
 /* ---- handle ---- */
 
+ds_status_t ds_map_check_context(const ds_map_ops_t *ops,
+                                 const ds_context_t *context) {
+  if (ops == NULL) {
+    ops = ds_map_rh_ops();
+  }
+  if ((ops->traits & DS_MAP_REQUIRES_REALLOC) != 0) {
+    if (context == NULL) {
+      context = ds_default_context();
+    }
+    if (context->realloc == NULL) {
+      return DS_ERR_UNSUPPORTED;
+    }
+    return ds_context_require(context, DS_RESOURCE_REALLOC);
+  }
+  return DS_OK;
+}
+
 ds_status_t ds_map_init(ds_map_t *map, const ds_map_ops_t *ops,
                         size_t key_size, size_t value_size,
                         ds_map_hash_fn hash, ds_map_equal_fn equal, void *user,
@@ -488,12 +504,10 @@ ds_status_t ds_map_init(ds_map_t *map, const ds_map_ops_t *ops,
   }
   map->ops = NULL;
   map->impl = NULL;
-  /* every backend grows by realloc */
-  st = ds_context_require(context, DS_RESOURCE_REALLOC);
+  st = ds_map_check_context(ops, context);
   if (st != DS_OK) {
     return st;
   }
-  map->ops = ops;
   map->context = context != NULL ? context : ds_default_context();
   map->impl = ds_context_alloc(context, ops->instance_size);
   if (map->impl == NULL) {
@@ -503,6 +517,8 @@ ds_status_t ds_map_init(ds_map_t *map, const ds_map_ops_t *ops,
   if (st != DS_OK) {
     ds_context_free(context, map->impl);
     map->impl = NULL;
+  } else {
+    map->ops = ops;
   }
   return st;
 }

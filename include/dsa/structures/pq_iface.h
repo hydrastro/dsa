@@ -103,11 +103,16 @@
  * compatible memory (ds_context_compatible: either context may release
  * the other's nodes), or the backend has DS_PQ_MELD_ANY_CONTEXT; the
  * absorbed queue's handles then stay valid and now belong to pq.
- * Otherwise, and for backends without a meld, items are copied one at a
- * time in pq's order (push into pq, then pop from other; pq reserves room
- * first) and the absorbed queue's handles are invalidated. If a push fails
- * midway the copy stops: every item moved so far is in pq, the rest are
- * still in other, both queues are valid, and the error is returned.
+ * Otherwise a copying meld reserves room, then pushes and pops one
+ * item at a time. Only handles to transferred items in other expire.
+ * If a push or pop fails, earlier transfers stand and the failing item
+ * remains in other. A failed pop rolls back the new copy by handle.
+ *
+ * Backend contract for copying meld: failed push and pop leave the
+ * items unchanged. A successful push supplies a live handle on request.
+ * Removing that handle immediately must succeed without allocating.
+ * A rollback failure violates the contract (DS_ERR_INTERNAL) and may
+ * leave a copy in both queues.
  */
 
 #include <dsa/core/context.h>

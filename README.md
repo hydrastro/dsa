@@ -17,9 +17,10 @@ it. Your application decides how to respond and how to present the information.
 
 ## Build and run
 
-You need a C compiler, GNU Make 4.3 or later and the C math library. The default
-compiler flags target GCC. Unicode input data is bundled; building needs no
-download.
+The full build needs a C compiler with eight-bit bytes, GNU Make 4.3 or
+later and the C math library. The default flags target GCC in C89 mode.
+Unicode input data is bundled. For a smaller target, see [byte width
+and checksums](docs/building.md#byte-width-and-checksums).
 
 ```sh
 make -j4

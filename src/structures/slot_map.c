@@ -1,7 +1,7 @@
 #include <dsa/structures/slot_map.h>
 #include <string.h>
 
-#define SLOT_MAP_SIZE_MAX (~(size_t)0)
+#define SLOT_MAP_SIZE_MAX ((size_t)-1)
 #define SLOT_MAP_NONE SLOT_MAP_SIZE_MAX
 #define SLOT_MAP_MIN_CAPACITY 8
 

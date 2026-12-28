@@ -4,12 +4,13 @@
 #include <stdlib.h>
 
 void ds_rbt_set_parent(ds_rbt_node_t *node, ds_rbt_node_t *parent) {
-  node->parent_color = RBT_GET_COLOR_FROM_NODE(node) + (unsigned long)parent;
+  node->parent = parent;
 }
 
 void ds_rbt_set_parent_color(ds_rbt_node_t *node, ds_rbt_node_t *parent,
                              int color) {
-  node->parent_color = (unsigned long)parent + (long unsigned int)color;
+  node->parent = parent;
+  RBT_SET_COLOR_FROM_NODE(node, color);
 }
 
 static ds_rbt_t *rbt_create_internal(ds_context_t *context) {
@@ -27,7 +28,6 @@ static ds_rbt_t *rbt_create_internal(ds_context_t *context) {
     ds_context_free(context, tree);
     return NULL;
   }
-  tree->nil->parent_color = RBT_BLACK;
   tree->root = tree->nil;
   ds_rbt_set_parent_color(tree->root, tree->nil, RBT_BLACK);
   tree->root->left = tree->nil;
@@ -245,7 +245,7 @@ static ds_status_t rbt_insert_core(ds_rbt_t *tree, ds_rbt_node_t *node_z,
       node_x = node_x->right;
     }
   }
-  ds_rbt_set_parent(node_z, node_y);
+  ds_rbt_set_parent_color(node_z, node_y, RBT_RED);
   if (node_y == tree->nil) {
     tree->root = node_z;
   } else if (compare(node_z, node_y, user) < 0) {
@@ -255,7 +255,6 @@ static ds_status_t rbt_insert_core(ds_rbt_t *tree, ds_rbt_node_t *node_z,
   }
   node_z->left = tree->nil;
   node_z->right = tree->nil;
-  RBT_SET_RED_FROM_NODE(node_z);
   ds_rbt_insert_fixup(tree, node_z);
   tree->size += 1;
   return DS_OK;

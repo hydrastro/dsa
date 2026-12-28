@@ -37,6 +37,11 @@
 extern "C" {
 #endif
 
+/* Part of the public struct layout. A smaller definition in a client
+ * would let ds_stage_copy write beyond that client's ds_stage_t. */
+#if defined(DS_STAGE_BYTES) && DS_STAGE_BYTES != 256
+#error "DS_STAGE_BYTES is fixed at 256 for the ds_stage_t ABI"
+#endif
 #ifndef DS_STAGE_BYTES
 #define DS_STAGE_BYTES 256
 #endif

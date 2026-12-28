@@ -158,7 +158,7 @@ ds_status_t ds_tdta_to_fta(const ds_tdta_t *tdta, ds_fta_t *out,
  * root's output. Copying can make outputs exponentially large, so runs
  * take an output budget (DS_ERR_RANGE when exceeded).
  */
-#define DS_TT_VAR(i) ((~(size_t)0) - (size_t)(i))
+#define DS_TT_VAR(i) (((size_t)-1) - (size_t)(i))
 
 typedef struct ds_tree_transducer {
   size_t states;

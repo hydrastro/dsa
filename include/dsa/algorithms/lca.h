@@ -26,7 +26,7 @@
 extern "C" {
 #endif
 
-#define DS_LCA_NONE (~(size_t)0)
+#define DS_LCA_NONE ((size_t)-1)
 
 typedef struct ds_lca_lifting {
   size_t n;

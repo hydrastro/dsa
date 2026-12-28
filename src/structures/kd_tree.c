@@ -1,7 +1,7 @@
 #include <dsa/structures/kd_tree.h>
 #include <string.h>
 
-#define KD_SIZE_MAX (~(size_t)0)
+#define KD_SIZE_MAX ((size_t)-1)
 
 static double *kd_pt(const ds_kd_tree_t *t, size_t i) {
   return t->points + i * t->dims;

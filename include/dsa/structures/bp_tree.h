@@ -58,7 +58,7 @@
 extern "C" {
 #endif
 
-#define DS_BP_NONE (~(size_t)0)
+#define DS_BP_NONE ((size_t)-1)
 #define DS_PARENS_BLOCK 512 /* bits per leaf of the range min-max tree */
 
 typedef struct ds_parens {

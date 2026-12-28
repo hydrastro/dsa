@@ -2,7 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define UB_NONE (~(size_t)0)
+#define UB_NONE ((size_t)-1)
 #define UB_W32 0xFFFFFFFFUL
 
 /* ---- universal B-tree

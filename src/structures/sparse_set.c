@@ -1,7 +1,7 @@
 #include <dsa/structures/sparse_set.h>
 #include <string.h>
 
-#define SPARSE_SET_SIZE_MAX (~(size_t)0)
+#define SPARSE_SET_SIZE_MAX ((size_t)-1)
 
 ds_status_t ds_sparse_set_init(ds_sparse_set_t *set, size_t universe,
                                ds_context_t *context) {

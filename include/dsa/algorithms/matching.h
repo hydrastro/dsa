@@ -37,7 +37,7 @@
 extern "C" {
 #endif
 
-#define DS_MATCHING_NONE (~(size_t)0)
+#define DS_MATCHING_NONE ((size_t)-1)
 
 ds_status_t ds_matching_hopcroft_karp(const ds_gview_t *left,
                                       size_t right_count,

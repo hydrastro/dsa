@@ -4,9 +4,9 @@
 /*
  * Non-cryptographic hash functions and checksums.
  *
- * Every function returns a 32-bit value in an unsigned long and gives the
- * same result on every platform (bytes are read individually, so alignment
- * and endianness do not matter). None of them are suitable against an
+ * The octet algorithms take one value in 0..255 per unsigned char.
+ * CRC-32C also supports streams of native C bytes, described below.
+ * None of these functions are suitable against an
  * adversary: use a keyed hash such as SipHash for hash tables exposed to
  * untrusted input, and a cryptographic hash where integrity matters.
  *
@@ -22,6 +22,7 @@
  *   as iSCSI/ext4/SSE4.2), ds_adler32 (zlib), ds_fletcher16.
  */
 
+#include <dsa/core/status.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -38,7 +39,18 @@ unsigned long ds_hash_combine32(unsigned long hash, unsigned long value);
 unsigned long ds_hash_cstr(const char *text);
 
 unsigned long ds_crc32(unsigned long crc, const void *data, size_t length);
+
+/* CRC-32C over length C bytes, all CHAR_BIT bits of each byte, low bit
+ * first. Start with zero or pass the previous result. Only the low 32
+ * bits of crc are used. NULL or zero length returns that seed unchanged. */
 unsigned long ds_crc32c(unsigned long crc, const void *data, size_t length);
+
+/* CRC-32C over count octets, one per unsigned char on every platform.
+ * DS_ERR_RANGE if an element exceeds 255. DS_ERR_NULL for a missing out
+ * or missing nonempty input. Errors leave *out unchanged. */
+ds_status_t ds_crc32c_octets(unsigned long crc, const unsigned char *data,
+                             size_t count, unsigned long *out);
+
 unsigned long ds_adler32(unsigned long adler, const void *data, size_t length);
 unsigned int ds_fletcher16(const void *data, size_t length);
 

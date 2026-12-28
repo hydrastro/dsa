@@ -5,7 +5,7 @@
 
 #define AT(base, i, es) ((unsigned char *)(base) + (size_t)(i) * (es))
 #define CAT(base, i, es) ((const unsigned char *)(base) + (size_t)(i) * (es))
-#define EXT_SINK (~(size_t)0)
+#define EXT_SINK ((size_t)-1)
 
 /* ---- memory tapes --------------------------------------------------- */
 

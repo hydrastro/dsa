@@ -1,7 +1,7 @@
 #include <dsa/structures/sieve_cache.h>
 #include <string.h>
 
-#define SV_NONE (~(size_t)0)
+#define SV_NONE ((size_t)-1)
 
 static unsigned char *sv_key(const ds_sieve_cache_t *c, size_t n) {
   return c->keys + n * c->key_size;
@@ -76,7 +76,7 @@ ds_status_t ds_sieve_cache_init(ds_sieve_cache_t *cache,
                                 size_t capacity) {
   ds_rh_map_config_t map_config;
   ds_status_t status;
-  size_t limit = ~(size_t)0;
+  size_t limit = (size_t)-1;
   if (cache == NULL || config == NULL) {
     return DS_ERR_NULL;
   }

@@ -2094,6 +2094,13 @@ ds_status_t ds_pq_meld(ds_pq_t *pq, ds_pq_t *other) {
     pq->ops->meld(pq->impl, other->impl);
     return DS_OK;
   }
+  if (other->ops->size(other->impl) == 0) {
+    return DS_OK;
+  }
+  if (pq->ops->remove == NULL || pq->ops->push == NULL ||
+      other->ops->top == NULL || other->ops->pop == NULL) {
+    return DS_ERR_UNSUPPORTED;
+  }
   if (pq->ops->reserve != NULL) {
     ds_status_t st = pq->ops->reserve(pq->impl, other->ops->size(other->impl));
     if (st != DS_OK) {
@@ -2101,13 +2108,25 @@ ds_status_t ds_pq_meld(ds_pq_t *pq, ds_pq_t *other) {
     }
   }
   while (other->ops->size(other->impl) > 0) {
-    /* push a copy first so a failure leaves both queues consistent */
-    ds_status_t st =
-        pq->ops->push(pq->impl, other->ops->top(other->impl), NULL);
+    const void *item = other->ops->top(other->impl);
+    ds_pq_handle_t copy = NULL;
+    ds_status_t st;
+    if (item == NULL) {
+      return DS_ERR_CALLBACK;
+    }
+    st = pq->ops->push(pq->impl, item, &copy);
     if (st != DS_OK) {
       return st;
     }
-    (void)other->ops->pop(other->impl, NULL);
+    /* Commit one transfer at a time. Equal priorities do not identify
+     * the copy, and a moving backend may already have relocated it. */
+    st = other->ops->pop(other->impl, NULL);
+    if (st != DS_OK) {
+      if (pq->ops->remove(pq->impl, copy, NULL) != DS_OK) {
+        return DS_ERR_INTERNAL;
+      }
+      return DS_FAILED(st) ? st : DS_ERR_CALLBACK;
+    }
   }
   return DS_OK;
 }

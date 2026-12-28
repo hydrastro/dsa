@@ -1,7 +1,12 @@
+#include <dsa/algorithms/hash.h>
 #include <dsa/core/checked.h>
-#include <dsa/structures/sstable.h>
+#include <dsa/core/platform.h>
 #include <dsa/structures/wal_store.h>
 #include <string.h>
+
+#if !DS_NATIVE_OCTETS
+#error "DSA wal_store storage requires eight-bit C bytes (CHAR_BIT == 8)"
+#endif
 
 #define WAL_SUPER_MAGIC "DSWALS1"
 #define WAL_INIT_MAGIC "DSWALI1"
@@ -75,15 +80,16 @@ static void wal_put8(unsigned char *p, unsigned long v) {
 /* false when the value does not fit an unsigned long here */
 static bool wal_get8(const unsigned char *p, unsigned long *out) {
   unsigned long hi = wal_get4(p + 4);
-  if (sizeof(unsigned long) < 8 && hi != 0) {
+  unsigned long upper = (hi << 16) << 16;
+  if (((upper >> 16) >> 16) != hi) {
     return false;
   }
-  *out = ((hi << 16) << 16) | wal_get4(p);
+  *out = upper | wal_get4(p);
   return true;
 }
 
 static unsigned long wal_crc(const void *p, size_t n) {
-  return ds_sstable_crc32c(0, p, n);
+  return ds_crc32c(0, p, n);
 }
 
 /* ---- index ---- */
@@ -175,8 +181,8 @@ static void wal_group_seal(wal_t *w, bool commit) {
   wal_put4(h + 32, (unsigned long)w->gentries);
   wal_put4(h + 36, commit ? WAL_COMMIT : 0UL);
   wal_put4(h + 40, 0UL);
-  crc = ds_sstable_crc32c(0, h, 44);
-  crc = ds_sstable_crc32c(crc, h + WAL_HDR, w->gentries * WAL_ENTRY);
+  crc = ds_crc32c(0, h, 44);
+  crc = ds_crc32c(crc, h + WAL_HDR, w->gentries * WAL_ENTRY);
   wal_put4(h + 44, crc);
 }
 
@@ -524,8 +530,8 @@ static ds_status_t wal_group_read(wal_t *w, unsigned long pos,
       flags > WAL_COMMIT || wal_get4(h + 40) != 0) {
     return DS_NOT_FOUND;
   }
-  crc = ds_sstable_crc32c(0, h, 44);
-  crc = ds_sstable_crc32c(crc, h + WAL_HDR, (size_t)n * WAL_ENTRY);
+  crc = ds_crc32c(0, h, 44);
+  crc = ds_crc32c(crc, h + WAL_HDR, (size_t)n * WAL_ENTRY);
   if (crc != wal_get4(h + 44)) {
     return DS_NOT_FOUND;
   }

@@ -16,6 +16,7 @@
 #include <dsa/core/i18n_catalog.h>
 #include <dsa/core/i18n_locale.h>
 #include <dsa/core/iter.h>
+#include <dsa/core/platform.h>
 #include <dsa/core/result.h>
 #include <dsa/core/schema.h>
 #include <dsa/core/stage.h>

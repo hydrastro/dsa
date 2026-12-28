@@ -2,7 +2,7 @@
 #include <limits.h>
 #include <string.h>
 
-#define SA_NONE (~(size_t)0)
+#define SA_NONE ((size_t)-1)
 #define SA_NEG_INF (-1e300)
 
 static void *sa_alloc(ds_context_t *ctx, size_t count, size_t size) {
