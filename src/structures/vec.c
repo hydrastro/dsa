@@ -293,6 +293,13 @@ void *ds_vec_emplace(ds_vec_t *vec) {
 }
 
 ds_status_t ds_vec_append(ds_vec_t *vec, const void *elems, size_t count) {
+  /* with room already, copied in place; memmove, since elems may be the
+   * room itself (an element the caller just popped) */
+  if (elems != NULL && count != 0 && count <= vec->capacity - vec->size) {
+    memmove(vec_ptr(vec, vec->size), elems, count * vec->elem_size);
+    vec->size += count;
+    return DS_OK;
+  }
   return ds_vec_insert_n(vec, vec->size, elems, count);
 }
 
