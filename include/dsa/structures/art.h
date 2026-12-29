@@ -18,8 +18,10 @@ extern "C" {
  * or shrinks with hysteresis as its child count changes, so sparse nodes stay
  * small while dense nodes stay O(1) to index. Path compression
  * collapses chains of single-child nodes. This is a portable scalar
- * implementation (no SIMD). Keys are arbitrary byte strings, including empty
- * keys and embedded NULs. A terminal slot is distinct from byte children.
+ * implementation (no SIMD). Keys are octet strings. Empty keys and embedded
+ * NULs are valid. A separate terminal slot distinguishes keys from prefixes.
+ * The checked insert and find operations return DS_ERR_RANGE for elements
+ * above 255. Other lookups and removals treat such keys as absent.
  * Compressed prefixes keep their full size; up to 10 bytes are inline and
  * longer prefixes have an owned buffer. Parent links make walks and
  * destruction iterative with O(1) auxiliary memory.

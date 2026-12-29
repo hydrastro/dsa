@@ -28,8 +28,9 @@
  *
  * Construction builds the full suffix array (by default with SA-IS from
  * dsa/structures/suffix_array.h; any dsa/structures/fm_index.h builder fits)
- * and keeps only the run data, so it needs n + 1 words while running. The text
- * may hold any byte values. Memory comes from the context.
+ * and keeps only the run data. Text and patterns are octet strings.
+ * Build and locate return DS_ERR_RANGE for values over 255. Count treats
+ * such a pattern as absent. Memory comes from the context.
  */
 
 #include <dsa/core/context.h>

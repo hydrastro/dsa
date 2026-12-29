@@ -54,7 +54,8 @@ typedef struct ds_adaptive_huffman {
 
 void ds_adaptive_huffman_init(ds_adaptive_huffman_t *h,
                               ds_adaptive_huffman_policy_t policy);
-/* Code one byte and update the tree. */
+/* Symbols and compressed data are octets. Encoding a symbol above 255
+ * returns DS_ERR_RANGE without changing the tree or writing output. */
 ds_status_t ds_adaptive_huffman_encode(ds_adaptive_huffman_t *h,
                                        ds_bit_writer_t *out,
                                        unsigned char symbol);

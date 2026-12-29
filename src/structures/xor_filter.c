@@ -1,13 +1,14 @@
+#include <dsa/core/platform.h>
 #include <dsa/core/checked.h>
 #include <dsa/structures/xor_filter.h>
 #include <limits.h>
 #include <string.h>
 
-#define XF_W (sizeof(unsigned long) * CHAR_BIT)
+#define XF_W DS_ULONG_BITS
 #define XF_TRIES 64
 
 static unsigned long xf_mix(unsigned long h) {
-#if ULONG_MAX > 0xFFFFFFFFUL
+#if DS_ULONG_IS_64
   h ^= h >> 33;
   h *= 0xFF51AFD7ED558CCDUL;
   h ^= h >> 33;

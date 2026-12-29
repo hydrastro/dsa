@@ -1,14 +1,10 @@
-#include <dsa/algorithms/hash.h>
+#include "core/image.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/platform.h>
 #include <dsa/core/stage.h>
 #include <dsa/structures/sstable.h>
 #include <limits.h>
 #include <string.h>
-
-#if !DS_NATIVE_OCTETS
-#error "DSA sstable storage requires eight-bit C bytes (CHAR_BIT == 8)"
-#endif
 
 #define SST_MAGIC_V1 0x53535442UL /* version 1 */
 #define SST_MAGIC_V2 0x32545353UL /* bytes "SST2" */
@@ -22,18 +18,6 @@
  * -------------------------------------------------------
  */
 
-static void sst_put_u32(unsigned char *p, unsigned long v) {
-  p[0] = (unsigned char)(v & 0xFFUL);
-  p[1] = (unsigned char)((v >> 8) & 0xFFUL);
-  p[2] = (unsigned char)((v >> 16) & 0xFFUL);
-  p[3] = (unsigned char)((v >> 24) & 0xFFUL);
-}
-
-static unsigned long sst_get_u32(const unsigned char *p) {
-  return (unsigned long)p[0] | ((unsigned long)p[1] << 8) |
-         ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
-}
-
 /* version 1 checksum */
 static unsigned long sst_fnv(const unsigned char *p, size_t n) {
   unsigned long h = 2166136261UL;
@@ -46,7 +30,10 @@ static unsigned long sst_fnv(const unsigned char *p, size_t n) {
 }
 
 unsigned long ds_sstable_crc32c(unsigned long crc, const void *p, size_t n) {
-  return ds_crc32c(crc, p, n);
+  if ((p == NULL && n != 0) || !DS_OCTETS_FIT(p, n)) {
+    return 0;
+  }
+  return image_crc32c(crc, p, n);
 }
 
 static unsigned long sst_key_hash(const unsigned char *p, size_t n) {
@@ -61,7 +48,7 @@ static unsigned long sst_key_hash(const unsigned char *p, size_t n) {
 
 /* the hash AMQ filters take: as wide as unsigned long */
 static unsigned long sst_amq_hash(const unsigned char *p, size_t n) {
-#if ULONG_MAX > 0xFFFFFFFFUL
+#if DS_ULONG_IS_64
   unsigned long h = 0xCBF29CE484222325UL;
   size_t i;
   for (i = 0; i < n; i++) {
@@ -81,7 +68,7 @@ static unsigned long sst_amq_hash(const unsigned char *p, size_t n) {
 
 /* a key hash folded and mixed to 32 bits (the Bloom filter's) */
 static unsigned long sst_mix32(unsigned long h) {
-#if ULONG_MAX > 0xFFFFFFFFUL
+#if DS_ULONG_IS_64
   h ^= h >> 32;
 #endif
   h &= 0xFFFFFFFFUL;
@@ -95,7 +82,7 @@ static unsigned long sst_mix32(unsigned long h) {
 
 /* a key hash mixed to the width of unsigned long (AMQ filters') */
 static unsigned long sst_mix_wide(unsigned long h) {
-#if ULONG_MAX > 0xFFFFFFFFUL
+#if DS_ULONG_IS_64
   h ^= h >> 33;
   h *= 0xFF51AFD7ED558CCDUL;
   h ^= h >> 33;
@@ -344,11 +331,11 @@ static ds_status_t sst_flush_block(ds_sstable_builder_t *b) {
     return DS_OK;
   }
   for (i = 0; i < b->restart_count && st == DS_OK; i++) {
-    sst_put_u32(u, b->restarts[i]);
+    image_put32(u, b->restarts[i]);
     st = sst_put(b->context, &b->buf, &b->len, &b->cap, u, 4);
   }
   if (st == DS_OK) {
-    sst_put_u32(u, (unsigned long)b->restart_count);
+    image_put32(u, (unsigned long)b->restart_count);
     st = sst_put(b->context, &b->buf, &b->len, &b->cap, u, 4);
   }
   size = b->len - b->block_start;
@@ -430,9 +417,20 @@ static ds_status_t sst_add(ds_sstable_builder_t *b, const void *key,
       b->len > SST_MAXLEN - need) {
     return DS_ERR_OVERFLOW;
   }
+  if (!DS_OCTETS_FIT(key, key_len) || !DS_OCTETS_FIT(value, value_len)) {
+    return DS_ERR_RANGE;
+  }
   if (b->has_last &&
       sst_cmp(&b->cmp, b->last_key, b->last_len, k, key_len) >= 0) {
     return DS_ERR_INVALID;
+  }
+  /* Reserve filter space before publishing a restart offset. */
+  if (b->hash_count == b->hash_cap &&
+      (b->bits_per_key > 0 || b->filter_ops != NULL)) {
+    st = sst_reserve_longs(b->context, &b->hashes, &b->hash_cap, 64);
+    if (st != DS_OK) {
+      return st;
+    }
   }
   if (b->block_entries % b->restart_interval == 0) {
     if (b->restart_count == b->restart_cap) {
@@ -448,13 +446,6 @@ static ds_status_t sst_add(ds_sstable_builder_t *b, const void *key,
       shared++;
     }
   }
-  if (b->hash_count == b->hash_cap &&
-      (b->bits_per_key > 0 || b->filter_ops != NULL)) {
-    st = sst_reserve_longs(b->context, &b->hashes, &b->hash_cap, 64);
-    if (st != DS_OK) {
-      return st;
-    }
-  }
   st = sst_put_varint(b->context, &b->buf, &b->len, &b->cap,
                       (unsigned long)shared);
   if (st == DS_OK) {
@@ -466,7 +457,7 @@ static ds_status_t sst_add(ds_sstable_builder_t *b, const void *key,
                         ((unsigned long)value_len << 1) |
                             (tombstone ? 1UL : 0UL));
   }
-  if (st == DS_OK) {
+  if (st == DS_OK && key_len != shared) {
     st = sst_put(b->context, &b->buf, &b->len, &b->cap, k + shared,
                  key_len - shared);
   }
@@ -605,7 +596,7 @@ ds_status_t ds_sstable_builder_finish(ds_sstable_builder_t *b,
     unsigned long sh;
     unsigned long un;
     unsigned long vf;
-    sst_put_u32(u, (unsigned long)pos);
+    image_put32(u, (unsigned long)pos);
     st = sst_put(b->context, &b->buf, &b->len, &b->cap, u, 4);
     if (!sst_get_varint(b->index, b->index_len, &pos, &sh) ||
         !sst_get_varint(b->index, b->index_len, &pos, &un) ||
@@ -616,7 +607,7 @@ ds_status_t ds_sstable_builder_finish(ds_sstable_builder_t *b,
     pos += un + (vf >> 1);
   }
   if (st == DS_OK) {
-    sst_put_u32(u, (unsigned long)count);
+    image_put32(u, (unsigned long)count);
     st = sst_put(b->context, &b->buf, &b->len, &b->cap, u, 4);
   }
   index_len = b->len - index_off;
@@ -668,23 +659,23 @@ ds_status_t ds_sstable_builder_finish(ds_sstable_builder_t *b,
   if (st == DS_OK) {
     unsigned long crc;
     size_t fields = foot_len - 8;
-    sst_put_u32(foot, (unsigned long)index_off);
-    sst_put_u32(foot + 4, (unsigned long)index_len);
-    sst_put_u32(foot + 8, (unsigned long)filter_off);
-    sst_put_u32(foot + 12, (unsigned long)filter_len);
-    sst_put_u32(foot + 16, (unsigned long)b->entries);
-    sst_put_u32(foot + 20, b->cmp.id);
+    image_put32(foot, (unsigned long)index_off);
+    image_put32(foot + 4, (unsigned long)index_len);
+    image_put32(foot + 8, (unsigned long)filter_off);
+    image_put32(foot + 12, (unsigned long)filter_len);
+    image_put32(foot + 16, (unsigned long)b->entries);
+    image_put32(foot + 20, b->cmp.id);
     if (foot_len == SST_FOOTER_V3) {
-      sst_put_u32(foot + 24,
+      image_put32(foot + 24,
                   (b->filter_ops != NULL ? DS_SSTABLE_FILTER_AMQ
                                          : DS_SSTABLE_FILTER_BLOOM) |
                       (b->keyed ? DS_SSTABLE_FILTER_KEYED : 0U));
     }
     /* the checksum covers the data and the footer fields before it */
-    crc = ds_crc32c(0, b->buf, b->len);
-    crc = ds_crc32c(crc, foot, fields);
-    sst_put_u32(foot + fields, crc);
-    sst_put_u32(foot + fields + 4,
+    crc = image_crc32c(0, b->buf, b->len);
+    crc = image_crc32c(crc, foot, fields);
+    image_put32(foot + fields, crc);
+    image_put32(foot + fields + 4,
                 foot_len == SST_FOOTER_V3 ? SST_MAGIC_V3 : SST_MAGIC_V2);
     st = sst_put(b->context, &b->buf, &b->len, &b->cap, foot, foot_len);
   }
@@ -749,6 +740,9 @@ static ds_status_t sst_source_read(const ds_sstable_source_t *source,
     return DS_OK;
   }
   st = source->read(source->user, offset, buf, count);
+  if (st == DS_OK && !DS_OCTETS_FIT(buf, count)) {
+    return DS_ERR_INVALID;
+  }
   return st > DS_OK ? DS_ERR_CALLBACK : st;
 }
 
@@ -766,7 +760,7 @@ static bool sst_block_restarts(const ds_sstable_t *t, size_t off, size_t size,
   if (size < 4 || !sst_range(off, size, limit)) {
     return false;
   }
-  n = sst_get_u32(t->data + off + size - 4);
+  n = image_get32(t->data + off + size - 4);
   if (n > (unsigned long)((size - 4) / 4)) {
     return false;
   }
@@ -776,6 +770,12 @@ static bool sst_block_restarts(const ds_sstable_t *t, size_t off, size_t size,
 }
 
 /* Parse a suffix containing the complete footer. No data access here. */
+static bool sst_field(const unsigned char *p, size_t *dest) {
+  unsigned long value = image_get32(p);
+  *dest = (size_t)value;
+  return (unsigned long)*dest == value;
+}
+
 static ds_status_t sst_footer(ds_sstable_t *t, const unsigned char *tail,
                               size_t tail_len, size_t len,
                               const ds_sstable_comparator_t *cmp,
@@ -791,7 +791,7 @@ static ds_status_t sst_footer(ds_sstable_t *t, const unsigned char *tail,
   if (cmp == NULL) {
     cmp = &sst_bytewise;
   }
-  magic = sst_get_u32(tail + tail_len - 4);
+  magic = image_get32(tail + tail_len - 4);
   if (magic == SST_MAGIC_V3) {
     foot = SST_FOOTER_V3;
   } else if (magic == SST_MAGIC_V2) {
@@ -806,21 +806,21 @@ static ds_status_t sst_footer(ds_sstable_t *t, const unsigned char *tail,
   }
   f = tail + tail_len - foot;
   t->version = magic == SST_MAGIC_V3 ? 3U : magic == SST_MAGIC_V2 ? 2U : 1U;
-  id = t->version == 1 ? 0 : sst_get_u32(f + 20);
+  id = t->version == 1 ? 0 : image_get32(f + 20);
   if (id != cmp->id) {
     return DS_ERR_INVALID;
   }
   if (t->version == 3) {
-    kind = sst_get_u32(f + 24);
+    kind = image_get32(f + 24);
     have_kind = true;
   }
   body = len - foot;
   t->len = len;
-  t->index_off = (size_t)sst_get_u32(f);
-  t->index_len = (size_t)sst_get_u32(f + 4);
-  t->filter_off = (size_t)sst_get_u32(f + 8);
-  t->filter_len = (size_t)sst_get_u32(f + 12);
-  t->entries = (size_t)sst_get_u32(f + 16);
+  if (!sst_field(f, &t->index_off) || !sst_field(f + 4, &t->index_len) ||
+      !sst_field(f + 8, &t->filter_off) ||
+      !sst_field(f + 12, &t->filter_len) || !sst_field(f + 16, &t->entries)) {
+    return DS_ERR_INVALID;
+  }
   t->cmp = *cmp;
   if (!sst_range(t->index_off, t->index_len, body) || t->index_len < 4 ||
       (t->filter_len != 0 &&
@@ -904,13 +904,16 @@ ds_status_t ds_sstable_open_cmp(ds_sstable_t *t, const void *data, size_t len,
   if (data == NULL) {
     return DS_ERR_NULL;
   }
+  if (len > SST_MAXLEN || !DS_OCTETS_FIT(p, len)) {
+    return DS_ERR_INVALID;
+  }
   st = sst_footer(t, p, len, len, cmp, &foot);
   if (st == DS_OK) {
     unsigned long actual =
         t->version == 1
             ? sst_fnv(p, len - foot)
-            : ds_crc32c(0, p, len - 8);
-    if (sst_get_u32(p + len - 8) != actual) {
+            : image_crc32c(0, p, len - 8);
+    if (image_get32(p + len - 8) != actual) {
       st = DS_ERR_INVALID;
     }
   }
@@ -969,7 +972,7 @@ ds_status_t ds_sstable_open_reader(ds_sstable_t *t,
   }
   span = t->version == 1 ? t->len - foot : t->len - 8;
   checksum = t->version == 1 ? 2166136261UL : 0;
-  expected = sst_get_u32(tail + tail_len - 8);
+  expected = image_get32(tail + tail_len - 8);
   for (pos = 0; pos < span;) {
     size_t n = span - pos, i;
     if (n > sizeof(scratch)) {
@@ -984,7 +987,7 @@ ds_status_t ds_sstable_open_reader(ds_sstable_t *t,
         checksum = ((checksum ^ scratch[i]) * 16777619UL) & 0xFFFFFFFFUL;
       }
     } else {
-      checksum = ds_crc32c(checksum, scratch, n);
+      checksum = image_crc32c(checksum, scratch, n);
     }
     pos += n;
   }
@@ -1106,7 +1109,8 @@ bool ds_sstable_may_contain(const ds_sstable_t *t, const void *key,
   unsigned long h;
   unsigned long delta;
   size_t j;
-  if (!sst_is_open(t) || !sst_filter_usable(t)) {
+  if (!sst_is_open(t) || !sst_filter_usable(t) ||
+      (key == NULL && key_len != 0) || !DS_OCTETS_FIT(key, key_len)) {
     return true;
   }
   if (t->filter_kind == DS_SSTABLE_FILTER_AMQ) {
@@ -1154,7 +1158,7 @@ static bool sst_entry(const ds_sstable_t *t, size_t end, size_t *pos,
       !sst_get_varint(t->data, end, pos, &vf)) {
     return false;
   }
-  if (un > (unsigned long)(end - *pos) ||
+  if ((unsigned long)(size_t)sh != sh || un > (unsigned long)(end - *pos) ||
       (vf >> 1) > (unsigned long)(end - *pos - (size_t)un)) {
     return false;
   }
@@ -1180,7 +1184,7 @@ static size_t sst_restart_lower(const ds_sstable_t *t, size_t r, size_t count,
     size_t mid = lo + (hi - lo) / 2;
     size_t pos;
     sst_entry_t e;
-    if (!sst_at(block_off, sst_get_u32(t->data + r + 4 * mid), entries_end,
+    if (!sst_at(block_off, image_get32(t->data + r + 4 * mid), entries_end,
                 &pos) ||
         !sst_entry(t, entries_end, &pos, &e) || e.shared != 0) {
       *bad = true;
@@ -1206,7 +1210,7 @@ static bool sst_index_block(const ds_sstable_t *t, size_t r, size_t end,
   sst_entry_t e;
   unsigned long off;
   unsigned long size;
-  if (!sst_at(t->index_off, sst_get_u32(t->data + r + 4 * i), end, &pos) ||
+  if (!sst_at(t->index_off, image_get32(t->data + r + 4 * i), end, &pos) ||
       !sst_entry(t, end, &pos, &e) || e.shared != 0) {
     return false;
   }
@@ -1214,6 +1218,7 @@ static bool sst_index_block(const ds_sstable_t *t, size_t r, size_t end,
   vend = vp + e.value_len;
   if (!sst_get_varint(t->data, vend, &vp, &off) ||
       !sst_get_varint(t->data, vend, &vp, &size) ||
+      (unsigned long)(size_t)off != off || (unsigned long)(size_t)size != size ||
       !sst_range((size_t)off, (size_t)size, sst_data_end(t)) || size < 4) {
     return false;
   }
@@ -1268,6 +1273,9 @@ ds_status_t ds_sstable_get(const ds_sstable_t *t, const void *key,
   ds_stage_t arg;
   if (!sst_is_open(t) || (key == NULL && key_len > 0)) {
     return DS_ERR_NULL;
+  }
+  if (!DS_OCTETS_FIT(key, key_len)) {
+    return DS_ERR_RANGE;
   }
   if (!ds_sstable_may_contain(t, key, key_len)) {
     return DS_NOT_FOUND;
@@ -1535,7 +1543,7 @@ static ds_status_t sst_iter_seek(ds_sstable_iter_t *it, const void *key,
   it->key_len = 0;
   if (i == 0) {
     it->pos = local;
-  } else if (!sst_at(local, sst_get_u32(t->data + ee + 4 * (i - 1)), ee,
+  } else if (!sst_at(local, image_get32(t->data + ee + 4 * (i - 1)), ee,
                      &it->pos)) {
     return DS_ERR_INVALID;
   }
@@ -1557,6 +1565,9 @@ ds_status_t ds_sstable_iter_seek(ds_sstable_iter_t *it, const void *key,
   ds_status_t st;
   if (it == NULL || (key == NULL && key_len != 0)) {
     return DS_ERR_NULL;
+  }
+  if (!DS_OCTETS_FIT(key, key_len)) {
+    return DS_ERR_RANGE;
   }
   st = ds_stage_copy(&arg, it->context, true, key, key_len, NULL, 0);
   if (st != DS_OK) {
@@ -1627,7 +1638,7 @@ static ds_status_t sst_verify_block(const ds_sstable_t *t, size_t off,
     sst_entry_t e;
     size_t at = pos - off;
     bool restart =
-        ridx < rc && sst_get_u32(t->data + ee + 4 * ridx) == (unsigned long)at;
+        ridx < rc && image_get32(t->data + ee + 4 * ridx) == (unsigned long)at;
     if (!sst_entry(t, ee, &pos, &e)) {
       return DS_ERR_INVALID;
     }
@@ -1723,7 +1734,7 @@ ds_status_t ds_sstable_verify(const ds_sstable_t *table, bool check_filter,
     size_t epos = ipos;
     /* index restarts name the index entries in order, and the entries
      * tile the index */
-    if (sst_get_u32(index.data + end + 4 * i) !=
+    if (image_get32(index.data + end + 4 * i) !=
             (unsigned long)(ipos - index.index_off) ||
         !sst_index_block(&index, end, end, i, &off, &size, &e) ||
         !sst_entry(&index, end, &epos, &e)) {

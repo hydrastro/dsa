@@ -77,7 +77,10 @@ ds_status_t ds_suffix_tree_longest_common(ds_suffix_tree_t *t,
 /* Single-string trees: the suffix array of the string (n entries). */
 ds_status_t ds_suffix_tree_suffix_array(ds_suffix_tree_t *t, size_t *out_sa);
 
-/* BWT of s: n bytes (the end-of-string marker removed) and the row where
+/* Both BWT operations take octets and return DS_ERR_RANGE for values
+ * above 255. The suffix tree itself accepts native bytes whose values plus
+ * the number of strings fit in size_t.
+ * BWT of s: n octets (the end-of-string marker removed) and the row where
  * it was in *out_primary. out must not alias s. */
 ds_status_t ds_bwt(const unsigned char *s, size_t n, unsigned char *out,
                    size_t *out_primary, ds_context_t *context);

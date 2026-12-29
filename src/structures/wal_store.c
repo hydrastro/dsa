@@ -1,17 +1,20 @@
-#include <dsa/algorithms/hash.h>
+#include "core/image64.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/platform.h>
 #include <dsa/structures/wal_store.h>
 #include <string.h>
 
-#if !DS_NATIVE_OCTETS
-#error "DSA wal_store storage requires eight-bit C bytes (CHAR_BIT == 8)"
-#endif
-
-#define WAL_SUPER_MAGIC "DSWALS1"
-#define WAL_INIT_MAGIC "DSWALI1"
-#define WAL_GROUP_MAGIC "DSWALG1"
+static const unsigned char wal_super_magic[8] =
+    {0x44, 0x53, 0x57, 0x41, 0x4C, 0x53, 0x31, 0x00};
+static const unsigned char wal_init_magic[8] =
+    {0x44, 0x53, 0x57, 0x41, 0x4C, 0x49, 0x31, 0x00};
+static const unsigned char wal_group_magic[8] =
+    {0x44, 0x53, 0x57, 0x41, 0x4C, 0x47, 0x31, 0x00};
+#if DS_NATIVE_OCTETS
 #define WAL_VERSION 1UL
+#else
+#define WAL_VERSION (0x10000UL + CHAR_BIT)
+#endif
 #define WAL_HDR 48U   /* group header before its entries */
 #define WAL_ENTRY 16U /* bytes per entry */
 #define WAL_FIRST 2UL /* position of the first group */
@@ -59,34 +62,6 @@ typedef struct wal {
 } wal_t;
 
 /* ---- encoding ---- */
-
-static void wal_put4(unsigned char *p, unsigned long v) {
-  p[0] = (unsigned char)(v & 0xFFUL);
-  p[1] = (unsigned char)((v >> 8) & 0xFFUL);
-  p[2] = (unsigned char)((v >> 16) & 0xFFUL);
-  p[3] = (unsigned char)((v >> 24) & 0xFFUL);
-}
-
-static unsigned long wal_get4(const unsigned char *p) {
-  return (unsigned long)p[0] | ((unsigned long)p[1] << 8) |
-         ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
-}
-
-static void wal_put8(unsigned char *p, unsigned long v) {
-  wal_put4(p, v & 0xFFFFFFFFUL);
-  wal_put4(p + 4, ((v >> 16) >> 16) & 0xFFFFFFFFUL);
-}
-
-/* false when the value does not fit an unsigned long here */
-static bool wal_get8(const unsigned char *p, unsigned long *out) {
-  unsigned long hi = wal_get4(p + 4);
-  unsigned long upper = (hi << 16) << 16;
-  if (((upper >> 16) >> 16) != hi) {
-    return false;
-  }
-  *out = upper | wal_get4(p);
-  return true;
-}
 
 static unsigned long wal_crc(const void *p, size_t n) {
   return ds_crc32c(0, p, n);
@@ -139,13 +114,13 @@ static void wal_super_encode(const wal_t *w, unsigned char *p,
                              unsigned long epoch, unsigned long seq,
                              unsigned long count) {
   memset(p, 0, w->ps);
-  memcpy(p, WAL_SUPER_MAGIC, 8);
-  wal_put4(p + 8, (unsigned long)w->ps);
-  wal_put4(p + 12, WAL_VERSION);
-  wal_put8(p + 16, epoch);
-  wal_put8(p + 24, seq);
-  wal_put8(p + 32, count);
-  wal_put4(p + 40, wal_crc(p, 40));
+  memcpy(p, wal_super_magic, 8);
+  image_put32(p + 8, (unsigned long)w->ps);
+  image_put32(p + 12, WAL_VERSION);
+  image_put64(p + 16, epoch);
+  image_put64(p + 24, seq);
+  image_put64(p + 32, count);
+  image_put32(p + 40, image_crc32c(0, p, 40));
 }
 
 /* DS_OK for a valid superblock of this slot, DS_NOT_FOUND for none,
@@ -153,14 +128,16 @@ static void wal_super_encode(const wal_t *w, unsigned char *p,
 static ds_status_t wal_super_decode(const wal_t *w, const unsigned char *p,
                                     unsigned long slot, unsigned long *epoch,
                                     unsigned long *seq, unsigned long *count) {
-  if (memcmp(p, WAL_SUPER_MAGIC, 8) != 0 ||
-      wal_get4(p + 40) != wal_crc(p, 40) ||
-      wal_get4(p + 8) != (unsigned long)w->ps ||
-      wal_get4(p + 12) != WAL_VERSION) {
+  if (!DS_OCTETS_FIT(p, 44) || memcmp(p, wal_super_magic, 8) != 0 ||
+      image_get32(p + 40) != image_crc32c(0, p, 40) ||
+      image_get32(p + 8) != (unsigned long)w->ps) {
     return DS_NOT_FOUND;
   }
-  if (!wal_get8(p + 16, epoch) || !wal_get8(p + 24, seq) ||
-      !wal_get8(p + 32, count)) {
+  if (image_get32(p + 12) != WAL_VERSION) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  if (!image_get64(p + 16, epoch) || !image_get64(p + 24, seq) ||
+      !image_get64(p + 32, count)) {
     return DS_ERR_UNSUPPORTED;
   }
   if (*epoch == 0 || *epoch % 2 != slot || *seq == 0) {
@@ -174,16 +151,16 @@ static ds_status_t wal_super_decode(const wal_t *w, const unsigned char *p,
 static void wal_group_seal(wal_t *w, bool commit) {
   unsigned char *h = w->hdr;
   unsigned long crc;
-  memcpy(h, WAL_GROUP_MAGIC, 8);
-  wal_put8(h + 8, w->epoch);
-  wal_put8(h + 16, w->seq);
-  wal_put8(h + 24, w->count);
-  wal_put4(h + 32, (unsigned long)w->gentries);
-  wal_put4(h + 36, commit ? WAL_COMMIT : 0UL);
-  wal_put4(h + 40, 0UL);
-  crc = ds_crc32c(0, h, 44);
-  crc = ds_crc32c(crc, h + WAL_HDR, w->gentries * WAL_ENTRY);
-  wal_put4(h + 44, crc);
+  memcpy(h, wal_group_magic, 8);
+  image_put64(h + 8, w->epoch);
+  image_put64(h + 16, w->seq);
+  image_put64(h + 24, w->count);
+  image_put32(h + 32, (unsigned long)w->gentries);
+  image_put32(h + 36, commit ? WAL_COMMIT : 0UL);
+  image_put32(h + 40, 0UL);
+  crc = image_crc32c(0, h, 44);
+  crc = image_crc32c(crc, h + WAL_HDR, w->gentries * WAL_ENTRY);
+  image_put32(h + 44, crc);
 }
 
 /* the next group's header: only the bytes the last one wrote are not
@@ -212,8 +189,8 @@ static void wal_entry_put(wal_t *w, unsigned kind, unsigned long target,
   unsigned char *e = w->hdr + WAL_HDR + w->gentries * WAL_ENTRY;
   memset(e, 0, WAL_ENTRY);
   e[0] = (unsigned char)kind;
-  wal_put4(e + 4, crc);
-  wal_put8(e + 8, target);
+  image_put32(e + 4, crc);
+  image_put64(e + 8, target);
   w->gentries++;
   w->txn = true;
 }
@@ -491,8 +468,8 @@ static ds_status_t wal_format(wal_t *w) {
   /* Only an empty log or our valid marker may enter this function. Keep
    * the marker until the first superblock has been durably published. */
   wal_super_encode(w, w->buf, w->epoch, w->seq, w->count);
-  memcpy(w->buf, WAL_INIT_MAGIC, 8);
-  wal_put4(w->buf + 40, wal_crc(w->buf, 40));
+  memcpy(w->buf, wal_init_magic, 8);
+  image_put32(w->buf + 40, image_crc32c(0, w->buf, 40));
   st = ds_page_store_write(w->log, 0, w->buf);
   if (st == DS_OK) {
     st = ds_page_store_sync(w->log);
@@ -521,22 +498,23 @@ static ds_status_t wal_group_read(wal_t *w, unsigned long pos,
   if (st != DS_OK) {
     return st;
   }
-  if (memcmp(h, WAL_GROUP_MAGIC, 8) != 0) {
+  if (!DS_OCTETS_FIT(h, WAL_HDR) || memcmp(h, wal_group_magic, 8) != 0) {
     return DS_NOT_FOUND;
   }
-  n = wal_get4(h + 32);
-  flags = wal_get4(h + 36);
+  n = image_get32(h + 32);
+  flags = image_get32(h + 36);
   if ((n == 0 && flags != WAL_COMMIT) || n > (unsigned long)w->per_group ||
-      flags > WAL_COMMIT || wal_get4(h + 40) != 0) {
+      flags > WAL_COMMIT || image_get32(h + 40) != 0 ||
+      !DS_OCTETS_FIT(h + WAL_HDR, (size_t)n * WAL_ENTRY)) {
     return DS_NOT_FOUND;
   }
-  crc = ds_crc32c(0, h, 44);
-  crc = ds_crc32c(crc, h + WAL_HDR, (size_t)n * WAL_ENTRY);
-  if (crc != wal_get4(h + 44)) {
+  crc = image_crc32c(0, h, 44);
+  crc = image_crc32c(crc, h + WAL_HDR, (size_t)n * WAL_ENTRY);
+  if (crc != image_get32(h + 44)) {
     return DS_NOT_FOUND;
   }
-  if (!wal_get8(h + 8, &epoch) || !wal_get8(h + 16, &seq) ||
-      !wal_get8(h + 24, &c)) {
+  if (!image_get64(h + 8, &epoch) || !image_get64(h + 16, &seq) ||
+      !image_get64(h + 24, &c)) {
     return DS_ERR_UNSUPPORTED;
   }
   if (epoch != w->epoch || seq != w->seq) {
@@ -551,10 +529,10 @@ static ds_status_t wal_group_read(wal_t *w, unsigned long pos,
         e[3] != 0) {
       return DS_NOT_FOUND;
     }
-    if (!wal_get8(e + 8, &ent.target)) {
+    if (!image_get64(e + 8, &ent.target)) {
       return DS_ERR_UNSUPPORTED;
     }
-    ent.crc = wal_get4(e + 4);
+    ent.crc = image_get32(e + 4);
     if (e[0] == WAL_DATA) {
       if (ent.target == (unsigned long)-1 || pos > (unsigned long)-1 - 2 ||
           *ndata > (unsigned long)-1 - 2 - pos) {
@@ -707,6 +685,9 @@ ds_status_t ds_page_store_wal(ds_page_store_t *store, ds_page_store_t *data,
     ds_wal_store_config_init(&defaults);
     config = &defaults;
   }
+  if (DS_ULONG_BITS > 64U) {
+    return DS_ERR_UNSUPPORTED;
+  }
   ps = data->page_size;
   if (log->page_size != ps || ps < WAL_MIN_PAGE || DS_ABOVE_U32(ps) ||
       data == log) {
@@ -744,11 +725,11 @@ ds_status_t ds_page_store_wal(ds_page_store_t *store, ds_page_store_t *data,
     unsigned long epoch = 0, seq = 0, count = 0;
     ds_status_t s = ds_page_store_read(log, slot, w->buf);
     if (s == DS_OK) {
-      if (slot == 0 && logn <= WAL_FIRST &&
-          memcmp(w->buf, WAL_INIT_MAGIC, 8) == 0 &&
-          wal_get4(w->buf + 8) == (unsigned long)ps &&
-          wal_get4(w->buf + 12) == WAL_VERSION &&
-          wal_get4(w->buf + 40) == wal_crc(w->buf, 40)) {
+      if (slot == 0 && logn <= WAL_FIRST && DS_OCTETS_FIT(w->buf, 44) &&
+          memcmp(w->buf, wal_init_magic, 8) == 0 &&
+          image_get32(w->buf + 8) == (unsigned long)ps &&
+          image_get32(w->buf + 12) == WAL_VERSION &&
+          image_get32(w->buf + 40) == image_crc32c(0, w->buf, 40)) {
         initializing = true;
       }
       s = wal_super_decode(w, w->buf, slot, &epoch, &seq, &count);

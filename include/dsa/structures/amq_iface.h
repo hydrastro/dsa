@@ -54,8 +54,11 @@
  *               values above 32 count as 32.
  *
  * Images: ds_amq_save writes a filter as bytes and ds_amq_load restores
- * it, for filters kept in files, pages or SSTables. The image API
- * returns DS_ERR_UNSUPPORTED unless CHAR_BIT is eight. An image is
+ * it, for filters kept in files, pages or SSTables. Each element holds
+ * one octet. A backend must write only values below 256. The writer and
+ * reader must have the same unsigned long value width, 32 or 64 bits.
+ * Saving also requires size_t to have at most 64 value bits.
+ * Image offsets count octets.
  *
  *   0    magic "DSAQ"
  *   4    format version (1)

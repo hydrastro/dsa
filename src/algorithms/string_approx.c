@@ -1,3 +1,4 @@
+#include "core/pattern_masks.h"
 #include <dsa/algorithms/string_approx.h>
 #include <limits.h>
 #include <string.h>
@@ -350,7 +351,7 @@ ds_status_t ds_approx_search(const unsigned char *text, size_t n,
                              ds_approx_algorithm_t algorithm,
                              ds_approx_match_func_t on_match, void *user,
                              size_t *out_count, ds_context_t *context) {
-  size_t bits = sizeof(unsigned long) * CHAR_BIT;
+  size_t bits = DS_ULONG_BITS;
   size_t count = 0;
   size_t j;
   size_t i;
@@ -364,7 +365,7 @@ ds_status_t ds_approx_search(const unsigned char *text, size_t n,
     algorithm = m >= 1 && m <= bits ? DS_APPROX_MYERS : DS_APPROX_SELLERS;
   }
   if (algorithm == DS_APPROX_MYERS) {
-    unsigned long peq[256];
+    ds_pattern_masks_t peq;
     unsigned long pv;
     unsigned long mv = 0;
     unsigned long eq;
@@ -380,13 +381,10 @@ ds_status_t ds_approx_search(const unsigned char *text, size_t n,
     }
     mask = m == bits ? ~0UL : ((1UL << m) - 1UL);
     high = 1UL << (m - 1);
-    memset(peq, 0, sizeof(peq));
-    for (i = 0; i < m; i++) {
-      peq[pattern[i]] |= 1UL << i;
-    }
+    pattern_masks_init(&peq, pattern, m);
     pv = mask;
     for (j = 0; j < n; j++) {
-      eq = peq[text[j]];
+      eq = pattern_mask(&peq, text[j]);
       xv = eq | mv;
       xh = ((((eq & pv) + pv) & mask) ^ pv) | eq;
       ph = mv | (~(xh | pv) & mask);
@@ -416,6 +414,9 @@ ds_status_t ds_approx_search(const unsigned char *text, size_t n,
     size_t pc;
     size_t nc;
     size_t v;
+    if (m >= (size_t)-1 / sizeof(size_t) || (m == 0 && n == (size_t)-1)) {
+      return DS_ERR_OVERFLOW;
+    }
     if (m == 0) {
       for (j = 0; j <= n; j++) {
         count++;
@@ -432,7 +433,7 @@ ds_status_t ds_approx_search(const unsigned char *text, size_t n,
     if (c == NULL) {
       return DS_ERR_ALLOC;
     }
-    lact = k + 1 < m ? k + 1 : m;
+    lact = k < m ? k + 1 : m;
     for (i = 0; i <= m; i++) {
       c[i] = i <= lact ? i : k + 1;
     }

@@ -1,5 +1,5 @@
+#include "core/codec.h"
 #include <dsa/algorithms/prefix_code.h>
-#include <dsa/core/checked.h>
 #include <dsa/core/platform.h>
 #include <string.h>
 
@@ -20,11 +20,18 @@ void ds_bit_writer_init(ds_bit_writer_t *w, unsigned char *data,
 ds_status_t ds_bit_writer_put(ds_bit_writer_t *w, unsigned long value,
                               unsigned count) {
   unsigned i;
-  size_t byte;
+  size_t byte, end;
+  if (w == NULL || (count != 0 && w->data == NULL)) {
+    return DS_ERR_NULL;
+  }
   if (count > 32) {
     return DS_ERR_INVALID;
   }
-  if ((w->bits + count + 7) / 8 > w->capacity) {
+  if (count > (size_t)-1 - w->bits) {
+    return DS_ERR_OVERFLOW;
+  }
+  end = w->bits + count;
+  if (end != 0 && (end - 1) / 8 >= w->capacity) {
     return DS_ERR_OVERFLOW;
   }
   for (i = count; i-- > 0;) {
@@ -42,14 +49,30 @@ ds_status_t ds_bit_writer_put(ds_bit_writer_t *w, unsigned long value,
 }
 
 size_t ds_bit_writer_bytes(const ds_bit_writer_t *w) {
-  return (w->bits + 7) / 8;
+  return w->bits / 8 + (w->bits % 8 != 0 ? 1U : 0U);
+}
+
+ds_status_t ds_bit_reader_init_ex(ds_bit_reader_t *r,
+                                   const unsigned char *data, size_t bytes) {
+  if (r == NULL || (data == NULL && bytes != 0)) {
+    return DS_ERR_NULL;
+  }
+  if (bytes > (size_t)-1 / 8) {
+    return DS_ERR_OVERFLOW;
+  }
+  r->data = data;
+  r->bit_count = bytes * 8;
+  r->position = 0;
+  return DS_OK;
 }
 
 void ds_bit_reader_init(ds_bit_reader_t *r, const unsigned char *data,
                         size_t bytes) {
-  r->data = data;
-  r->bit_count = bytes * 8;
-  r->position = 0;
+  if (ds_bit_reader_init_ex(r, data, bytes) != DS_OK && r != NULL) {
+    r->data = NULL;
+    r->bit_count = 0;
+    r->position = 0;
+  }
 }
 
 ds_status_t ds_bit_reader_get(ds_bit_reader_t *r, unsigned count,
@@ -59,9 +82,24 @@ ds_status_t ds_bit_reader_get(ds_bit_reader_t *r, unsigned count,
   if (count > 32) {
     return DS_ERR_INVALID;
   }
-  if (r->position + count > r->bit_count) {
+  if (r == NULL || out_value == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (r->position > r->bit_count || count > r->bit_count - r->position) {
     return DS_NOT_FOUND;
   }
+  if (count != 0 && r->data == NULL) {
+    return DS_ERR_NULL;
+  }
+#if !DS_NATIVE_OCTETS
+  if (count != 0) {
+    size_t first = r->position / 8;
+    size_t last = (r->position + count - 1) / 8;
+    if (!DS_OCTETS_FIT(r->data + first, last + 1 - first)) {
+      return DS_ERR_RANGE;
+    }
+  }
+#endif
   for (i = 0; i < count; i++) {
     v = (v << 1) |
         (unsigned long)((r->data[r->position / 8] >> (7 - r->position % 8)) &
@@ -159,6 +197,11 @@ ds_status_t ds_huffman_lengths(const unsigned long *freqs, size_t n,
     return DS_OK;
   }
   dummies = (arity - 1 - (used - 1) % (arity - 1)) % (arity - 1);
+  if (used > (size_t)-1 - dummies ||
+      used + dummies > (size_t)-1 / sizeof(pc_item_t) ||
+      used + dummies > (size_t)-1 / sizeof(size_t) / 4) {
+    return DS_ERR_OVERFLOW;
+  }
   total = 2 * (used + dummies); /* leaves + internal nodes, generously */
   heap = (pc_item_t *)ds_context_alloc(context,
                                        (used + dummies) * sizeof(pc_item_t));
@@ -236,6 +279,9 @@ ds_status_t ds_huffman_limit_lengths(unsigned char *lengths, size_t n,
   if (n > 0 && lengths == NULL) {
     return DS_ERR_NULL;
   }
+  if (!DS_OCTETS_FIT(lengths, n)) {
+    return DS_ERR_RANGE;
+  }
   if (max_length < 1 || max_length > PC_MAXLEN) {
     return DS_ERR_INVALID;
   }
@@ -258,6 +304,9 @@ ds_status_t ds_huffman_limit_lengths(unsigned char *lengths, size_t n,
   /* move pairs of the longest codes up, splitting a shorter code */
   for (i = maxseen; i > max_length; i--) {
     while (count[i] > 0) {
+      if (count[i] < 2) {
+        return DS_ERR_INVALID;
+      }
       j = i - 2;
       while (j > 0 && count[j] == 0) {
         j--;
@@ -555,6 +604,9 @@ ds_prefix_code_kind_t ds_prefix_code_check(const unsigned char *lengths,
   size_t i;
   size_t avail = 1; /* free nodes at the current depth */
   int capped = 0;
+  if ((lengths == NULL && n != 0) || !DS_OCTETS_FIT(lengths, n)) {
+    return DS_PREFIX_CODE_INVALID;
+  }
   memset(count, 0, sizeof(count));
   for (i = 0; i < n; i++) {
     if (lengths[i] > 0) {
@@ -563,6 +615,9 @@ ds_prefix_code_kind_t ds_prefix_code_check(const unsigned char *lengths,
     }
   }
   for (i = 1; i <= PC_MAXLEN; i++) {
+    if (!capped && avail > (size_t)-1 / 2) {
+      return DS_PREFIX_CODE_INCOMPLETE;
+    }
     if (!capped) {
       avail *= 2;
     }
@@ -610,6 +665,9 @@ ds_status_t ds_coding_tree_build(ds_coding_tree_t *tree,
   for (i = 0; i < n; i++) {
     if (lengths[i] > 32) {
       return DS_ERR_INVALID;
+    }
+    if (lengths[i] > (size_t)-1 / sizeof(size_t) / 2 - cap) {
+      return DS_ERR_OVERFLOW;
     }
     cap += lengths[i];
   }
@@ -677,6 +735,9 @@ ds_status_t ds_coding_tree_decode(const ds_coding_tree_t *tree,
   while (tree->symbol[cur] == PC_NONE) {
     st = ds_bit_reader_get(reader, 1, &bit);
     if (st != DS_OK) {
+      if (st != DS_NOT_FOUND) {
+        return st;
+      }
       return cur == 0 ? DS_NOT_FOUND : DS_ERR_INVALID;
     }
     cur = tree->child[2 * cur + bit];
@@ -715,6 +776,9 @@ ds_status_t ds_huffman_compress(const unsigned char *in, size_t n,
   if (capacity < PC_HEADER) {
     return DS_ERR_OVERFLOW;
   }
+  if (!DS_OCTETS_FIT(in, n)) {
+    return DS_ERR_RANGE;
+  }
   memset(freq, 0, sizeof(freq));
   for (i = 0; i < n; i++) {
     freq[in[i]]++;
@@ -729,10 +793,7 @@ ds_status_t ds_huffman_compress(const unsigned char *in, size_t n,
   if (st != DS_OK) {
     return st;
   }
-  out[0] = (unsigned char)((n >> 24) & 0xFFu);
-  out[1] = (unsigned char)((n >> 16) & 0xFFu);
-  out[2] = (unsigned char)((n >> 8) & 0xFFu);
-  out[3] = (unsigned char)(n & 0xFFu);
+  codec_put_length(out, (unsigned long)n);
   memcpy(out + 4, len, 256);
   ds_bit_writer_init(&w, out + PC_HEADER, capacity - PC_HEADER);
   for (i = 0; i < n; i++) {
@@ -759,11 +820,10 @@ ds_status_t ds_huffman_decompress(const unsigned char *in, size_t n,
   if (in == NULL || out_length == NULL) {
     return DS_ERR_NULL;
   }
-  if (n < PC_HEADER) {
-    return DS_ERR_INVALID;
+  st = codec_get_length(in, n, PC_HEADER, &count);
+  if (st != DS_OK) {
+    return st;
   }
-  count = ((size_t)in[0] << 24) | ((size_t)in[1] << 16) |
-          ((size_t)in[2] << 8) | (size_t)in[3];
   *out_length = count;
   if (count > capacity) {
     return DS_ERR_OVERFLOW;

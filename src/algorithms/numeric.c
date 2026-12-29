@@ -1,9 +1,10 @@
+#include <dsa/core/platform.h>
 #include <dsa/algorithms/numeric.h>
 #include <dsa/core/checked.h>
 #include <limits.h>
 #include <string.h>
 
-#define NUM_HALF_BITS ((unsigned int)(CHAR_BIT * sizeof(unsigned long) / 2))
+#define NUM_HALF_BITS ((unsigned int)(DS_ULONG_BITS / 2))
 #define NUM_HALF_LIMIT (1UL << NUM_HALF_BITS)
 
 unsigned long ds_gcd(unsigned long a, unsigned long b) {

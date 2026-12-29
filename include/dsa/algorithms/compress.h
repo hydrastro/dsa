@@ -22,6 +22,10 @@
  *   star encoding       reversible text transform replacing dictionary words
  *                       by codewords of '*' and a few letters, to make text
  *                       more compressible for a later stage
+ *
+ * The arithmetic, LZW, move-to-front and BSTW buffer operations take
+ * octet arrays, one octet per unsigned char. Checked operations return
+ * DS_ERR_RANGE before writing output if an input element exceeds 255.
  */
 
 #include <dsa/algorithms/prefix_code.h>
@@ -121,7 +125,11 @@ ds_status_t ds_lzw_decompress(const unsigned char *in, size_t n,
 
 /* ---- move-to-front and BSTW ----------------------------------------- */
 
-/* out may equal in. */
+/* out may equal in. The void forms leave output unchanged on error. */
+ds_status_t ds_move_to_front_encode_ex(const unsigned char *in, size_t n,
+                                       unsigned char *out);
+ds_status_t ds_move_to_front_decode_ex(const unsigned char *in, size_t n,
+                                       unsigned char *out);
 void ds_move_to_front_encode(const unsigned char *in, size_t n,
                              unsigned char *out);
 void ds_move_to_front_decode(const unsigned char *in, size_t n,

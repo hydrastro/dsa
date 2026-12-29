@@ -1,9 +1,11 @@
+#include "core/octets.h"
 #include <dsa/algorithms/hash.h>
 #include <string.h>
 
 #define M32 0xFFFFFFFFUL
 
 /* CRC-32, reflected polynomial 0xEDB88320. */
+#if DS_NATIVE_OCTETS && !defined(DS_CRC32_SMALL)
 static const unsigned long hash_crc32_table[256] = {
     0x00000000UL, 0x77073096UL, 0xEE0E612CUL, 0x990951BAUL, 0x076DC419UL,
     0x706AF48FUL, 0xE963A535UL, 0x9E6495A3UL, 0x0EDB8832UL, 0x79DCB8A4UL,
@@ -58,6 +60,8 @@ static const unsigned long hash_crc32_table[256] = {
     0x5D681B02UL, 0x2A6F2B94UL, 0xB40BBE37UL, 0xC30C8EA1UL, 0x5A05DF1BUL,
     0x2D02EF8DUL};
 
+#endif
+
 static unsigned long hash_rotl32(unsigned long x, unsigned int r) {
   x &= M32;
   return ((x << r) | (x >> (32U - r))) & M32;
@@ -67,20 +71,75 @@ static unsigned long hash_mul32(unsigned long a, unsigned long b) {
   return ((a & M32) * (b & M32)) & M32;
 }
 
-static unsigned long hash_read32(const unsigned char *p) {
+/* Keep length in native elements so there is no expanded buffer, pointer
+ * subtraction or multiplication of the full length for bounds checks. */
+typedef struct hash_input {
+  const unsigned char *p;
+  size_t left;
+  unsigned int groups;
+  unsigned int part;
+} hash_input_t;
+
+static void hash_init(hash_input_t *r, const void *data, size_t n,
+                      unsigned int groups) {
+  r->p = (const unsigned char *)data;
+  r->left = n;
+  r->groups = groups;
+  r->part = 0;
+}
+
+/* Called with a threshold of 4 or 16. Multiply only for short tails. */
+static int hash_has(const hash_input_t *r, unsigned int n) {
+#if DS_NATIVE_OCTETS
+  return r->left >= n;
+#else
+  return r->left >= n || r->left * r->groups - r->part >= n;
+#endif
+}
+
+static unsigned long hash_next(hash_input_t *r) {
+#if DS_NATIVE_OCTETS
+  r->left--;
+  return *r->p++;
+#else
+  unsigned long v = DS_BYTE_GROUP(*r->p, r->part);
+  if (++r->part == r->groups) {
+    r->p++;
+    r->left--;
+    r->part = 0;
+  }
+  return v;
+#endif
+}
+
+static unsigned long hash_read32(hash_input_t *r) {
+#if DS_NATIVE_OCTETS
+  const unsigned char *p = r->p;
+  r->p += 4;
+  r->left -= 4;
   return (unsigned long)p[0] | ((unsigned long)p[1] << 8) |
          ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
+#else
+  unsigned long v = hash_next(r);
+  v |= hash_next(r) << 8;
+  v |= hash_next(r) << 16;
+  return v | (hash_next(r) << 24);
+#endif
+}
+
+static unsigned long hash_fnv(const void *data, size_t length,
+                              unsigned int groups) {
+  hash_input_t r;
+  unsigned long h = 0x811C9DC5UL;
+  hash_init(&r, data, length, groups);
+  while (r.left != 0) {
+    h = hash_mul32(h ^ hash_next(&r), 0x01000193UL);
+  }
+  return h;
 }
 
 unsigned long ds_hash_fnv1a32(const void *data, size_t length) {
-  const unsigned char *p = (const unsigned char *)data;
-  unsigned long h = 0x811C9DC5UL;
-  size_t i;
-  for (i = 0; i < length; i++) {
-    h ^= p[i];
-    h = hash_mul32(h, 0x01000193UL);
-  }
-  return h;
+  return hash_fnv(data, length, DS_BYTE_GROUPS);
 }
 
 unsigned long ds_hash_cstr(const char *text) {
@@ -104,20 +163,16 @@ unsigned long ds_hash_combine32(unsigned long hash, unsigned long value) {
   return hash & M32;
 }
 
-unsigned long ds_hash_murmur3_32(const void *data, size_t length,
-                                 unsigned long seed) {
-  const unsigned char *p = (const unsigned char *)data;
+static unsigned long hash_murmur(const void *data, size_t length,
+                                 unsigned long seed, unsigned int groups) {
   const unsigned long c1 = 0xCC9E2D51UL;
   const unsigned long c2 = 0x1B873593UL;
   unsigned long h = seed & M32;
   unsigned long k;
-  size_t blocks = length / 4;
-  size_t i;
-  if (length == 0) {
-    return ds_hash_mix32(h);
-  }
-  for (i = 0; i < blocks; i++) {
-    k = hash_read32(p + 4 * i);
+  hash_input_t r;
+  hash_init(&r, data, length, groups);
+  while (hash_has(&r, 4)) {
+    k = hash_read32(&r);
     k = hash_mul32(k, c1);
     k = hash_rotl32(k, 15);
     k = hash_mul32(k, c2);
@@ -125,23 +180,24 @@ unsigned long ds_hash_murmur3_32(const void *data, size_t length,
     h = hash_rotl32(h, 13);
     h = (hash_mul32(h, 5UL) + 0xE6546B64UL) & M32;
   }
-  k = 0;
-  p += blocks * 4;
-  if ((length & 3U) >= 3) {
-    k ^= (unsigned long)p[2] << 16;
-  }
-  if ((length & 3U) >= 2) {
-    k ^= (unsigned long)p[1] << 8;
-  }
-  if ((length & 3U) >= 1) {
-    k ^= (unsigned long)p[0];
+  if (r.left != 0) {
+    unsigned int shift = 0;
+    k = 0;
+    do {
+      k |= hash_next(&r) << shift;
+      shift += 8;
+    } while (r.left != 0);
     k = hash_mul32(k, c1);
     k = hash_rotl32(k, 15);
-    k = hash_mul32(k, c2);
-    h ^= k;
+    h ^= hash_mul32(k, c2);
   }
-  h ^= (unsigned long)length & M32;
+  h ^= ((unsigned long)length * groups) & M32;
   return ds_hash_mix32(h);
+}
+
+unsigned long ds_hash_murmur3_32(const void *data, size_t length,
+                                 unsigned long seed) {
+  return hash_murmur(data, length, seed, DS_BYTE_GROUPS);
 }
 
 #define XXH_P1 2654435761UL
@@ -156,27 +212,26 @@ static unsigned long hash_xxh_round(unsigned long v, unsigned long input) {
   return hash_mul32(v, XXH_P1);
 }
 
-unsigned long ds_hash_xxh32(const void *data, size_t length,
-                            unsigned long seed) {
-  const unsigned char *p = (const unsigned char *)data;
-  const unsigned char *end = p + length;
+static unsigned long hash_xxh(const void *data, size_t length,
+                              unsigned long seed, unsigned int groups) {
+  hash_input_t r;
   unsigned long h;
   unsigned long v1;
   unsigned long v2;
   unsigned long v3;
   unsigned long v4;
   seed &= M32;
-  if (length >= 16) {
+  hash_init(&r, data, length, groups);
+  if (hash_has(&r, 16)) {
     v1 = (seed + XXH_P1 + XXH_P2) & M32;
     v2 = (seed + XXH_P2) & M32;
     v3 = seed;
     v4 = (seed - XXH_P1) & M32;
-    while ((size_t)(end - p) >= 16) {
-      v1 = hash_xxh_round(v1, hash_read32(p));
-      v2 = hash_xxh_round(v2, hash_read32(p + 4));
-      v3 = hash_xxh_round(v3, hash_read32(p + 8));
-      v4 = hash_xxh_round(v4, hash_read32(p + 12));
-      p += 16;
+    while (hash_has(&r, 16)) {
+      v1 = hash_xxh_round(v1, hash_read32(&r));
+      v2 = hash_xxh_round(v2, hash_read32(&r));
+      v3 = hash_xxh_round(v3, hash_read32(&r));
+      v4 = hash_xxh_round(v4, hash_read32(&r));
     }
     h = (hash_rotl32(v1, 1) + hash_rotl32(v2, 7) + hash_rotl32(v3, 12) +
          hash_rotl32(v4, 18)) &
@@ -184,16 +239,14 @@ unsigned long ds_hash_xxh32(const void *data, size_t length,
   } else {
     h = (seed + XXH_P5) & M32;
   }
-  h = (h + ((unsigned long)length & M32)) & M32;
-  while ((size_t)(end - p) >= 4) {
-    h = (h + hash_mul32(hash_read32(p), XXH_P3)) & M32;
+  h = (h + ((unsigned long)length * groups & M32)) & M32;
+  while (hash_has(&r, 4)) {
+    h = (h + hash_mul32(hash_read32(&r), XXH_P3)) & M32;
     h = hash_mul32(hash_rotl32(h, 17), XXH_P4);
-    p += 4;
   }
-  while (p < end) {
-    h = (h + hash_mul32(*p, XXH_P5)) & M32;
+  while (r.left != 0) {
+    h = (h + hash_mul32(hash_next(&r), XXH_P5)) & M32;
     h = hash_mul32(hash_rotl32(h, 11), XXH_P1);
-    p++;
   }
   h ^= h >> 15;
   h = hash_mul32(h, XXH_P2);
@@ -203,50 +256,134 @@ unsigned long ds_hash_xxh32(const void *data, size_t length,
   return h;
 }
 
-static unsigned long hash_crc(const unsigned long *table, unsigned long crc,
-                              const void *data, size_t length) {
+unsigned long ds_hash_xxh32(const void *data, size_t length,
+                            unsigned long seed) {
+  return hash_xxh(data, length, seed, DS_BYTE_GROUPS);
+}
+
+static unsigned long hash_crc(unsigned long crc, const void *data,
+                              size_t length, unsigned int bits) {
   const unsigned char *p = (const unsigned char *)data;
   size_t i;
   crc = (crc ^ M32) & M32;
   for (i = 0; i < length; i++) {
-    crc = table[(crc ^ p[i]) & 0xFFUL] ^ (crc >> 8);
+#if DS_NATIVE_OCTETS && !defined(DS_CRC32_SMALL)
+    (void)bits;
+    crc = hash_crc32_table[(crc ^ p[i]) & 255UL] ^ (crc >> 8);
+#else
+    unsigned long v = p[i];
+    unsigned int j;
+    for (j = 0; j < bits; j++) {
+      crc = (crc >> 1) ^ (((crc ^ v) & 1UL) ? 0xEDB88320UL : 0UL);
+      v >>= 1;
+    }
+#endif
   }
   return (crc ^ M32) & M32;
 }
 
 unsigned long ds_crc32(unsigned long crc, const void *data, size_t length) {
-  return hash_crc(hash_crc32_table, crc, data, length);
+  return hash_crc(crc, data, length, CHAR_BIT);
 }
 
-unsigned long ds_adler32(unsigned long adler, const void *data,
-                         size_t length) {
-  const unsigned char *p = (const unsigned char *)data;
+static unsigned long hash_adler(unsigned long adler, const void *data,
+                                size_t length, unsigned int groups) {
+  hash_input_t r;
   unsigned long a = adler & 0xFFFFUL;
   unsigned long b = (adler >> 16) & 0xFFFFUL;
-  size_t chunk;
-  while (length > 0) {
-    /* 5552 is the largest n with 255n(n+1)/2 + (n+1)(65520) < 2^32. */
-    chunk = length < 5552 ? length : 5552;
-    length -= chunk;
-    while (chunk > 0) {
-      a += *p++;
+  hash_init(&r, data, length, groups);
+  while (r.left != 0) {
+    /* At most 5552 octets per reduction, even on a wide-byte target. */
+    unsigned int chunk = 5552;
+    do {
+      a += hash_next(&r);
       b += a;
-      chunk--;
-    }
+    } while (--chunk != 0 && r.left != 0);
     a %= 65521UL;
     b %= 65521UL;
   }
-  return ((b << 16) | a) & M32;
+  return (b << 16) | a;
 }
 
-unsigned int ds_fletcher16(const void *data, size_t length) {
-  const unsigned char *p = (const unsigned char *)data;
+unsigned long ds_adler32(unsigned long adler, const void *data, size_t length) {
+  return hash_adler(adler, data, length, DS_BYTE_GROUPS);
+}
+
+static unsigned int hash_fletcher(const void *data, size_t length,
+                                  unsigned int groups) {
+  hash_input_t r;
   unsigned int sum1 = 0;
   unsigned int sum2 = 0;
-  size_t i;
-  for (i = 0; i < length; i++) {
-    sum1 = (sum1 + p[i]) % 255U;
+  hash_init(&r, data, length, groups);
+  while (r.left != 0) {
+    sum1 = (sum1 + (unsigned int)hash_next(&r)) % 255U;
     sum2 = (sum2 + sum1) % 255U;
   }
   return (sum2 << 8) | sum1;
+}
+
+unsigned int ds_fletcher16(const void *data, size_t length) {
+  return hash_fletcher(data, length, DS_BYTE_GROUPS);
+}
+
+static ds_status_t hash_check(const unsigned char *data, size_t count,
+                              const void *out) {
+  if (out == NULL || (data == NULL && count != 0)) {
+    return DS_ERR_NULL;
+  }
+  return DS_OCTETS_FIT(data, count) ? DS_OK : DS_ERR_RANGE;
+}
+
+ds_status_t ds_hash_fnv1a32_octets(const unsigned char *data, size_t count,
+                                   unsigned long *out) {
+  ds_status_t st = hash_check(data, count, out);
+  if (st == DS_OK) {
+    *out = hash_fnv(data, count, 1);
+  }
+  return st;
+}
+
+ds_status_t ds_hash_murmur3_32_octets(const unsigned char *data, size_t count,
+                                      unsigned long seed, unsigned long *out) {
+  ds_status_t st = hash_check(data, count, out);
+  if (st == DS_OK) {
+    *out = hash_murmur(data, count, seed, 1);
+  }
+  return st;
+}
+
+ds_status_t ds_hash_xxh32_octets(const unsigned char *data, size_t count,
+                                 unsigned long seed, unsigned long *out) {
+  ds_status_t st = hash_check(data, count, out);
+  if (st == DS_OK) {
+    *out = hash_xxh(data, count, seed, 1);
+  }
+  return st;
+}
+
+ds_status_t ds_crc32_octets(unsigned long crc, const unsigned char *data,
+                            size_t count, unsigned long *out) {
+  ds_status_t st = hash_check(data, count, out);
+  if (st == DS_OK) {
+    *out = hash_crc(crc, data, count, DS_OCTET_BITS);
+  }
+  return st;
+}
+
+ds_status_t ds_adler32_octets(unsigned long adler, const unsigned char *data,
+                              size_t count, unsigned long *out) {
+  ds_status_t st = hash_check(data, count, out);
+  if (st == DS_OK) {
+    *out = hash_adler(adler, data, count, 1);
+  }
+  return st;
+}
+
+ds_status_t ds_fletcher16_octets(const unsigned char *data, size_t count,
+                                 unsigned int *out) {
+  ds_status_t st = hash_check(data, count, out);
+  if (st == DS_OK) {
+    *out = hash_fletcher(data, count, 1);
+  }
+  return st;
 }

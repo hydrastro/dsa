@@ -17,9 +17,12 @@ it. Your application decides how to respond and how to present the information.
 
 ## Build and run
 
-The full build needs a C compiler with eight-bit bytes, GNU Make 4.3 or
-later and the C math library. The default flags target GCC in C89 mode.
-Unicode input data is bundled. If you only need packed arrays, bitvectors
+Use GNU Make 4.3 or later and a C compiler with the C math library.
+The default flags target GCC in C89 mode. Unicode input data is bundled.
+
+The full library targets machines with eight-bit bytes. On machines with
+wider bytes, check the [byte and octet contracts](docs/contracts.md#native-bytes-and-octets)
+for the modules you use. If you only need packed arrays, bitvectors
 or succinct trees, [`make succinct`](docs/building.md#building-just-the-succinct-structures)
 builds a smaller static library without the file formats.
 

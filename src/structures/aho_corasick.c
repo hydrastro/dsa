@@ -1,23 +1,150 @@
 #include <dsa/structures/aho_corasick.h>
+#include <dsa/core/platform.h>
 #include <limits.h>
 #include <stdlib.h>
 
-static ds_aho_corasick_node_t *aho_corasick_new_node(ds_aho_corasick_t *ac) {
-  ds_aho_corasick_node_t *node = (ds_aho_corasick_node_t *)ds_context_alloc(
-      ac->context, sizeof(ds_aho_corasick_node_t));
-  int i;
+typedef ds_aho_corasick_node_t ac_node_t;
+
+struct aho_corasick_node {
+  ac_node_t *fail;
+  ac_node_t *output;
+  union {
+    ac_node_t *one;
+    ac_node_t **many;
+  } child;
+  size_t count;
+  size_t capacity;
+  size_t pattern_length;
+  int pattern_id;
+  unsigned char label;
+};
+
+static ac_node_t *ac_new_node(ds_aho_corasick_t *ac, unsigned char label) {
+  ac_node_t *node = (ac_node_t *)ds_context_alloc(ac->context, sizeof(*node));
   if (node == NULL) {
     return NULL;
   }
-  for (i = 0; i < 256; i++) {
-    node->children[i] = NULL;
-  }
+  node->child.one = NULL;
+  node->count = 0;
+  node->capacity = 0;
+  node->label = label;
   node->fail = NULL;
   node->output = NULL;
   node->pattern_id = -1;
   node->pattern_length = 0;
-  ac->num_nodes += 1;
+  ac->num_nodes++;
   return node;
+}
+
+/* A path costs one pointer per child link. Branches use sorted vectors.
+ * On octet machines a busy branch switches to direct dispatch. */
+static size_t ac_position(const ac_node_t *node, unsigned char label) {
+  size_t lo = 0, hi = node->count;
+  while (lo < hi) {
+    size_t mid = lo + (hi - lo) / 2;
+    if (node->child.many[mid]->label < label) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+static ac_node_t *ac_lookup(const ac_node_t *node, unsigned char label) {
+  size_t i;
+  if (node->count <= 1) {
+    ac_node_t *one = node->child.one;
+    return one != NULL && one->label == label ? one : NULL;
+  }
+#if DS_NATIVE_OCTETS
+  if (node->capacity == 256) {
+    return node->child.many[label];
+  }
+#endif
+  i = ac_position(node, label);
+  if (i < node->count && node->child.many[i]->label == label) {
+    return node->child.many[i];
+  }
+  return NULL;
+}
+
+static size_t ac_slots(const ac_node_t *node) {
+#if DS_NATIVE_OCTETS
+  if (node->capacity == 256) {
+    return 256;
+  }
+#endif
+  return node->count;
+}
+
+static ac_node_t *ac_at(const ac_node_t *node, size_t i) {
+  return node->count == 1 ? node->child.one : node->child.many[i];
+}
+
+/* Attach an absent edge. The new path remains private until any space
+ * needed at the branch has been obtained. */
+static ds_status_t ac_attach(ds_aho_corasick_t *ac, ac_node_t *node,
+                             ac_node_t *child) {
+  size_t i, pos;
+  ac_node_t **edges;
+  if (node->count == 0) {
+    node->child.one = child;
+    node->count = 1;
+    return DS_OK;
+  }
+#if DS_NATIVE_OCTETS
+  if (node->count == 32) {
+    edges = (ac_node_t **)ds_context_alloc(ac->context, 256 * sizeof(*edges));
+    if (edges == NULL) {
+      return DS_ERR_ALLOC;
+    }
+    for (i = 0; i < 256; i++) {
+      edges[i] = NULL;
+    }
+    for (i = 0; i < node->count; i++) {
+      ac_node_t *old = node->child.many[i];
+      edges[old->label] = old;
+    }
+    ds_context_free(ac->context, node->child.many);
+    node->child.many = edges;
+    node->capacity = 256;
+  }
+  if (node->capacity == 256) {
+    node->child.many[child->label] = child;
+    node->count++;
+    return DS_OK;
+  }
+#endif
+  if (node->count == 1) {
+    edges = (ac_node_t **)ds_context_alloc(ac->context, 4 * sizeof(*edges));
+    if (edges == NULL) {
+      return DS_ERR_ALLOC;
+    }
+    edges[0] = node->child.one;
+    node->child.many = edges;
+    node->capacity = 4;
+  } else if (node->count == node->capacity) {
+    size_t bytes;
+    if (node->capacity > (size_t)-1 / sizeof(*edges) / 2) {
+      return DS_ERR_OVERFLOW;
+    }
+    bytes = node->capacity * sizeof(*edges);
+    edges = (ac_node_t **)ds_context_resize(ac->context, node->child.many,
+                                            bytes, 2 * bytes);
+    if (edges == NULL) {
+      return DS_ERR_ALLOC;
+    }
+    node->child.many = edges;
+    node->capacity *= 2;
+  }
+  pos = ac_position(node, child->label);
+  for (i = node->count; i > pos; i--) {
+    node->child.many[i] = node->child.many[i - 1];
+  }
+  node->child.many[pos] = child;
+  node->count++;
+  return DS_OK;
 }
 
 static ds_aho_corasick_t *aho_corasick_create_internal(ds_context_t *context) {
@@ -33,7 +160,7 @@ static ds_aho_corasick_t *aho_corasick_create_internal(ds_context_t *context) {
   ac->num_patterns = 0;
   ac->num_nodes = 0;
   ac->compiled = false;
-  ac->root = aho_corasick_new_node(ac);
+  ac->root = ac_new_node(ac, 0);
   if (ac->root == NULL) {
     ds_context_free(context, ac);
     return NULL;
@@ -44,6 +171,7 @@ static ds_aho_corasick_t *aho_corasick_create_internal(ds_context_t *context) {
 ds_aho_corasick_t *ds_aho_corasick_create(ds_context_t *context) {
   return aho_corasick_create_internal(context);
 }
+
 ds_status_t ds_aho_corasick_create_context(ds_context_t *context,
                                            ds_aho_corasick_t **out) {
   if (out == NULL) {
@@ -57,8 +185,9 @@ ds_status_t ds_aho_corasick_create_context(ds_context_t *context,
 ds_status_t ds_aho_corasick_add_ex(ds_aho_corasick_t *ac, const void *pattern,
                                    size_t length, int *out_id) {
   const unsigned char *bytes = (const unsigned char *)pattern;
-  ds_aho_corasick_node_t *node, *first = NULL, *tail = NULL, *pending = NULL;
-  size_t i, j, old_nodes;
+  ac_node_t *node, *first = NULL, *tail = NULL;
+  size_t i, j;
+  ds_status_t st = DS_OK;
   if (ac == NULL || pattern == NULL || out_id == NULL) {
     return DS_ERR_NULL;
   }
@@ -66,8 +195,12 @@ ds_status_t ds_aho_corasick_add_ex(ds_aho_corasick_t *ac, const void *pattern,
     return DS_ERR_INVALID;
   }
   node = ac->root;
-  for (i = 0; i < length && node->children[bytes[i]] != NULL; i++) {
-    node = node->children[bytes[i]];
+  for (i = 0; i < length; i++) {
+    ac_node_t *next = ac_lookup(node, bytes[i]);
+    if (next == NULL) {
+      break;
+    }
+    node = next;
   }
   if (i == length && node->pattern_id >= 0) {
     *out_id = node->pattern_id;
@@ -77,29 +210,33 @@ ds_status_t ds_aho_corasick_add_ex(ds_aho_corasick_t *ac, const void *pattern,
       length - i > (size_t)-1 - ac->num_nodes) {
     return DS_ERR_OVERFLOW;
   }
-  old_nodes = ac->num_nodes;
   for (j = i; j < length; j++) {
-    ds_aho_corasick_node_t *fresh = aho_corasick_new_node(ac);
+    ac_node_t *fresh = ac_new_node(ac, bytes[j]);
     if (fresh == NULL) {
-      while (pending != NULL) {
-        ds_aho_corasick_node_t *next = pending->fail;
-        ds_context_free(ac->context, pending);
-        pending = next;
-      }
-      ac->num_nodes = old_nodes;
-      return DS_ERR_ALLOC;
+      st = DS_ERR_ALLOC;
+      break;
     }
-    fresh->fail = pending; /* private rollback list until compilation */
-    pending = fresh;
-    if (tail != NULL) {
-      tail->children[bytes[j]] = fresh;
-    } else {
+    if (tail == NULL) {
       first = fresh;
+    } else {
+      tail->child.one = fresh;
+      tail->count = 1;
     }
     tail = fresh;
   }
-  if (first != NULL) {
-    node->children[bytes[i]] = first;
+  if (st == DS_OK && first != NULL) {
+    st = ac_attach(ac, node, first);
+  }
+  if (st != DS_OK) {
+    while (first != NULL) {
+      ac_node_t *next = first->child.one;
+      ds_context_free(ac->context, first);
+      ac->num_nodes--;
+      first = next;
+    }
+    return st;
+  }
+  if (tail != NULL) {
     node = tail;
   }
   node->pattern_id = (int)ac->num_patterns++;
@@ -116,79 +253,57 @@ int ds_aho_corasick_add(ds_aho_corasick_t *ac, const void *pattern,
   return id;
 }
 
+static ac_node_t *aho_corasick_step(ds_aho_corasick_t *ac, ac_node_t *node,
+                                    unsigned char label) {
+  ac_node_t *child = ac_lookup(node, label);
+  while (child == NULL && node != ac->root) {
+    node = node->fail;
+    child = ac_lookup(node, label);
+  }
+  return child != NULL ? child : ac->root;
+}
+
 ds_status_t ds_aho_corasick_compile_ex(ds_aho_corasick_t *ac) {
-  ds_aho_corasick_node_t **queue;
-  size_t head = 0;
-  size_t tail = 0;
-  int c;
+  ac_node_t *head, *tail;
   if (ac == NULL) {
     return DS_ERR_NULL;
   }
-  if (ac->num_nodes > (size_t)-1 / sizeof(*queue)) {
-    return DS_ERR_OVERFLOW;
+  if (ac->compiled) {
+    return DS_OK;
   }
-  queue = (ds_aho_corasick_node_t **)ds_context_alloc(
-      ac->context, ac->num_nodes * sizeof(ds_aho_corasick_node_t *));
-  if (queue == NULL) {
-    return DS_ERR_ALLOC;
-  }
-  /* depth-1 nodes fail to root */
-  for (c = 0; c < 256; c++) {
-    ds_aho_corasick_node_t *child = ac->root->children[c];
-    if (child != NULL) {
-      child->fail = ac->root;
-      child->output = NULL;
-      queue[tail] = child;
-      tail += 1;
+  head = tail = ac->root;
+  head->fail = head;
+  head->output = NULL;
+  /* While queued, output links nodes in breadth-first order. At removal,
+   * the failure target is shallower and its output is already final. */
+  while (head != NULL) {
+    ac_node_t *node = head;
+    size_t i;
+    for (i = 0; i < ac_slots(node); i++) {
+      ac_node_t *child = ac_at(node, i);
+      if (child != NULL) {
+        child->fail = node == ac->root
+                          ? ac->root
+                          : aho_corasick_step(ac, node->fail, child->label);
+        child->output = NULL;
+        tail->output = child;
+        tail = child;
+      }
+    }
+    head = node->output;
+    if (node == ac->root) {
+      node->output = NULL;
+    } else {
+      ac_node_t *f = node->fail;
+      node->output = f->pattern_id >= 0 ? f : f->output;
     }
   }
-  while (head < tail) {
-    ds_aho_corasick_node_t *current = queue[head];
-    head += 1;
-    for (c = 0; c < 256; c++) {
-      ds_aho_corasick_node_t *child = current->children[c];
-      ds_aho_corasick_node_t *fail;
-      if (child == NULL) {
-        continue;
-      }
-      fail = current->fail;
-      while (fail != ac->root && fail->children[c] == NULL) {
-        fail = fail->fail;
-      }
-      if (fail->children[c] != NULL && fail->children[c] != child) {
-        child->fail = fail->children[c];
-      } else {
-        child->fail = ac->root;
-      }
-      /* output link: nearest fail-ancestor that is itself a pattern end */
-      if (child->fail->pattern_id >= 0) {
-        child->output = child->fail;
-      } else {
-        child->output = child->fail->output;
-      }
-      queue[tail] = child;
-      tail += 1;
-    }
-  }
-  ds_context_free(ac->context, queue);
   ac->compiled = true;
   return DS_OK;
 }
 
 void ds_aho_corasick_compile(ds_aho_corasick_t *ac) {
   (void)ds_aho_corasick_compile_ex(ac);
-}
-
-static ds_aho_corasick_node_t *aho_corasick_step(ds_aho_corasick_t *ac,
-                                                 ds_aho_corasick_node_t *node,
-                                                 unsigned char c) {
-  while (node != ac->root && node->children[c] == NULL) {
-    node = node->fail;
-  }
-  if (node->children[c] != NULL) {
-    node = node->children[c];
-  }
-  return node;
 }
 
 ds_status_t ds_aho_corasick_search_with(ds_aho_corasick_t *ac,
@@ -340,19 +455,27 @@ size_t ds_aho_corasick_pattern_count(ds_aho_corasick_t *ac) {
  * the longest pattern): nodes waiting to be freed form a list linked
  * through their failure links, which nothing reads any more. */
 void ds_aho_corasick_destroy(ds_aho_corasick_t *ac) {
-  ds_aho_corasick_node_t *list = ac->root;
+  ac_node_t *list;
+  if (ac == NULL) {
+    return;
+  }
+  list = ac->root;
   if (list != NULL) {
     list->fail = NULL;
   }
   while (list != NULL) {
-    ds_aho_corasick_node_t *node = list;
-    int c;
+    ac_node_t *node = list;
+    size_t i;
     list = node->fail;
-    for (c = 0; c < 256; c++) {
-      if (node->children[c] != NULL) {
-        node->children[c]->fail = list;
-        list = node->children[c];
+    for (i = 0; i < ac_slots(node); i++) {
+      ac_node_t *child = ac_at(node, i);
+      if (child != NULL) {
+        child->fail = list;
+        list = child;
       }
+    }
+    if (node->count > 1) {
+      ds_context_free(ac->context, node->child.many);
     }
     ds_context_free(ac->context, node);
   }

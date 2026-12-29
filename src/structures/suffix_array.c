@@ -1,3 +1,4 @@
+#include "core/octets.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/suffix_array.h>
 #include <stdbool.h>
@@ -217,7 +218,7 @@ static ds_status_t sa_run(const sa_text_t *s, size_t n, size_t k,
   if (n == 0) {
     return DS_OK;
   }
-  if (!ds_size_mul(n + 1, sizeof(size_t), &bytes)) {
+  if (n == (size_t)-1 || !ds_size_mul(n + 1, sizeof(size_t), &bytes)) {
     return DS_ERR_OVERFLOW;
   }
   sa = (size_t *)ds_context_alloc(ctx, bytes);
@@ -238,6 +239,12 @@ ds_status_t ds_sa_build(const unsigned char *s, size_t n, size_t *out_sa,
   if (n > 0 && (s == NULL || out_sa == NULL)) {
     return DS_ERR_NULL;
   }
+  if (n > (size_t)-1 / 4 || n >= (size_t)-1 / sizeof(size_t)) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (!DS_OCTETS_FIT(s, n)) {
+    return DS_ERR_RANGE;
+  }
   text.b = s;
   text.w = NULL;
   return sa_run(&text, n, 256, out_sa, context);
@@ -249,6 +256,10 @@ ds_status_t ds_sa_build_int(const size_t *s, size_t n, size_t k,
   size_t i;
   if (n > 0 && (s == NULL || out_sa == NULL)) {
     return DS_ERR_NULL;
+  }
+  if (n > (size_t)-1 / 4 || n >= (size_t)-1 / sizeof(size_t) ||
+      (n != 0 && k > (size_t)-1 / sizeof(size_t))) {
+    return DS_ERR_OVERFLOW;
   }
   for (i = 0; i < n; i++) {
     if (s[i] >= k) {

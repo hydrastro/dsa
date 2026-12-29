@@ -1,13 +1,9 @@
-#include <dsa/algorithms/hash.h>
+#include "core/image64.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/platform.h>
 #include <dsa/core/stage.h>
 #include <dsa/structures/lsm_tree.h>
 #include <string.h>
-
-#if !DS_NATIVE_OCTETS
-#error "DSA lsm_tree storage requires eight-bit C bytes (CHAR_BIT == 8)"
-#endif
 
 #define LSM_NONE ((size_t) - 1)
 
@@ -322,38 +318,12 @@ static ds_status_t lsm_compact(ds_lsm_t *l);
 #define LSM_SEALED 1u
 #define LSM_M32 0xFFFFFFFFUL
 
-static const char lsm_slot_magic[8] = {'D', 'S', 'L', 'S', 'M', 'S', 'L', '1'};
-static const char lsm_man_magic[8] = {'D', 'S', 'L', 'S', 'M', 'M', 'F', '1'};
-static const char lsm_log_magic[8] = {'D', 'S', 'L', 'S', 'M', 'L', 'G', '1'};
-
-static void lsm_put4(unsigned char *p, unsigned long v) {
-  p[0] = (unsigned char)(v & 0xFFUL);
-  p[1] = (unsigned char)((v >> 8) & 0xFFUL);
-  p[2] = (unsigned char)((v >> 16) & 0xFFUL);
-  p[3] = (unsigned char)((v >> 24) & 0xFFUL);
-}
-
-static unsigned long lsm_get4(const unsigned char *p) {
-  return (unsigned long)p[0] | ((unsigned long)p[1] << 8) |
-         ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
-}
-
-static void lsm_put8(unsigned char *p, unsigned long v) {
-  lsm_put4(p, v & LSM_M32);
-  lsm_put4(p + 4, ((v >> 16) >> 16) & LSM_M32);
-}
-
-/* 0 when the value does not fit an unsigned long */
-static int lsm_get8(const unsigned char *p, unsigned long *v) {
-  unsigned long lo = lsm_get4(p);
-  unsigned long hi = lsm_get4(p + 4);
-  unsigned long back = (hi << 16) << 16;
-  if (hi != 0 && ((back >> 16) >> 16) != hi) {
-    return 0;
-  }
-  *v = lo | back;
-  return 1;
-}
+static const unsigned char lsm_slot_magic[8] =
+    {0x44, 0x53, 0x4C, 0x53, 0x4D, 0x53, 0x4C, 0x31};
+static const unsigned char lsm_man_magic[8] =
+    {0x44, 0x53, 0x4C, 0x53, 0x4D, 0x4D, 0x46, 0x31};
+static const unsigned char lsm_log_magic[8] =
+    {0x44, 0x53, 0x4C, 0x53, 0x4D, 0x4C, 0x47, 0x31};
 
 /* whether a length read from the store fits a size_t */
 static int lsm_fits(unsigned long v) {
@@ -594,7 +564,7 @@ static size_t lsm_varint(unsigned char *p, size_t v) {
 /* appends an update to the records not yet written */
 static ds_status_t lsm_log_record(ds_lsm_t *l, const void *key, size_t klen,
                                   const void *value, size_t vlen, int tomb) {
-  unsigned char head[1 + 2 * (2 * sizeof(size_t) + 1)];
+  unsigned char head[1 + 2 * ((DS_STORAGE_BITS(size_t) + 6) / 7)];
   size_t h = 0;
   size_t total;
   ds_status_t st;
@@ -648,18 +618,18 @@ static ds_status_t lsm_log_write_page(ds_lsm_t *l, int sealed) {
     lsm_ext_mark(l, l->log_next, l->seq);
   }
   memcpy(pg, lsm_log_magic, 8);
-  lsm_put8(pg + 8, l->log_id);
-  lsm_put4(pg + 16, l->log_index & LSM_M32);
-  lsm_put4(pg + 20, l->log_version & LSM_M32);
-  lsm_put8(pg + 24, l->log_next);
-  lsm_put4(pg + 32, (unsigned long)l->log_used);
+  image_put64(pg + 8, l->log_id);
+  image_put32(pg + 16, l->log_index & LSM_M32);
+  image_put32(pg + 20, l->log_version & LSM_M32);
+  image_put64(pg + 24, l->log_next);
+  image_put32(pg + 32, (unsigned long)l->log_used);
   pg[36] = (unsigned char)(sealed ? LSM_SEALED : 0u);
   pg[37] = pg[38] = pg[39] = 0;
   memset(pg + LSM_LOG_HEADER + l->log_used, 0,
          ps - LSM_LOG_HEADER - l->log_used);
-  crc = ds_crc32c(0, pg, 40);
-  crc = ds_crc32c(crc, pg + LSM_LOG_HEADER, l->log_used);
-  lsm_put4(pg + 40, crc);
+  crc = image_crc32c(0, pg, 40);
+  crc = image_crc32c(crc, pg + LSM_LOG_HEADER, l->log_used);
+  image_put32(pg + 40, crc);
   st = ds_page_store_write(l->config.store,
                            l->log_slot + (l->log_version & 1UL), pg);
   if (st != DS_OK) {
@@ -767,14 +737,14 @@ static ds_status_t lsm_encode_manifest(ds_lsm_t *l, unsigned long seq,
     return DS_ERR_ALLOC;
   }
   memcpy(p, lsm_man_magic, 8);
-  lsm_put8(p + 8, seq);
-  lsm_put8(p + 16, (unsigned long)lsm_page_size(l));
-  lsm_put8(p + 24, l->cmp.id);
-  lsm_put8(p + 32, seq); /* the log id is the manifest's sequence */
-  lsm_put8(p + 40, log_head);
-  lsm_put8(p + 48, l->flushes);
-  lsm_put8(p + 56, l->compactions);
-  lsm_put8(p + 64, (unsigned long)n);
+  image_put64(p + 8, seq);
+  image_put64(p + 16, (unsigned long)lsm_page_size(l));
+  image_put64(p + 24, l->cmp.id);
+  image_put64(p + 32, seq); /* the log id is the manifest's sequence */
+  image_put64(p + 40, log_head);
+  image_put64(p + 48, l->flushes);
+  image_put64(p + 56, l->compactions);
+  image_put64(p + 64, (unsigned long)n);
   for (i = 0; i < l->l0_count + DS_LSM_MAX_LEVELS; i++) {
     const ds_lsm_table_t *t =
         i < l->l0_count ? &l->l0[i] : &l->levels[i - l->l0_count];
@@ -782,10 +752,10 @@ static ds_status_t lsm_encode_manifest(ds_lsm_t *l, unsigned long seq,
     if (t->len == 0) {
       continue;
     }
-    lsm_put8(e, i < l->l0_count ? 0UL : (unsigned long)(i - l->l0_count + 1));
-    lsm_put8(e + 8, t->page);
-    lsm_put8(e + 16, t->pages);
-    lsm_put8(e + 24, (unsigned long)t->len);
+    image_put64(e, i < l->l0_count ? 0UL : (unsigned long)(i - l->l0_count + 1));
+    image_put64(e + 8, t->page);
+    image_put64(e + 16, t->pages);
+    image_put64(e + 24, (unsigned long)t->len);
     k++;
   }
   *out = p;
@@ -835,11 +805,11 @@ static ds_status_t lsm_publish(ds_lsm_t *l) {
   }
   if (st == DS_OK) {
     memcpy(slot, lsm_slot_magic, 8);
-    lsm_put8(slot + 8, seq);
-    lsm_put8(slot + 16, mstart);
-    lsm_put8(slot + 24, (unsigned long)len);
-    lsm_put4(slot + 32, ds_crc32c(0, man, len));
-    lsm_put4(slot + 36, ds_crc32c(0, slot, 36));
+    image_put64(slot + 8, seq);
+    image_put64(slot + 16, mstart);
+    image_put64(slot + 24, (unsigned long)len);
+    image_put32(slot + 32, image_crc32c(0, man, len));
+    image_put32(slot + 36, image_crc32c(0, slot, 36));
     st = ds_page_store_write(l->config.store, seq & 1UL, slot);
     if (st == DS_OK) {
       st = ds_page_store_sync(l->config.store);
@@ -898,14 +868,14 @@ static ds_status_t lsm_read_slot(ds_lsm_t *l, unsigned long page,
   if (st != DS_OK) {
     return st;
   }
-  if (memcmp(buf, lsm_slot_magic, 8) != 0 ||
-      lsm_get4(buf + 36) != ds_crc32c(0, buf, 36) ||
-      !lsm_get8(buf + 8, &s->seq) || !lsm_get8(buf + 16, &s->start) ||
-      !lsm_get8(buf + 24, &s->len) || (s->seq & 1UL) != page || s->start < 2 ||
+  if (!DS_OCTETS_FIT(buf, 40) || memcmp(buf, lsm_slot_magic, 8) != 0 ||
+      image_get32(buf + 36) != image_crc32c(0, buf, 36) ||
+      !image_get64(buf + 8, &s->seq) || !image_get64(buf + 16, &s->start) ||
+      !image_get64(buf + 24, &s->len) || (s->seq & 1UL) != page || s->start < 2 ||
       s->seq == 0 || s->len < 72) {
     return DS_OK;
   }
-  s->crc = lsm_get4(buf + 32);
+  s->crc = image_get32(buf + 32);
   *ok = 1;
   return DS_OK;
 }
@@ -927,18 +897,19 @@ static ds_status_t lsm_load(ds_lsm_t *l, const lsm_slot_t *slot,
     return st;
   }
   st = DS_ERR_INVALID;
-  if (ds_crc32c(0, man, (size_t)slot->len) != slot->crc ||
-      memcmp(man, lsm_man_magic, 8) != 0 || !lsm_get8(man + 8, &v) ||
-      v != slot->seq || !lsm_get8(man + 16, &v) ||
-      v != (unsigned long)lsm_page_size(l) || !lsm_get8(man + 24, &v) ||
-      v != l->cmp.id || !lsm_get8(man + 32, &v) || v != slot->seq ||
-      !lsm_get8(man + 40, log_head) || !lsm_get8(man + 48, &l->flushes) ||
-      !lsm_get8(man + 56, &l->compactions) || !lsm_get8(man + 64, &n) ||
+  if (!DS_OCTETS_FIT(man, (size_t)slot->len) ||
+      image_crc32c(0, man, (size_t)slot->len) != slot->crc ||
+      memcmp(man, lsm_man_magic, 8) != 0 || !image_get64(man + 8, &v) ||
+      v != slot->seq || !image_get64(man + 16, &v) ||
+      v != (unsigned long)lsm_page_size(l) || !image_get64(man + 24, &v) ||
+      v != l->cmp.id || !image_get64(man + 32, &v) || v != slot->seq ||
+      !image_get64(man + 40, log_head) || !image_get64(man + 48, &l->flushes) ||
+      !image_get64(man + 56, &l->compactions) || !image_get64(man + 64, &n) ||
       n > 64 + DS_LSM_MAX_LEVELS || 72 + 32 * n != slot->len) {
     goto done;
   }
   for (i = 0; i < n; i++) {
-    if (lsm_get8(man + 72 + 32 * i, &v) && v == 0) {
+    if (image_get64(man + 72 + 32 * i, &v) && v == 0) {
       l0++;
     }
   }
@@ -964,8 +935,8 @@ static ds_status_t lsm_load(ds_lsm_t *l, const lsm_slot_t *slot,
     unsigned long pages;
     unsigned long len;
     ds_lsm_table_t *t;
-    if (!lsm_get8(e, &level) || !lsm_get8(e + 8, &start) ||
-        !lsm_get8(e + 16, &pages) || !lsm_get8(e + 24, &len) ||
+    if (!image_get64(e, &level) || !image_get64(e + 8, &start) ||
+        !image_get64(e + 16, &pages) || !image_get64(e + 24, &len) ||
         level > DS_LSM_MAX_LEVELS || start < 2 || pages == 0 ||
         !lsm_fits(len) || pages != lsm_pages_for(l, (size_t)len)) {
       st = DS_ERR_INVALID;
@@ -1015,7 +986,7 @@ static size_t lsm_get_varint(const unsigned char *p, size_t n, size_t *pos,
   while (*pos < n) {
     unsigned char b = p[(*pos)++];
     if (shift >= DS_SIZE_BITS ||
-        ((size_t)(b & 0x7F) << shift) >> shift != (size_t)(b & 0x7F)) {
+        (size_t)(b & 0x7F) > ((size_t)-1 >> shift)) {
       return 0;
     }
     *v |= (size_t)(b & 0x7F) << shift;
@@ -1066,16 +1037,18 @@ static ds_status_t lsm_replay(ds_lsm_t *l, unsigned long head) {
       if (st != DS_OK) {
         break;
       }
-      if (memcmp(pg[k], lsm_log_magic, 8) != 0 || !lsm_get8(pg[k] + 8, &id) ||
-          id != l->seq || lsm_get4(pg[k] + 16) != (index & LSM_M32)) {
+      if (!DS_OCTETS_FIT(pg[k], LSM_LOG_HEADER) ||
+          memcmp(pg[k], lsm_log_magic, 8) != 0 || !image_get64(pg[k] + 8, &id) ||
+          id != l->seq || image_get32(pg[k] + 16) != (index & LSM_M32)) {
         continue;
       }
-      ver = lsm_get4(pg[k] + 20);
-      u = lsm_get4(pg[k] + 32);
+      ver = image_get32(pg[k] + 20);
+      u = image_get32(pg[k] + 32);
       if ((ver & 1UL) != (unsigned long)k || u > ps - LSM_LOG_HEADER ||
-          !lsm_get8(pg[k] + 24, &nx) ||
-          lsm_get4(pg[k] + 40) !=
-              ds_crc32c(ds_crc32c(0, pg[k], 40),
+          !DS_OCTETS_FIT(pg[k] + LSM_LOG_HEADER, (size_t)u) ||
+          !image_get64(pg[k] + 24, &nx) ||
+          image_get32(pg[k] + 40) !=
+              image_crc32c(image_crc32c(0, pg[k], 40),
                                 pg[k] + LSM_LOG_HEADER, (size_t)u)) {
         continue;
       }
@@ -1087,7 +1060,7 @@ static ds_status_t lsm_replay(ds_lsm_t *l, unsigned long head) {
     if (st != DS_OK || best == NULL) {
       break;
     }
-    used = lsm_get4(best + 32);
+    used = image_get32(best + 32);
     {
       size_t need;
       if (!ds_size_add(len, (size_t)used, &need)) {
@@ -1115,7 +1088,7 @@ static ds_status_t lsm_replay(ds_lsm_t *l, unsigned long head) {
     }
     memcpy(data + len, best + LSM_LOG_HEADER, (size_t)used);
     len += (size_t)used;
-    if ((best[36] & LSM_SEALED) == 0 || !lsm_get8(best + 24, &next) ||
+    if ((best[36] & LSM_SEALED) == 0 || !image_get64(best + 24, &next) ||
         next < 2) {
       break;
     }
@@ -1152,19 +1125,20 @@ done:
  * valid slot that carries the marker is a start that never completed: it
  * committed nothing and starts over. A store without either is not this
  * tree's, and is refused rather than overwritten. */
-static const char lsm_init_magic[8] = {'D', 'S', 'L', 'S', 'M', 'I', 'N', '1'};
+static const unsigned char lsm_init_magic[8] =
+    {0x44, 0x53, 0x4C, 0x53, 0x4D, 0x49, 0x4E, 0x31};
 
 static void lsm_init_encode(unsigned char *page, size_t ps) {
   memset(page, 0, ps);
   memcpy(page, lsm_init_magic, 8);
-  lsm_put4(page + 8, (unsigned long)ps);
-  lsm_put4(page + 12, ds_crc32c(0, page, 12));
+  image_put32(page + 8, (unsigned long)ps);
+  image_put32(page + 12, image_crc32c(0, page, 12));
 }
 
 static bool lsm_init_marked(const unsigned char *page, size_t ps) {
-  return memcmp(page, lsm_init_magic, 8) == 0 &&
-         lsm_get4(page + 8) == (unsigned long)ps &&
-         lsm_get4(page + 12) == ds_crc32c(0, page, 12);
+  return DS_OCTETS_FIT(page, 16) && memcmp(page, lsm_init_magic, 8) == 0 &&
+         image_get32(page + 8) == (unsigned long)ps &&
+         image_get32(page + 12) == image_crc32c(0, page, 12);
 }
 
 /* page 0 of a one-page store: a prefix of the marker page, zeros after
@@ -1179,8 +1153,8 @@ static bool lsm_init_torn(const unsigned char *page, size_t ps) {
   if (memcmp(page, m, 8) != 0) {
     return false;
   }
-  lsm_put4(m + 8, (unsigned long)ps);
-  lsm_put4(m + 12, ds_crc32c(0, m, 12));
+  image_put32(m + 8, (unsigned long)ps);
+  image_put32(m + 12, image_crc32c(0, m, 12));
   i = 8;
   while (i < 16 && page[i] == m[i]) {
     i++;
@@ -1317,12 +1291,16 @@ ds_status_t ds_lsm_init(ds_lsm_t *lsm, const ds_lsm_config_t *config) {
     ds_lsm_config_init(&def);
     config = &def;
   }
+  if (config->store != NULL && DS_ULONG_BITS > 64U) {
+    return DS_ERR_UNSUPPORTED;
+  }
   lsm->config = *config;
   if (config->out_of_core && config->store == NULL) {
     return DS_ERR_INVALID;
   }
   if (lsm->config.memtable_bytes == 0) {
-    lsm->config.memtable_bytes = 1UL << 20;
+    lsm->config.memtable_bytes =
+        DS_SIZE_BITS > 20 ? (size_t)(1UL << 20) : (size_t)-1 / 4;
   }
   if (lsm->config.l0_tables == 0) {
     lsm->config.l0_tables = 4;
@@ -1760,9 +1738,17 @@ static ds_status_t lsm_set(ds_lsm_t *l, const void *key, size_t klen,
                            const void *value, size_t vlen, int tomb) {
   ds_stage_t args;
   ds_status_t st;
+  size_t need;
   if (l == NULL || l->l0 == NULL || (key == NULL && klen != 0) ||
       (value == NULL && vlen != 0)) {
     return DS_ERR_NULL;
+  }
+  if (vlen > DS_SSTABLE_MAX_LEN / 2 || !ds_size_add(klen, vlen, &need) ||
+      !ds_size_add(need, 64, &need) || need > DS_SSTABLE_MAX_LEN) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (!DS_OCTETS_FIT(key, klen) || !DS_OCTETS_FIT(value, vlen)) {
+    return DS_ERR_RANGE;
   }
   st = ds_stage_copy(&args, l->config.context, true, key, klen, value, vlen);
   if (st != DS_OK) {
@@ -1843,6 +1829,9 @@ ds_status_t ds_lsm_get(ds_lsm_t *lsm, const void *key, size_t key_len,
   ds_status_t st;
   if (lsm == NULL || (key == NULL && key_len != 0)) {
     return DS_ERR_NULL;
+  }
+  if (!DS_OCTETS_FIT(key, key_len)) {
+    return DS_ERR_RANGE;
   }
   if (!lsm->config.out_of_core) {
     return lsm_get_staged(lsm, key, key_len, out_value, out_len);
@@ -2096,6 +2085,9 @@ ds_status_t ds_lsm_iter_seek(ds_lsm_iter_t *it, const void *key,
   size_t s;
   if (it == NULL || it->lsm == NULL || (key == NULL && key_len > 0)) {
     return DS_ERR_NULL;
+  }
+  if (!DS_OCTETS_FIT(key, key_len)) {
+    return DS_ERR_RANGE;
   }
   it->error = DS_OK;
   {

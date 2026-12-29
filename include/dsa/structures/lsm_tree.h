@@ -3,7 +3,10 @@
 
 /*
  * Log-structured merge tree (O'Neil et al., 1996) over byte-string keys,
- * assembled from dsa/structures/sstable.h:
+ * assembled from dsa/structures/sstable.h. Keys and values use one octet
+ * per unsigned char. Elements above 255 return DS_ERR_RANGE before a
+ * record enters the log or memtable. A page store transports one image
+ * octet per C byte. Persistent counters use at most 64 value bits.
  *
  *   memtable   sorted in memory, absorbing puts and deletes (tombstones):
  *              a skip list (DS_LSM_MEMTABLE_SKIPLIST, the default:

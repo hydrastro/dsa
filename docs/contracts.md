@@ -37,12 +37,58 @@ and a padding-free word of matching size. Other targets pack the lanes
 explicitly. Define `DS_SWISS_MAP_PORTABLE` when compiling the library to
 select explicit packing without changing the table layout.
 
-`ds_crc32c` consumes all the bits of each native byte, least significant
-bit first. For a file or protocol, `ds_crc32c_octets` takes one octet per
-`unsigned char` and refuses values over 255. Both start with zero and
-accept the previous CRC to continue a stream. On an eight-bit-byte
-machine they give identical answers for the same input. On a wider
-machine, do not mix the two units within a stream.
+### Choosing a hash or checksum
+
+A buffer of three C bytes holds 48 bits on a machine with 16-bit bytes.
+If those elements are three octets from a packet, the checksum needs
+to cover 24 bits. Pick the function according to what the buffer represents.
+
+- `ds_crc32` and `ds_crc32c` consume every bit of a native byte, low bit
+  first. Start with zero and pass each result to the next call.
+- `ds_crc32_octets` and `ds_crc32c_octets` consume exactly eight bits
+  per element. A value above 255 returns `DS_ERR_RANGE` and leaves the
+  output untouched. Keep the same unit throughout a stream.
+- FNV-1a, Murmur3, xxHash32, Adler-32 and Fletcher-16 also have checked
+  `_octets` functions. Their native versions split each element into
+  `ceil(CHAR_BIT / 8)` octets, low octet first. Unused high bits of the
+  last octet are zero. Adler-32 starts with 1. Fletcher-16 is one-shot.
+
+On an eight-bit machine the native and octet functions give the same
+answer without a separate range scan. For an independent check, use
+`ds_octets_validate(data, count)`. A null input is valid when count is zero.
+
+### Text and binary keys
+
+`ds_string_search`, Commentz-Walter, Aho-Corasick, Myers and Sellers
+compare full native bytes. Match positions count native elements.
+With a symbol above 255, the DFA, KmpSkip and Reverse Colussi choices
+use Two Way. Aho-Corasick stores one child inline, searches sorted
+branches by binary search and uses a direct table for large branches
+on eight-bit machines. Compiling its failure links needs no scratch.
+
+`ds_suffix_array` orders native bytes. For SA-IS, `ds_sa_build` accepts
+octets and `ds_sa_build_int` takes integer symbols in a caller-defined
+alphabet. ART, the FM-index, the r-index and the two BWT operations
+in `suffix_tree.h` have octet alphabets. Their checked operations reject
+a symbol above 255. Membership and count queries treat it as absent.
+
+Huffman, adaptive Huffman, arithmetic coding, LZW, move-to-front and
+BSTW operate on octets. Use `ds_move_to_front_encode_ex` and
+`ds_move_to_front_decode_ex` to check the status. Bit streams run most
+significant bit first. `ds_bit_reader_init_ex` checks that the bit count
+fits in `size_t` before updating the reader.
+
+### Storage
+
+SSTable and LSM keys, values and metadata hold one octet per C byte.
+Image offsets count those elements. A reader or page store on a wider
+machine must unpack external octets accordingly. The same rule applies
+to filter images. Saving and loading a filter requires matching 32-bit
+or 64-bit `unsigned long` value widths.
+
+The write-ahead log preserves the full contents of native pages. Its
+metadata uses octets and identifies the payload width. A valid log
+from another byte width returns `DS_ERR_UNSUPPORTED` on open.
 
 ## Element schema
 

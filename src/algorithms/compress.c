@@ -1,6 +1,6 @@
+#include "core/codec.h"
 #include <dsa/algorithms/compress.h>
 #include <dsa/algorithms/sort.h>
-#include <dsa/core/checked.h>
 #include <string.h>
 
 /* ---- arithmetic coding ---------------------------------------------- */
@@ -170,6 +170,10 @@ static void am_range(size_t symbol, unsigned long *low, unsigned long *high,
                      void *state) {
   const ds_arith_adaptive_model_t *m =
       (const ds_arith_adaptive_model_t *)state;
+  if (symbol >= m->symbols) {
+    *low = *high = 0;
+    return;
+  }
   *low = am_prefix(m, symbol);
   *high = am_prefix(m, symbol + 1);
 }
@@ -267,18 +271,6 @@ void ds_arith_adaptive_model_bind(ds_arith_adaptive_model_t *m,
   out->state = m;
 }
 
-static void cz_put32(unsigned char *p, size_t v) {
-  p[0] = (unsigned char)((v >> 24) & 0xFFu);
-  p[1] = (unsigned char)((v >> 16) & 0xFFu);
-  p[2] = (unsigned char)((v >> 8) & 0xFFu);
-  p[3] = (unsigned char)(v & 0xFFu);
-}
-
-static size_t cz_get32(const unsigned char *p) {
-  return ((size_t)p[0] << 24) | ((size_t)p[1] << 16) | ((size_t)p[2] << 8) |
-         (size_t)p[3];
-}
-
 size_t ds_arith_compress_bound(size_t n) {
   if (n > (((size_t)-1) - 32) / 2) {
     return (size_t)-1;
@@ -304,7 +296,10 @@ ds_status_t ds_arith_compress(const unsigned char *in, size_t n,
   if (capacity < 4) {
     return DS_ERR_OVERFLOW;
   }
-  cz_put32(out, n);
+  if (!DS_OCTETS_FIT(in, n)) {
+    return DS_ERR_RANGE;
+  }
+  codec_put_length(out, (unsigned long)n);
   st = ds_arith_adaptive_model_init(&am, 256, context);
   if (st != DS_OK) {
     return st;
@@ -339,10 +334,10 @@ ds_status_t ds_arith_decompress(const unsigned char *in, size_t n,
   if (in == NULL || out_length == NULL) {
     return DS_ERR_NULL;
   }
-  if (n < 4) {
-    return DS_ERR_INVALID;
+  st = codec_get_length(in, n, 4, &count);
+  if (st != DS_OK) {
+    return st;
   }
-  count = cz_get32(in);
   *out_length = count;
   if (count > capacity) {
     return DS_ERR_OVERFLOW;
@@ -436,6 +431,13 @@ ds_status_t ds_lzw_compress(const unsigned char *in, size_t n,
   if (capacity < 2) {
     return DS_ERR_OVERFLOW;
   }
+  if (max_bits + 1 >= DS_SIZE_BITS ||
+      (1UL << (max_bits + 1)) > (size_t)-1 / sizeof(unsigned long) / 2) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (!DS_OCTETS_FIT(in, n)) {
+    return DS_ERR_RANGE;
+  }
   out[0] = (unsigned char)max_bits;
   out[1] = (unsigned char)policy;
   z.max = 1UL << max_bits;
@@ -517,12 +519,21 @@ ds_status_t ds_lzw_decompress(const unsigned char *in, size_t n,
   if (n < 2) {
     return DS_ERR_INVALID;
   }
+  if (n - 2 > (size_t)-1 / 8) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (!DS_OCTETS_FIT(in, n)) {
+    return DS_ERR_RANGE;
+  }
   max_bits = in[0];
   policy = in[1];
   if (max_bits < 9 || max_bits > 16 || policy > 1) {
     return DS_ERR_INVALID;
   }
   max = 1UL << max_bits;
+  if (max > (size_t)-1 / sizeof(unsigned long) || max > ((size_t)-1 - 1) / 2) {
+    return DS_ERR_OVERFLOW;
+  }
   prefix = (unsigned long *)ds_context_alloc(
       context, (size_t)max * sizeof(unsigned long));
   suffix = (unsigned char *)ds_context_alloc(context, 2 * (size_t)max + 1);
@@ -601,14 +612,17 @@ ds_status_t ds_lzw_decompress(const unsigned char *in, size_t n,
 
 /* ---- move-to-front and BSTW ----------------------------------------- */
 
-void ds_move_to_front_encode(const unsigned char *in, size_t n,
-                             unsigned char *out) {
+ds_status_t ds_move_to_front_encode_ex(const unsigned char *in, size_t n,
+                                       unsigned char *out) {
   unsigned char list[256];
   size_t i;
   unsigned j;
   unsigned char c;
-  if (in == NULL || out == NULL) {
-    return;
+  if ((in == NULL || out == NULL) && n != 0) {
+    return DS_ERR_NULL;
+  }
+  if (!DS_OCTETS_FIT(in, n)) {
+    return DS_ERR_RANGE;
   }
   for (j = 0; j < 256; j++) {
     list[j] = (unsigned char)j;
@@ -621,16 +635,25 @@ void ds_move_to_front_encode(const unsigned char *in, size_t n,
     list[0] = c;
     out[i] = (unsigned char)j;
   }
+  return DS_OK;
 }
 
-void ds_move_to_front_decode(const unsigned char *in, size_t n,
+void ds_move_to_front_encode(const unsigned char *in, size_t n,
                              unsigned char *out) {
+  (void)ds_move_to_front_encode_ex(in, n, out);
+}
+
+ds_status_t ds_move_to_front_decode_ex(const unsigned char *in, size_t n,
+                                       unsigned char *out) {
   unsigned char list[256];
   size_t i;
   unsigned j;
   unsigned char c;
-  if (in == NULL || out == NULL) {
-    return;
+  if ((in == NULL || out == NULL) && n != 0) {
+    return DS_ERR_NULL;
+  }
+  if (!DS_OCTETS_FIT(in, n)) {
+    return DS_ERR_RANGE;
   }
   for (j = 0; j < 256; j++) {
     list[j] = (unsigned char)j;
@@ -642,6 +665,12 @@ void ds_move_to_front_decode(const unsigned char *in, size_t n,
     list[0] = c;
     out[i] = c;
   }
+  return DS_OK;
+}
+
+void ds_move_to_front_decode(const unsigned char *in, size_t n,
+                             unsigned char *out) {
+  (void)ds_move_to_front_decode_ex(in, n, out);
 }
 
 static ds_status_t bstw_gamma_put(ds_bit_writer_t *w, unsigned long p) {
@@ -708,7 +737,10 @@ ds_status_t ds_bstw_compress(const unsigned char *in, size_t n,
   if (capacity < 4) {
     return DS_ERR_OVERFLOW;
   }
-  cz_put32(out, n);
+  if (!DS_OCTETS_FIT(in, n)) {
+    return DS_ERR_RANGE;
+  }
+  codec_put_length(out, (unsigned long)n);
   ds_bit_writer_init(&w, out + 4, capacity - 4);
   for (i = 0; i < n && st == DS_OK; i++) {
     for (j = 0; j < size && list[j] != in[i]; j++) {
@@ -742,10 +774,10 @@ ds_status_t ds_bstw_decompress(const unsigned char *in, size_t n,
   if (in == NULL || out_length == NULL) {
     return DS_ERR_NULL;
   }
-  if (n < 4) {
-    return DS_ERR_INVALID;
+  st = codec_get_length(in, n, 4, &count);
+  if (st != DS_OK) {
+    return st;
   }
-  count = cz_get32(in);
   *out_length = count;
   if (count > capacity) {
     return DS_ERR_OVERFLOW;

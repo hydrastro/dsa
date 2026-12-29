@@ -11,13 +11,9 @@
 extern "C" {
 #endif
 
-typedef struct aho_corasick_node {
-  struct aho_corasick_node *children[256];
-  struct aho_corasick_node *fail;
-  struct aho_corasick_node *output; /* next node in output chain (a match) */
-  int pattern_id;                   /* >= 0 if a pattern ends here */
-  size_t pattern_length;
-} ds_aho_corasick_node_t;
+/* Transitions use full unsigned char values. Nodes are private so their
+ * storage can depend on the alphabet and number of outgoing edges. */
+typedef struct aho_corasick_node ds_aho_corasick_node_t;
 
 typedef struct aho_corasick_match {
   int pattern_id;
@@ -33,7 +29,6 @@ typedef struct aho_corasick {
   ds_context_t *context; /* borrowed allocation owner */
 } ds_aho_corasick_t;
 
-/* NULL when memory runs out */
 /* Context owns all internal storage and must outlive the container. NULL
  * context selects the default. On failure *out is NULL. The context is
  * borrowed. */
@@ -47,12 +42,13 @@ int ds_aho_corasick_add(ds_aho_corasick_t *ac, const void *pattern,
  * patterns and compiled automaton unchanged. Empty patterns are invalid. */
 ds_status_t ds_aho_corasick_add_ex(ds_aho_corasick_t *ac, const void *pattern,
                                    size_t length, int *out_id);
-/* Allocates the queue before changing failure/output links. */
+/* Compilation and search need no allocations. A successful addition
+ * invalidates the links. Search rebuilds them on demand. */
 ds_status_t ds_aho_corasick_compile_ex(ds_aho_corasick_t *ac);
 void ds_aho_corasick_compile(ds_aho_corasick_t *ac);
 /* Stoppable streaming search. NULL visit counts only. On callback stop/error,
  * out_count includes the stopping match. An overflow reports the delivered
- * count. Invalid arguments/compile failure leave out_count unchanged. Visitors
+ * count. Invalid arguments leave out_count unchanged. Visitors
  * may not mutate the automaton or haystack, or retain the borrowed match. */
 typedef ds_status_t (*ds_aho_corasick_visit_fn)(
     const ds_aho_corasick_match_t *match, void *user);

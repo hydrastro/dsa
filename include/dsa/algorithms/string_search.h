@@ -13,7 +13,10 @@
  * an early stop. DS_ERR_ALLOC means scratch allocation cut the scan short.
  * The count includes matches already reported in either case. Invalid input
  * returns a negative status and initializes the count to zero. Callback side
- * effects are not rolled back.
+ * effects are not rolled back. Scratch size overflow is DS_ERR_OVERFLOW.
+ * All positions are native byte offsets. With symbols above 255, DFA,
+ * KmpSkip and Reverse Colussi use Two Way. Shift tables may conservatively
+ * share slots, but matching always compares full values.
  *
  *   brute force          O(nm), no preprocessing
  *   Morris-Pratt         border table, O(n + m)
@@ -128,6 +131,14 @@ size_t ds_commentz_walter_search(const unsigned char *text, size_t n,
                                  const size_t *lengths, size_t count,
                                  ds_multi_match_func_t on_match, void *user,
                                  ds_context_t *context);
+
+/* The optional count starts at zero and includes the match that requested
+ * DS_STOP. A nonempty span needs a valid pointer. Invalid arguments,
+ * workspace overflow and allocation failure are distinct. */
+ds_status_t ds_commentz_walter_search_ex(
+    const unsigned char *text, size_t n, const unsigned char *const *patterns,
+    const size_t *lengths, size_t count, ds_multi_match_func_t on_match,
+    void *user, size_t *out_count, ds_context_t *context);
 
 #ifdef __cplusplus
 }

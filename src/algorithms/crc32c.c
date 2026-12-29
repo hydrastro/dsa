@@ -516,14 +516,7 @@ crc32c_sse42(unsigned long c, const unsigned char *p, size_t n) {
 
 /* Reflected Castagnoli recurrence, low bit first. On wide-byte targets
  * the caller chooses how many bits of each element belong to the stream. */
-static unsigned long crc32c_bits(unsigned long c, unsigned char v, int bits) {
-  while (bits-- > 0) {
-    unsigned long low = (c ^ (unsigned long)v) & 1UL;
-    c = (c >> 1) ^ (low ? 0x82F63B78UL : 0UL);
-    v = (unsigned char)(v >> 1);
-  }
-  return c;
-}
+#include "../core/crc32c_bits.h"
 
 #endif
 

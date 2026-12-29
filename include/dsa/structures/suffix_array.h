@@ -3,7 +3,9 @@
 
 /*
  * Suffix arrays by induced sorting (SA-IS: Nong, Zhang and Chan, 2009), in
- * O(n) time for byte strings and for integer strings over [0, k).
+ * O(n) time for octet strings and O(n + k) for integers in [0, k).
+ * ds_sa_build returns DS_ERR_RANGE if any symbol exceeds 255. For a larger
+ * alphabet use ds_sa_build_int, or ds_suffix_array for native C bytes.
  *
  * Suffixes are classified as S or L (smaller or larger than the next one);
  * the leftmost S suffixes of each run (LMS) are placed, the L suffixes are

@@ -1,5 +1,23 @@
 #include <dsa/core/platform.h>
 
+ds_status_t ds_octets_validate(const void *data, size_t count) {
+  if (data == NULL && count != 0) {
+    return DS_ERR_NULL;
+  }
+#if !DS_NATIVE_OCTETS
+  {
+    const unsigned char *p = (const unsigned char *)data;
+    while (count != 0) {
+      if (*p++ > 255U) {
+        return DS_ERR_RANGE;
+      }
+      count--;
+    }
+  }
+#endif
+  return DS_OK;
+}
+
 unsigned int ds_ulong_value_bits(void) {
   unsigned long value = ULONG_MAX;
   unsigned int bits = 0;

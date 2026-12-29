@@ -1,5 +1,5 @@
+#include "core/codec.h"
 #include <dsa/algorithms/adaptive_huffman.h>
-#include <dsa/core/checked.h>
 #include <string.h>
 
 #define AH_NONE 0xFFFFu
@@ -191,6 +191,9 @@ ds_status_t ds_adaptive_huffman_encode(ds_adaptive_huffman_t *h,
   if (h == NULL || out == NULL) {
     return DS_ERR_NULL;
   }
+  if (!DS_IS_OCTET(symbol)) {
+    return DS_ERR_RANGE;
+  }
   if (h->leaf[symbol] != AH_NONE) {
     st = ah_emit_path(h, out, h->leaf[symbol]);
   } else {
@@ -211,18 +214,24 @@ ds_status_t ds_adaptive_huffman_decode(ds_adaptive_huffman_t *h,
   unsigned node = AH_ROOT;
   unsigned long b;
   unsigned sym;
+  ds_status_t st;
   if (h == NULL || in == NULL || out_symbol == NULL) {
     return DS_ERR_NULL;
   }
   while (!ah_is_leaf(h, node)) {
-    if (ds_bit_reader_get(in, 1, &b) != DS_OK) {
+    st = ds_bit_reader_get(in, 1, &b);
+    if (st < DS_OK) {
+      return st;
+    }
+    if (st != DS_OK) {
       return node == AH_ROOT ? DS_NOT_FOUND : DS_ERR_INVALID;
     }
     node = b ? h->right[node] : h->left[node];
   }
   if (h->symbol[node] == AH_NYT_SYM) {
-    if (ds_bit_reader_get(in, 8, &b) != DS_OK) {
-      return DS_ERR_INVALID;
+    st = ds_bit_reader_get(in, 8, &b);
+    if (st != DS_OK) {
+      return st < DS_OK ? st : DS_ERR_INVALID;
     }
     sym = (unsigned)b;
     if (h->leaf[sym] != AH_NONE) {
@@ -297,10 +306,10 @@ ds_status_t ds_adaptive_huffman_compress(const unsigned char *in, size_t n,
   if (capacity < 5) {
     return DS_ERR_OVERFLOW;
   }
-  out[0] = (unsigned char)((n >> 24) & 0xFFu);
-  out[1] = (unsigned char)((n >> 16) & 0xFFu);
-  out[2] = (unsigned char)((n >> 8) & 0xFFu);
-  out[3] = (unsigned char)(n & 0xFFu);
+  if (!DS_OCTETS_FIT(in, n)) {
+    return DS_ERR_RANGE;
+  }
+  codec_put_length(out, (unsigned long)n);
   out[4] = (unsigned char)(policy == DS_ADAPTIVE_VITTER ? 1 : 0);
   ds_adaptive_huffman_init(&h, policy);
   ds_bit_writer_init(&w, out + 5, capacity - 5);
@@ -324,11 +333,13 @@ ds_status_t ds_adaptive_huffman_decompress(const unsigned char *in, size_t n,
   if (in == NULL || out_length == NULL) {
     return DS_ERR_NULL;
   }
-  if (n < 5 || in[4] > 1) {
+  st = codec_get_length(in, n, 5, &count);
+  if (st != DS_OK) {
+    return st;
+  }
+  if (in[4] > 1) {
     return DS_ERR_INVALID;
   }
-  count = ((size_t)in[0] << 24) | ((size_t)in[1] << 16) |
-          ((size_t)in[2] << 8) | (size_t)in[3];
   *out_length = count;
   if (count > capacity) {
     return DS_ERR_OVERFLOW;

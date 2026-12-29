@@ -7,8 +7,8 @@
  * sorted directory; each chunk's low halves live in the container that
  * suits its density:
  *
- *   array   a sorted array of up to 4096 16-bit values (2 bytes each)
- *   bitmap  65536 bits (8 KiB) for denser chunks
+ *   array   a sorted array of up to 4096 unsigned shorts
+ *   bitmap  65536 bits packed into unsigned long words for denser chunks
  *   run     sorted (start, length - 1) pairs, produced by
  *           ds_roaring_optimize where runs are smaller
  *
@@ -31,7 +31,10 @@
  *
  * A run container is never expanded into a bitmap to take part, and a
  * result that involves one comes in the smallest of the three forms.
- * Memory comes from the ds_context_t.
+ * Combine reserves scratch once, sized for the largest matching pair.
+ * Disjoint high halves need no scratch. Memory comes from the context.
+ * Per-chunk counts must fit size_t. On a 16-bit size_t target, filling
+ * the last free position in a chunk returns DS_ERR_OVERFLOW.
  */
 
 #include <dsa/core/context.h>

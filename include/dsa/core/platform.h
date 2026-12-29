@@ -1,6 +1,7 @@
 #ifndef DS_PLATFORM_H
 #define DS_PLATFORM_H
 
+#include <dsa/core/status.h>
 #include <limits.h>
 #include <stddef.h>
 
@@ -21,6 +22,11 @@
 #ifdef __cplusplus
 extern "C" {
 #endif
+
+/* Validate count unsigned char elements for a format that stores one
+ * octet per element. A null pointer is valid only for an empty span.
+ * DS_ERR_RANGE means a value exceeds 255. No scan on eight-bit hosts. */
+ds_status_t ds_octets_validate(const void *data, size_t count);
 
 unsigned int ds_ulong_value_bits(void);
 unsigned int ds_size_value_bits(void);

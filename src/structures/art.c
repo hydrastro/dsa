@@ -1,3 +1,4 @@
+#include "core/octets.h"
 #include <dsa/structures/art.h>
 #include <stdlib.h>
 #include <string.h>
@@ -134,6 +135,9 @@ static bool art_equal(const art_leaf_t *n, const unsigned char *key,
 
 static art_node_t **art_child(art_inner_t *n, unsigned char edge) {
   unsigned i;
+  if (!DS_IS_OCTET(edge)) {
+    return NULL;
+  }
   switch (n->node.type) {
   case ART_NODE4: {
     art_node4_t *p = (art_node4_t *)(void *)n;
@@ -339,6 +343,9 @@ ds_status_t ds_art_insert_ex(ds_art_t *a, const unsigned char *key, size_t len,
   }
   if (len > (size_t)-1 - sizeof(art_leaf_t)) {
     return DS_ERR_OVERFLOW;
+  }
+  if (!DS_OCTETS_FIT(key, len)) {
+    return DS_ERR_RANGE;
   }
   ref = &a->root;
   for (;;) {
@@ -778,6 +785,9 @@ ds_status_t ds_art_find_ex(ds_art_t *tree, const unsigned char *key,
   art_leaf_t *leaf;
   if (tree == NULL || out == NULL || (length > 0 && key == NULL)) {
     return DS_ERR_NULL;
+  }
+  if (!DS_OCTETS_FIT(key, length)) {
+    return DS_ERR_RANGE;
   }
   leaf = art_search(tree, key, length);
   if (leaf == NULL) {

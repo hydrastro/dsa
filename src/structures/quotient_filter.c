@@ -1,9 +1,10 @@
+#include <dsa/core/platform.h>
 #include <dsa/core/checked.h>
 #include <dsa/structures/quotient_filter.h>
 #include <limits.h>
 #include <string.h>
 
-#define QF_W (sizeof(unsigned long) * CHAR_BIT)
+#define QF_W DS_ULONG_BITS
 #define QF_OCC 1U
 #define QF_CONT 2U
 #define QF_SHIFT 4U
@@ -49,7 +50,7 @@ ds_status_t ds_quotient_filter_init(ds_quotient_filter_t *f, unsigned q,
     return DS_ERR_NULL;
   }
   memset(f, 0, sizeof(*f));
-  if (q == 0 || r == 0 || q + r > QF_W || q >= sizeof(size_t) * CHAR_BIT - 1) {
+  if (q == 0 || r == 0 || q >= QF_W || r > QF_W - q || q >= DS_SIZE_BITS - 1) {
     return DS_ERR_INVALID;
   }
   f->q = q;
@@ -312,8 +313,8 @@ ds_status_t ds_quotient_filter_check(const ds_quotient_filter_t *f) {
   if (f->meta == NULL || f->rem == NULL) {
     return f->count == 0 ? DS_OK : DS_ERR_INVALID;
   }
-  if (f->q == 0 || f->r == 0 || f->q + f->r > QF_W ||
-      f->q >= sizeof(size_t) * CHAR_BIT - 1 || f->slots != (size_t)1 << f->q) {
+  if (f->q == 0 || f->r == 0 || f->q >= QF_W || f->r > QF_W - f->q ||
+      f->q >= DS_SIZE_BITS - 1 || f->slots != (size_t)1 << f->q) {
     return DS_ERR_INVALID;
   }
   for (i = 0; i < f->slots; i++) {

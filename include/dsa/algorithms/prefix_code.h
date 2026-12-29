@@ -25,7 +25,8 @@
  * prefix-free.
  *
  * ds_bit_writer_t / ds_bit_reader_t write and read bits MSB-first in a
- * caller buffer (no allocation; DS_ERR_OVERFLOW when it is full).
+ * caller buffer, one octet per unsigned char. Bit counts must fit size_t.
+ * Buffer sizes count octets. No allocation is needed for bit I/O.
  *
  * ds_huffman_compress / ds_huffman_decompress: static Huffman coding of
  * bytes; the output stores the length (4 bytes), the 256 code lengths (one
@@ -59,9 +60,15 @@ void ds_bit_writer_init(ds_bit_writer_t *w, unsigned char *data,
 ds_status_t ds_bit_writer_put(ds_bit_writer_t *w, unsigned long value,
                               unsigned count);
 size_t ds_bit_writer_bytes(const ds_bit_writer_t *w);
+/* Checked initialization leaves the reader unchanged on error. The void
+ * form sets it to an empty reader if the bit count cannot be represented
+ * or a nonempty buffer is missing. */
+ds_status_t ds_bit_reader_init_ex(ds_bit_reader_t *r,
+                                   const unsigned char *data, size_t bytes);
 void ds_bit_reader_init(ds_bit_reader_t *r, const unsigned char *data,
                         size_t bytes);
-/* DS_NOT_FOUND past the end. */
+/* DS_NOT_FOUND past the end, DS_ERR_RANGE when a touched element exceeds
+ * 255. Both position and output are unchanged on failure. */
 ds_status_t ds_bit_reader_get(ds_bit_reader_t *r, unsigned count,
                               unsigned long *out_value);
 
@@ -94,7 +101,8 @@ ds_status_t ds_alphabetic_codes(const unsigned char *lengths, size_t n,
 typedef enum ds_prefix_code_kind {
   DS_PREFIX_CODE_COMPLETE = 0, /* Kraft sum exactly 1 */
   DS_PREFIX_CODE_INCOMPLETE = 1,
-  DS_PREFIX_CODE_OVERFULL = 2 /* no prefix code has these lengths */
+  DS_PREFIX_CODE_OVERFULL = 2, /* no prefix code has these lengths */
+  DS_PREFIX_CODE_INVALID = 3   /* missing input or a length above 255 */
 } ds_prefix_code_kind_t;
 ds_prefix_code_kind_t ds_prefix_code_check(const unsigned char *lengths,
                                            size_t n);
@@ -119,7 +127,9 @@ void ds_coding_tree_destroy(ds_coding_tree_t *tree);
 ds_status_t ds_coding_tree_decode(const ds_coding_tree_t *tree,
                                   ds_bit_reader_t *reader, size_t *out_symbol);
 
-/* Bound on the compressed size of n bytes. */
+/* The buffer codec accepts octets only. An input element above 255
+ * returns DS_ERR_RANGE before any output is written.
+ * Bound on the compressed size of n octets. */
 size_t ds_huffman_compress_bound(size_t n);
 ds_status_t ds_huffman_compress(const unsigned char *in, size_t n,
                                 unsigned char *out, size_t capacity,

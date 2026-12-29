@@ -1,40 +1,16 @@
+#include "core/word.h"
+#include <dsa/core/checked.h>
 #include <dsa/structures/roaring.h>
 #include <limits.h>
 #include <string.h>
 
-#define RB_W (sizeof(unsigned long) * CHAR_BIT)
-#define RB_WORDS (65536UL / RB_W)
+#define RB_W DS_ULONG_BITS
+#define RB_WORDS (65535UL / RB_W + 1UL)
 #define RB_ARRAY_MAX 4096U
 #define RB_BITMAP_BYTES (RB_WORDS * sizeof(unsigned long))
 #define RB_MAX32 0xFFFFFFFFUL
 
 typedef ds_roaring_container_t rc_t;
-
-static unsigned rb_popcount(unsigned long x) {
-#if defined(__GNUC__)
-  return (unsigned)__builtin_popcountl(x);
-#else
-  unsigned c = 0;
-  while (x != 0) {
-    x &= x - 1;
-    c++;
-  }
-  return c;
-#endif
-}
-
-static unsigned rb_ctz(unsigned long x) {
-#if defined(__GNUC__)
-  return (unsigned)__builtin_ctzl(x);
-#else
-  unsigned c = 0;
-  while ((x & 1UL) == 0) {
-    x >>= 1;
-    c++;
-  }
-  return c;
-#endif
-}
 
 /* ---- bitmap words ---- */
 
@@ -73,10 +49,11 @@ static void bm_range(unsigned long *w, const unsigned long *src, unsigned lo,
   }
 }
 
-static size_t bm_count(const unsigned long *w) {
-  size_t i, n = 0;
+static unsigned long bm_count(const unsigned long *w) {
+  size_t i;
+  unsigned long n = 0;
   for (i = 0; i < RB_WORDS; i++) {
-    n += rb_popcount(w[i]);
+    n += DS_WORD_POPCOUNT(w[i]);
   }
   return n;
 }
@@ -94,7 +71,7 @@ static unsigned long bm_next(const unsigned long *w, unsigned long from,
   x &= ~0UL << (from % RB_W);
   for (;;) {
     if (x != 0) {
-      return (unsigned long)(i * RB_W + rb_ctz(x));
+      return (unsigned long)(i * RB_W + DS_WORD_CTZ(x));
     }
     if (++i == RB_WORDS) {
       return 65536UL;
@@ -107,7 +84,7 @@ static size_t bm_runs(const unsigned long *w) {
   size_t i, n = 0;
   unsigned long carry = 0;
   for (i = 0; i < RB_WORDS; i++) {
-    n += rb_popcount(w[i] & ~((w[i] << 1) | carry));
+    n += DS_WORD_POPCOUNT(w[i] & ~((w[i] << 1) | carry));
     carry = w[i] >> (RB_W - 1);
   }
   return n;
@@ -277,7 +254,11 @@ static bool rc_contains(const rc_t *c, unsigned v) {
 
 /* bytes of the array or bitmap form of a container of card values */
 static size_t rc_plain_bytes(size_t card) {
-  return card <= RB_ARRAY_MAX ? 2 * card : RB_BITMAP_BYTES;
+  return card <= RB_ARRAY_MAX ? sizeof(unsigned short) * card : RB_BITMAP_BYTES;
+}
+
+static unsigned long rc_run_bytes(size_t runs) {
+  return 2UL * runs * sizeof(unsigned short);
 }
 
 /* room for need runs */
@@ -294,6 +275,9 @@ static ds_status_t rc_run_reserve(ds_context_t *ctx, rc_t *c, size_t need) {
   if (cap > 32768) {
     cap = 32768; /* no 16-bit set has more runs */
   }
+  if (cap > (size_t)-1 / sizeof(unsigned short) / 2) {
+    return DS_ERR_OVERFLOW;
+  }
   v = (unsigned short *)ds_context_realloc(ctx, c->values,
                                            2 * cap * sizeof(unsigned short));
   if (v == NULL) {
@@ -307,7 +291,7 @@ static ds_status_t rc_run_reserve(ds_context_t *ctx, rc_t *c, size_t need) {
 /* after a change, keep a run container no larger than its array or
  * bitmap form (best effort: a larger run container is still valid) */
 static void rc_run_tidy(ds_context_t *ctx, rc_t *c) {
-  if (4 * c->count > rc_plain_bytes(c->cardinality)) {
+  if (rc_run_bytes(c->count) > rc_plain_bytes(c->cardinality)) {
     (void)rc_unpack(ctx, c);
   }
 }
@@ -389,6 +373,9 @@ static ds_status_t rc_run_remove(ds_context_t *ctx, rc_t *c, unsigned v) {
 static ds_status_t rc_add(ds_context_t *ctx, rc_t *c, unsigned v) {
   size_t i;
   ds_status_t st;
+  if (c->cardinality == (size_t)-1) {
+    return rc_contains(c, v) ? DS_EXISTS : DS_ERR_OVERFLOW;
+  }
   if (c->kind == DS_ROARING_RUN) {
     return rc_run_add(ctx, c, v);
   }
@@ -469,20 +456,20 @@ static size_t rc_rank(const rc_t *c, unsigned v) {
   size_t i, r = 0, k;
   switch (c->kind) {
   case DS_ROARING_ARRAY:
-    return rb_lower(c->values, c->count, v + 1);
+    return v == 65535U ? c->count : rb_lower(c->values, c->count, v + 1);
   case DS_ROARING_BITMAP:
     for (i = 0; i < v / RB_W; i++) {
-      r += rb_popcount(c->bits[i]);
+      r += DS_WORD_POPCOUNT(c->bits[i]);
     }
     k = v % RB_W;
-    r += rb_popcount(c->bits[i] &
+    r += DS_WORD_POPCOUNT(c->bits[i] &
                      (k == RB_W - 1 ? ~0UL : ((1UL << (k + 1)) - 1UL)));
     return r;
   case DS_ROARING_RUN:
     k = run_upper(c, v);
     for (i = 0; i < k; i++) {
       unsigned e = run_end(c, i);
-      r += (size_t)((e < v ? e : v) - run_start(c, i) + 1);
+      r += (size_t)((e < v ? e : v) - run_start(c, i)) + 1;
     }
     return r;
   }
@@ -496,13 +483,13 @@ static unsigned rc_select(const rc_t *c, size_t k) {
     return (unsigned)c->values[k];
   case DS_ROARING_BITMAP:
     for (i = 0; i < RB_WORDS; i++) {
-      size_t p = rb_popcount(c->bits[i]);
+      size_t p = DS_WORD_POPCOUNT(c->bits[i]);
       if (k < p) {
         unsigned long x = c->bits[i];
         while (k-- > 0) {
           x &= x - 1;
         }
-        return (unsigned)(i * RB_W + rb_ctz(x));
+        return (unsigned)(i * RB_W + DS_WORD_CTZ(x));
       }
       k -= p;
     }
@@ -594,6 +581,9 @@ static ds_status_t dir_reserve(ds_roaring_t *r, size_t need) {
   cap = r->capacity < 4 ? 4 : r->capacity * 2;
   if (cap < need) {
     cap = need;
+  }
+  if (cap > (size_t)-1 / sizeof(rc_t)) {
+    return DS_ERR_OVERFLOW;
   }
   k = (unsigned short *)ds_context_realloc(r->context, r->keys,
                                            cap * sizeof(unsigned short));
@@ -876,10 +866,10 @@ static unsigned long rb_runs_edge(const rb_runs_t *r, size_t *k,
 }
 
 /* a op b over runs, in one sweep over the boundaries of both: the result
- * as runs in out (room for 32768) and its cardinality */
+ * as runs in out (at most a->n + b->n) and its cardinality */
 static size_t rb_runs_op(const rb_runs_t *a, const rb_runs_t *b,
                          ds_roaring_op_t op, unsigned short *out,
-                         size_t *card) {
+                         unsigned long *card) {
   size_t i = 0, j = 0, n = 0;
   unsigned long pos = 0;
   *card = 0;
@@ -897,7 +887,7 @@ static size_t rb_runs_op(const rb_runs_t *a, const rb_runs_t *b,
         out[2 * n + 1] = (unsigned short)(next - 1 - pos);
         n++;
       }
-      *card += (size_t)(next - pos);
+      *card += next - pos;
     }
     pos = next;
   }
@@ -932,7 +922,7 @@ static ds_status_t rc_from_runs(ds_context_t *ctx, rc_t *out,
     return DS_OK;
   }
   out->cardinality = card;
-  if (4 * n < rc_plain_bytes(card)) {
+  if (rc_run_bytes(n) < rc_plain_bytes(card)) {
     out->kind = DS_ROARING_RUN;
     out->values = (unsigned short *)ds_context_alloc(
         ctx, 2 * n * sizeof(unsigned short));
@@ -984,7 +974,7 @@ static ds_status_t rc_best_from_words(ds_context_t *ctx, rc_t *out,
     return DS_OK;
   }
   nr = bm_runs(w);
-  if (4 * nr < rc_plain_bytes(card)) {
+  if (rc_run_bytes(nr) < rc_plain_bytes(card)) {
     unsigned long p = bm_next(w, 0, 1);
     out->values = (unsigned short *)ds_context_alloc(
         ctx, 2 * nr * sizeof(unsigned short));
@@ -1024,14 +1014,16 @@ static size_t rb_array_in_runs(const rc_t *arr, const rc_t *run, bool inside,
   return n;
 }
 
-/* a op b where a or b is a run container; wa is a bitmap of scratch, tmp
- * room for 4096 runs, runbuf room for 32768 */
+/* A bitmap needs one word array. For the sweep, put any converted array
+ * first, then the result runs, in the same scratch allocation. */
 static ds_status_t rb_pair_runs(ds_context_t *ctx, const rc_t *a,
                                 const rc_t *b, ds_roaring_op_t op,
-                                unsigned long *wa, unsigned short *tmp,
-                                unsigned short *runbuf, rc_t *out) {
+                                void *scratch, rc_t *out) {
   rb_runs_t ra, rb;
-  size_t n, card, i;
+  size_t n, i;
+  unsigned long card;
+  unsigned short *tmp = (unsigned short *)scratch;
+  unsigned short *runbuf = tmp;
   const rc_t *run = a->kind == DS_ROARING_RUN ? a : b;
   const rc_t *other = run == a ? b : a;
   memset(out, 0, sizeof(*out));
@@ -1039,6 +1031,7 @@ static ds_status_t rb_pair_runs(ds_context_t *ctx, const rc_t *a,
   if (other->kind == DS_ROARING_BITMAP) {
     /* on a copy of the bitmap, a word range at a time per run */
     bool run_first = run == a;
+    unsigned long *wa = (unsigned long *)scratch;
     if (op == DS_ROARING_AND) {
       memset(wa, 0, RB_BITMAP_BYTES);
     } else if (op == DS_ROARING_ANDNOT && run_first) {
@@ -1068,7 +1061,11 @@ static ds_status_t rb_pair_runs(ds_context_t *ctx, const rc_t *a,
         wa[i] &= ~other->bits[i];
       }
     }
-    return rc_best_from_words(ctx, out, wa, bm_count(wa));
+    card = bm_count(wa);
+    if ((size_t)card != card) {
+      return DS_ERR_OVERFLOW;
+    }
+    return rc_best_from_words(ctx, out, wa, (size_t)card);
   }
   if (other->kind == DS_ROARING_ARRAY &&
       (op == DS_ROARING_AND || (op == DS_ROARING_ANDNOT && other == a))) {
@@ -1089,6 +1086,9 @@ static ds_status_t rb_pair_runs(ds_context_t *ctx, const rc_t *a,
     return DS_OK;
   }
   /* run op run, or an array taken as its runs */
+  if (other->kind == DS_ROARING_ARRAY) {
+    runbuf += 2 * other->count;
+  }
   if (a->kind == DS_ROARING_RUN) {
     ra.v = a->values;
     ra.n = a->count;
@@ -1102,20 +1102,24 @@ static ds_status_t rb_pair_runs(ds_context_t *ctx, const rc_t *a,
     rb_array_runs(b, tmp, &rb);
   }
   n = rb_runs_op(&ra, &rb, op, runbuf, &card);
-  return rc_from_runs(ctx, out, runbuf, n, card);
+  if ((size_t)card != card) {
+    return DS_ERR_OVERFLOW;
+  }
+  return rc_from_runs(ctx, out, runbuf, n, (size_t)card);
 }
 
 static ds_status_t rb_pair(ds_context_t *ctx, const rc_t *a, const rc_t *b,
-                           ds_roaring_op_t op, unsigned long *wa,
-                           unsigned long *wb, unsigned short *tmp,
-                           unsigned short *runbuf, rc_t *out) {
-  size_t i, card = 0;
+                           ds_roaring_op_t op, void *scratch, rc_t *out) {
+  size_t i;
+  unsigned long card = 0;
+  unsigned long *wa, *wb;
   if (a->kind == DS_ROARING_RUN || b->kind == DS_ROARING_RUN) {
-    return rb_pair_runs(ctx, a, b, op, wa, tmp, runbuf, out);
+    return rb_pair_runs(ctx, a, b, op, scratch, out);
   }
   memset(out, 0, sizeof(*out));
   out->kind = DS_ROARING_ARRAY;
   if (a->kind == DS_ROARING_ARRAY && b->kind == DS_ROARING_ARRAY) {
+    unsigned short *tmp = (unsigned short *)scratch;
     size_t n = rb_merge(a, b, op, tmp);
     if (n <= RB_ARRAY_MAX) {
       if (n == 0) {
@@ -1132,7 +1136,21 @@ static ds_status_t rb_pair(ds_context_t *ctx, const rc_t *a, const rc_t *b,
       out->cardinality = n;
       return DS_OK;
     }
+    /* The merge already produced each set bit exactly once. */
+    out->bits = (unsigned long *)ds_context_calloc(ctx, RB_WORDS,
+                                                  sizeof(unsigned long));
+    if (out->bits == NULL) {
+      return DS_ERR_ALLOC;
+    }
+    out->kind = DS_ROARING_BITMAP;
+    out->cardinality = n;
+    for (i = 0; i < n; i++) {
+      out->bits[tmp[i] / RB_W] |= 1UL << (tmp[i] % RB_W);
+    }
+    return DS_OK;
   }
+  wa = (unsigned long *)scratch;
+  wb = wa + RB_WORDS;
   memset(wa, 0, RB_BITMAP_BYTES);
   memset(wb, 0, RB_BITMAP_BYTES);
   rc_expand(a, wa);
@@ -1152,33 +1170,50 @@ static ds_status_t rb_pair(ds_context_t *ctx, const rc_t *a, const rc_t *b,
       wa[i] &= ~wb[i];
       break;
     }
-    card += rb_popcount(wa[i]);
+    card += DS_WORD_POPCOUNT(wa[i]);
   }
   if (card == 0) {
     return DS_OK;
   }
-  return rc_from_words(ctx, out, wa, card);
+  if ((size_t)card != card) {
+    return DS_ERR_OVERFLOW;
+  }
+  return rc_from_words(ctx, out, wa, (size_t)card);
 }
 
-static bool rb_has_runs(const ds_roaring_t *r) {
-  size_t i;
-  for (i = 0; i < r->size; i++) {
-    if (r->containers[i].kind == DS_ROARING_RUN) {
-      return true;
-    }
+/* Only matching high halves need scratch, reused across the merge. A
+ * Boolean operation cannot create a boundary away from an input boundary.
+ * Thus the number of output runs is at most the sum of input run counts,
+ * and never over 32768. Each array value contributes at most one run. */
+static bool rb_pair_bytes(const rc_t *a, const rc_t *b, size_t *bytes) {
+  if (a->kind == DS_ROARING_BITMAP || b->kind == DS_ROARING_BITMAP) {
+    size_t maps = a->kind == DS_ROARING_RUN || b->kind == DS_ROARING_RUN
+                      ? 1 : 2;
+    return ds_size_mul(RB_BITMAP_BYTES, maps, bytes);
   }
-  return false;
+  if (a->kind == DS_ROARING_ARRAY && b->kind == DS_ROARING_ARRAY) {
+    return ds_size_mul(a->count + b->count, sizeof(unsigned short), bytes);
+  }
+  {
+    unsigned long runs = (unsigned long)a->count + b->count;
+    size_t extra = a->kind == DS_ROARING_ARRAY ? a->count : 0;
+    if (b->kind == DS_ROARING_ARRAY) {
+      extra = b->count;
+    }
+    if (runs > 32768UL) {
+      runs = 32768UL;
+    }
+    return ds_size_mul((size_t)runs + extra, 2 * sizeof(unsigned short),
+                       bytes);
+  }
 }
 
 ds_status_t ds_roaring_combine(const ds_roaring_t *a, const ds_roaring_t *b,
                                ds_roaring_op_t op, ds_roaring_t *out,
                                ds_context_t *context) {
   size_t i = 0, j = 0;
-  unsigned long *wa;
-  unsigned short *tmp;
-  unsigned short *runbuf = NULL;
-  size_t work =
-      2 * RB_BITMAP_BYTES + 2 * RB_ARRAY_MAX * sizeof(unsigned short);
+  void *scratch = NULL;
+  size_t work = 0;
   ds_status_t st = DS_OK;
   if (a == NULL || b == NULL || out == NULL) {
     return DS_ERR_NULL;
@@ -1187,17 +1222,30 @@ ds_status_t ds_roaring_combine(const ds_roaring_t *a, const ds_roaring_t *b,
     return DS_ERR_INVALID;
   }
   ds_roaring_init(out, context);
-  if (rb_has_runs(a) || rb_has_runs(b)) {
-    work += 2 * 32768 * sizeof(unsigned short); /* the most runs there are */
+  while (i < a->size && j < b->size) {
+    if (a->keys[i] < b->keys[j]) {
+      i++;
+    } else if (b->keys[j] < a->keys[i]) {
+      j++;
+    } else {
+      size_t bytes;
+      if (!rb_pair_bytes(&a->containers[i], &b->containers[j], &bytes)) {
+        return DS_ERR_OVERFLOW;
+      }
+      if (bytes > work) {
+        work = bytes;
+      }
+      i++;
+      j++;
+    }
   }
-  wa = (unsigned long *)ds_context_alloc(context, work);
-  if (wa == NULL) {
-    return DS_ERR_ALLOC;
+  if (work != 0) {
+    scratch = ds_context_alloc(context, work);
+    if (scratch == NULL) {
+      return DS_ERR_ALLOC;
+    }
   }
-  tmp = (unsigned short *)(void *)(wa + 2 * RB_WORDS);
-  if (work > 2 * RB_BITMAP_BYTES + 2 * RB_ARRAY_MAX * sizeof(unsigned short)) {
-    runbuf = tmp + 2 * RB_ARRAY_MAX;
-  }
+  i = j = 0;
   while (st == DS_OK && (i < a->size || j < b->size)) {
     rc_t c;
     unsigned key;
@@ -1215,8 +1263,8 @@ ds_status_t ds_roaring_combine(const ds_roaring_t *a, const ds_roaring_t *b,
       j++;
     } else {
       key = (unsigned)a->keys[i];
-      st = rb_pair(context, &a->containers[i], &b->containers[j], op, wa,
-                   wa + RB_WORDS, tmp, runbuf, &c);
+      st = rb_pair(context, &a->containers[i], &b->containers[j], op,
+                   scratch, &c);
       keep = c.cardinality > 0;
       i++;
       j++;
@@ -1227,7 +1275,7 @@ ds_status_t ds_roaring_combine(const ds_roaring_t *a, const ds_roaring_t *b,
       st = rb_push(out, key, &c);
     }
   }
-  ds_context_free(context, wa);
+  ds_context_free(context, scratch);
   if (st != DS_OK) {
     ds_roaring_destroy(out);
   }
@@ -1340,9 +1388,8 @@ ds_status_t ds_roaring_optimize(ds_roaring_t *r) {
   for (i = 0; i < r->size; i++) {
     rc_t *c = &r->containers[i];
     size_t nr = rc_runs(c);
-    size_t run_bytes = 4 * nr;
-    size_t plain =
-        c->cardinality <= RB_ARRAY_MAX ? 2 * c->cardinality : RB_BITMAP_BYTES;
+    unsigned long run_bytes = rc_run_bytes(nr);
+    size_t plain = rc_plain_bytes(c->cardinality);
     ds_status_t st = DS_OK;
     if (c->kind != DS_ROARING_RUN && run_bytes < plain) {
       st = rc_to_runs(r->context, c, nr);

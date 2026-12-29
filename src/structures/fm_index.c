@@ -1,25 +1,15 @@
+#include "core/octets.h"
+#include "core/word.h"
+#include <dsa/algorithms/stringology.h>
 #include <dsa/core/checked.h>
 #include <dsa/structures/fm_index.h>
 #include <dsa/structures/wavelet_matrix.h>
 #include <limits.h>
 #include <string.h>
 
-#define FM_W (sizeof(unsigned long) * CHAR_BIT)
+#define FM_W DS_ULONG_BITS
 #define FM_SB 65536UL /* occurrence-table superblock */
 #define FM_B 64UL     /* occurrence-table block */
-
-static unsigned fm_popcount(unsigned long x) {
-#if defined(__GNUC__)
-  return (unsigned)__builtin_popcountl(x);
-#else
-  unsigned c = 0;
-  while (x != 0) {
-    x &= x - 1;
-    c++;
-  }
-  return c;
-#endif
-}
 
 static void *fm_alloc_array(ds_context_t *ctx, size_t count, size_t size) {
   size_t bytes;
@@ -65,7 +55,7 @@ static void fm_bits_finish(ds_fm_bits_t *b) {
     if (w % 8 == 0) {
       b->blocks[w / 8] = acc;
     }
-    acc += fm_popcount(b->words[w]);
+    acc += DS_WORD_POPCOUNT(b->words[w]);
   }
   if (words % 8 == 0) {
     b->blocks[words / 8] = acc;
@@ -76,10 +66,10 @@ static void fm_bits_finish(ds_fm_bits_t *b) {
 static size_t fm_bits_rank1(const ds_fm_bits_t *b, size_t i) {
   size_t w = i / FM_W, j, r = b->blocks[w / 8];
   for (j = (w / 8) * 8; j < w; j++) {
-    r += fm_popcount(b->words[j]);
+    r += DS_WORD_POPCOUNT(b->words[j]);
   }
   if (i % FM_W != 0) {
-    r += fm_popcount(b->words[w] & ((1UL << (i % FM_W)) - 1UL));
+    r += DS_WORD_POPCOUNT(b->words[w] & ((1UL << (i % FM_W)) - 1UL));
   }
   return r;
 }
@@ -396,82 +386,6 @@ static const ds_fm_occ_ops_t fm_occ_rrr_ops = {"wavelet matrix over RRR",
 
 const ds_fm_occ_ops_t *ds_fm_occ_wavelet_rrr(void) { return &fm_occ_rrr_ops; }
 
-/* ---- default suffix array: prefix doubling with radix sort ---- */
-
-static ds_status_t fm_sa_doubling(const unsigned char *s, size_t n, size_t *sa,
-                                  ds_context_t *ctx) {
-  size_t *rank, *tmp, *sa2, *cnt, i, k, m, p;
-  if (n == 0) {
-    return DS_OK;
-  }
-  m = n > 256 ? n + 1 : 257;
-  rank = (size_t *)fm_alloc_array(ctx, n, sizeof(size_t));
-  tmp = (size_t *)fm_alloc_array(ctx, n, sizeof(size_t));
-  sa2 = (size_t *)fm_alloc_array(ctx, n, sizeof(size_t));
-  cnt = (size_t *)fm_alloc_array(ctx, m, sizeof(size_t));
-  if (rank == NULL || tmp == NULL || sa2 == NULL || cnt == NULL) {
-    ds_context_free(ctx, rank);
-    ds_context_free(ctx, tmp);
-    ds_context_free(ctx, sa2);
-    ds_context_free(ctx, cnt);
-    return DS_ERR_ALLOC;
-  }
-  /* ranks start at 1 so that "past the end" (0) sorts first */
-  memset(cnt, 0, m * sizeof(size_t));
-  for (i = 0; i < n; i++) {
-    rank[i] = (size_t)s[i] + 1;
-    cnt[rank[i]]++;
-  }
-  for (i = 1; i < m; i++) {
-    cnt[i] += cnt[i - 1];
-  }
-  for (i = n; i-- > 0;) {
-    sa[--cnt[rank[i]]] = i;
-  }
-  for (k = 1;; k *= 2) {
-    size_t top;
-    p = 0;
-    for (i = n - (k < n ? k : n); i < n; i++) {
-      sa2[p++] = i;
-    }
-    for (i = 0; i < n; i++) {
-      if (sa[i] >= k) {
-        sa2[p++] = sa[i] - k;
-      }
-    }
-    memset(cnt, 0, m * sizeof(size_t));
-    for (i = 0; i < n; i++) {
-      cnt[rank[i]]++;
-    }
-    for (i = 1; i < m; i++) {
-      cnt[i] += cnt[i - 1];
-    }
-    for (i = n; i-- > 0;) {
-      sa[--cnt[rank[sa2[i]]]] = sa2[i];
-    }
-    tmp[sa[0]] = 1;
-    top = 1;
-    for (i = 1; i < n; i++) {
-      size_t a = sa[i - 1], b = sa[i];
-      size_t ra = a + k < n ? rank[a + k] : 0;
-      size_t rb = b + k < n ? rank[b + k] : 0;
-      if (rank[a] != rank[b] || ra != rb) {
-        top++;
-      }
-      tmp[b] = top;
-    }
-    memcpy(rank, tmp, n * sizeof(size_t));
-    if (top == n || k >= n) {
-      break;
-    }
-  }
-  ds_context_free(ctx, rank);
-  ds_context_free(ctx, tmp);
-  ds_context_free(ctx, sa2);
-  ds_context_free(ctx, cnt);
-  return DS_OK;
-}
-
 /* ---- index ---- */
 
 void ds_fm_config_init(ds_fm_config_t *config) {
@@ -524,9 +438,13 @@ ds_status_t ds_fm_index_build(ds_fm_index_t *fm, const unsigned char *text,
   fm->sa_sample = config->sa_sample != 0 ? config->sa_sample : 32;
   fm->isa_sample =
       config->isa_sample != 0 ? config->isa_sample : fm->sa_sample;
-  builder = config->sa_builder != NULL ? config->sa_builder : fm_sa_doubling;
-  if (!ds_size_add(n, 1, &rows)) {
+  builder = config->sa_builder != NULL ? config->sa_builder : ds_suffix_array;
+  if (!ds_size_add(n, 1, &rows) || rows > (size_t)-1 / sizeof(size_t) ||
+      rows > (size_t)-1 / sizeof(unsigned short)) {
     return DS_ERR_OVERFLOW;
+  }
+  if (!DS_OCTETS_FIT(text, n)) {
+    return DS_ERR_RANGE;
   }
   fm->n = n;
   /* alphabet: used bytes get symbols 1.., the marker 0 */
@@ -555,6 +473,10 @@ ds_status_t ds_fm_index_build(ds_fm_index_t *fm, const unsigned char *text,
   }
   memset(counts, 0, sizeof(counts));
   for (i = 0; i < rows; i++) {
+    if (i != 0 && sa[i] >= n) {
+      st = DS_ERR_INVALID;
+      goto fail;
+    }
     if (sa[i] == 0) {
       bwt[i] = 0;
       fm->primary = i;
@@ -612,7 +534,7 @@ fail:
 
 bool ds_fm_index_backward_step(const ds_fm_index_t *fm, unsigned char c,
                                size_t *sp, size_t *ep) {
-  unsigned s = fm->map[c];
+  unsigned s = DS_IS_OCTET(c) ? fm->map[c] : 0;
   if (s == 0) {
     *ep = *sp;
     return false;
@@ -657,8 +579,11 @@ ds_status_t ds_fm_index_locate(const ds_fm_index_t *fm, const unsigned char *p,
                                size_t m, size_t *out, size_t capacity,
                                size_t *out_total) {
   size_t sp, ep, i, total;
-  if (fm == NULL || (out == NULL && capacity > 0)) {
+  if (fm == NULL || (p == NULL && m > 0) || (out == NULL && capacity > 0)) {
     return DS_ERR_NULL;
+  }
+  if (!DS_OCTETS_FIT(p, m)) {
+    return DS_ERR_RANGE;
   }
   total = ds_fm_index_count(fm, p, m, &sp, &ep);
   for (i = 0; i < total && i < capacity; i++) {

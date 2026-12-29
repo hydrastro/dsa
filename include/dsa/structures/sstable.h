@@ -5,6 +5,10 @@
  * SSTables (sorted string tables): immutable dictionaries of byte-string
  * keys and values, the files of log-structured merge (LSM) trees.
  *
+ * Each key, value and image element is an octet in one unsigned char.
+ * Checked operations reject input above 255 with DS_ERR_RANGE. Non-octets
+ * in stored images or returned by a reader are invalid format data.
+ *
  * Layout (all integers little-endian, lengths as LEB128 varints):
  *   data blocks   key/value entries in key order, each key stored as the
  *                 length it shares with the previous key plus the rest
@@ -241,8 +245,9 @@ typedef struct ds_sstable {
   struct ds_sstable_reader *reader; /* owned callback-reader state, or NULL */
 } ds_sstable_t;
 
-/* The table checksum uses ds_crc32c from <dsa/algorithms/hash.h>.
- * Start with zero and pass each result to the next call. */
+/* CRC-32C over octets. Start with zero and pass each result to the
+ * next call. Invalid input returns zero. Use ds_crc32c_octets to
+ * distinguish a validation error from a checksum of zero. */
 unsigned long ds_sstable_crc32c(unsigned long crc, const void *p, size_t n);
 
 /* Checks the footer, checksum and region layout (bytewise order); the

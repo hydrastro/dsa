@@ -1,3 +1,4 @@
+#include "core/octets.h"
 #include <dsa/structures/suffix_tree.h>
 #include <limits.h>
 #include <string.h>
@@ -17,7 +18,7 @@ static void *st_alloc(ds_context_t *ctx, size_t count, size_t size) {
 
 static size_t st_hash(size_t node, size_t sym, size_t mask) {
   size_t k = node * 1000003u + sym;
-  k ^= k >> 16;
+  k ^= (unsigned long)k >> 16;
   k *= 2654435761UL;
   k ^= k >> 13;
   return k & mask;
@@ -75,7 +76,7 @@ void ds_suffix_tree_destroy(ds_suffix_tree_t *t) {
 /* Ukkonen over t->text. */
 static ds_status_t st_ukkonen(ds_suffix_tree_t *t) {
   size_t n = t->length;
-  size_t cap = 2 * n + 2;
+  size_t cap;
   size_t hs = 1;
   size_t pos;
   size_t active_node = 0;
@@ -88,7 +89,14 @@ static ds_status_t st_ukkonen(ds_suffix_tree_t *t) {
   size_t split;
   size_t leaf;
   size_t i;
+  if (n >= (size_t)-1 / sizeof(size_t) / 8) {
+    return DS_ERR_OVERFLOW;
+  }
+  cap = 2 * (n + 1);
   while (hs < 2 * cap) {
+    if (hs > (size_t)-1 / sizeof(size_t) / 6) {
+      return DS_ERR_OVERFLOW;
+    }
     hs *= 2;
   }
   t->start = (size_t *)st_alloc(t->context, 4 * cap, sizeof(size_t));
@@ -186,11 +194,14 @@ ds_status_t ds_suffix_tree_build_multi(ds_suffix_tree_t *t,
   }
   memset(t, 0, sizeof(*t));
   t->context = context != NULL ? context : ds_default_context();
+  if (count >= (size_t)-1 / sizeof(size_t) / 8) {
+    return DS_ERR_OVERFLOW;
+  }
   for (i = 0; i < count; i++) {
     if (strs[i] == NULL && lens[i] > 0) {
       return DS_ERR_NULL;
     }
-    if (lens[i] > ((size_t)-1) / 4 - total - 1) {
+    if (lens[i] >= (size_t)-1 / sizeof(size_t) / 8 - total - 1) {
       return DS_ERR_OVERFLOW;
     }
     total += lens[i] + 1;
@@ -204,6 +215,12 @@ ds_status_t ds_suffix_tree_build_multi(ds_suffix_tree_t *t,
   for (i = 0; i < count; i++) {
     t->string_start[i] = k;
     for (j = 0; j < lens[i]; j++) {
+#if !DS_NATIVE_OCTETS
+      if (strs[i][j] > (size_t)-1 - count) {
+        ds_suffix_tree_destroy(t);
+        return DS_ERR_OVERFLOW;
+      }
+#endif
       t->text[k++] = count + strs[i][j];
     }
     t->text[k++] = i;
@@ -285,12 +302,17 @@ static size_t st_match(const ds_suffix_tree_t *t, const unsigned char *p,
   size_t i = 0;
   size_t k;
   while (i < m) {
+#if !DS_NATIVE_OCTETS
+    if (p[i] > (size_t)-1 - t->strings) {
+      return ST_NONE;
+    }
+#endif
     node = st_child(t, node, t->strings + p[i]);
     if (node == ST_NONE) {
       return ST_NONE;
     }
     for (k = t->start[node]; k <= t->end[node] && i < m; k++, i++) {
-      if (t->text[k] != t->strings + p[i]) {
+      if (t->text[k] < t->strings || t->text[k] - t->strings != p[i]) {
         return ST_NONE;
       }
     }
@@ -491,7 +513,7 @@ ds_status_t ds_suffix_tree_longest_common(ds_suffix_tree_t *t,
   size_t node;
   size_t i;
   size_t s;
-  size_t bitsz = sizeof(unsigned long) * CHAR_BIT;
+  size_t bitsz = DS_ULONG_BITS;
   int all;
   ds_status_t st;
   if (t == NULL || out_length == NULL) {
@@ -607,6 +629,12 @@ ds_status_t ds_bwt(const unsigned char *s, size_t n, unsigned char *out,
   if ((s == NULL && n > 0) || out_primary == NULL || (out == NULL && n > 0)) {
     return DS_ERR_NULL;
   }
+  if (n >= (size_t)-1 / sizeof(size_t) / 8 - 1) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (!DS_OCTETS_FIT(s, n)) {
+    return DS_ERR_RANGE;
+  }
   st = ds_suffix_tree_build(&t, s, n, context);
   if (st != DS_OK) {
     return st;
@@ -649,10 +677,16 @@ ds_status_t ds_inverse_bwt(const unsigned char *bwt, size_t n, size_t primary,
     return DS_ERR_NULL;
   }
   if (primary > n || (n > 0 && primary == 0)) {
-    return n == 0 && primary == 0 ? DS_OK : DS_ERR_INVALID;
+    return DS_ERR_INVALID;
   }
   if (n == 0) {
     return DS_OK;
+  }
+  if (n >= (size_t)-1 / sizeof(size_t)) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (!DS_OCTETS_FIT(bwt, n)) {
+    return DS_ERR_RANGE;
   }
   rank = (size_t *)st_alloc(context, n + 1, sizeof(size_t));
   if (rank == NULL) {

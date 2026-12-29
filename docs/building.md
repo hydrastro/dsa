@@ -22,11 +22,11 @@ with `BUILD_DIR=build/debug`; use the same setting for each command in that buil
 
 ## Byte width and checksums
 
-The full build requires `CHAR_BIT == 8`. SSTable, LSM and WAL files use
-octet offsets. Their implementation files reject other byte widths at
-compile time. The AMQ image API returns `DS_ERR_UNSUPPORTED` on those
-targets. Public headers remain usable independently. See the [native
-byte and octet rules](contracts.md#native-bytes-and-octets).
+The full library targets eight-bit bytes. On a wider machine, select modules
+whose [native byte and octet rules](contracts.md#native-bytes-and-octets)
+fit your target. The memory allocator counts C bytes. For a protocol field
+such as a packet identifier, supply one value in 0 through 255 per element
+to the checked octet functions. See [the packet example](../examples/octet_keys.c).
 
 The CRC-32C implementation can also be compiled on its own. For a small
 target, this builds a table-free version without CPU dispatch.
@@ -39,8 +39,9 @@ cc -std=c89 -pedantic-errors -Os -DDS_CRC32C_SMALL -Iinclude \
 With eight-bit bytes the default build uses slicing by eight and can use
 SSE4.2 at runtime on supported x86-64 compilers with a 64-bit unsigned
 long. `DS_CRC32C_PORTABLE` disables the instruction path but keeps the
-tables. Wider bytes use the bitwise implementation. These switches
-affect the library build. Use a fresh `BUILD_DIR` when changing them.
+tables. For the distinct IEEE CRC-32 in `hash.c`, define `DS_CRC32_SMALL`
+to omit its lookup table. Both CRCs use bitwise updates on wider machines.
+Use a fresh `BUILD_DIR` when changing these compiler flags.
 
 ## Building just the succinct structures
 

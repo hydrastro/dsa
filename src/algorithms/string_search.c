@@ -1,3 +1,6 @@
+#include "core/octets.h"
+#include "core/pattern_masks.h"
+#include <dsa/core/checked.h>
 #include <dsa/algorithms/string_search.h>
 #include <dsa/structures/suffix_automaton.h>
 #include <limits.h>
@@ -14,7 +17,7 @@ typedef struct ss {
   void *user;
   size_t count;
   bool stop;
-  bool failed; /* scratch allocation failed: the result is incomplete */
+  ds_status_t error;
   ds_context_t *ctx;
 } ss_t;
 
@@ -36,17 +39,30 @@ static void *ss_alloc(ss_t *s, size_t count, size_t size) {
     count = 1;
   }
   if (count > ((size_t)-1) / size) {
-    s->failed = true;
+    s->error = DS_ERR_OVERFLOW;
     return NULL;
   }
   {
     void *p = ds_context_alloc(s->ctx, count * size);
-    if (p == NULL) {
-      s->failed = true;
+    if (p == NULL && s->error == DS_OK) {
+      s->error = DS_ERR_ALLOC;
     }
     return p;
   }
 }
+
+static ss_i *ss_scratch(ss_t *s, size_t n, size_t scale, size_t extra) {
+  size_t count;
+  if (!ds_size_mul_add(n, scale, extra, &count)) {
+    s->error = DS_ERR_OVERFLOW;
+    return NULL;
+  }
+  return (ss_i *)ss_alloc(s, count, sizeof(ss_i));
+}
+
+/* Collisions shorten shifts. Full comparisons decide whether to match. */
+#define SS_SLOT(c) ((unsigned int)(c) & 255U)
+#define SS_PAIR(a, b) ((size_t)SS_SLOT(a) * 256U + SS_SLOT(b))
 
 /* ---- shared tables -------------------------------------------------------
  */
@@ -58,7 +74,7 @@ static void ss_bm_bc(const ss_t *s, ss_i *bc) {
     bc[i] = s->m;
   }
   for (i = 0; i < s->m - 1; i++) {
-    bc[s->x[i]] = s->m - 1 - i;
+    bc[SS_SLOT(s->x[i])] = s->m - 1 - i;
   }
 }
 
@@ -182,7 +198,7 @@ static void ss_boyer_moore(ss_t *s) {
       ss_report(s, j);
       j += gs[0];
     } else {
-      j += ss_max(gs[i], bc[s->y[i + j]] - s->m + 1 + i);
+      j += ss_max(gs[i], bc[SS_SLOT(s->y[i + j])] - s->m + 1 + i);
     }
   }
   ds_context_free(s->ctx, gs);
@@ -199,7 +215,7 @@ static void ss_horspool(ss_t *s) {
     if (c == last && memcmp(s->x, s->y + j, (size_t)(s->m - 1)) == 0) {
       ss_report(s, j);
     }
-    j += bc[c];
+    j += bc[SS_SLOT(c)];
   }
 }
 
@@ -217,7 +233,7 @@ static void ss_raita(ss_t *s) {
         memcmp(s->x + 1, s->y + j + 1, (size_t)(m > 2 ? m - 2 : 0)) == 0) {
       ss_report(s, j);
     }
-    j += bc[c];
+    j += bc[SS_SLOT(c)];
   }
 }
 
@@ -229,7 +245,7 @@ static void ss_qs_bc(const ss_t *s, ss_i *qs) {
     qs[i] = s->m + 1;
   }
   for (i = 0; i < s->m; i++) {
-    qs[s->x[i]] = s->m - i;
+    qs[SS_SLOT(s->x[i])] = s->m - i;
   }
 }
 
@@ -244,7 +260,7 @@ static void ss_quick_search(ss_t *s) {
     if (j + s->m >= s->n) {
       break;
     }
-    j += qs[s->y[j + s->m]];
+    j += qs[SS_SLOT(s->y[j + s->m])];
   }
 }
 
@@ -261,7 +277,7 @@ static void ss_smith(ss_t *s) {
     if (j + s->m >= s->n) {
       break;
     }
-    j += ss_max(bc[s->y[j + s->m - 1]], qs[s->y[j + s->m]]);
+    j += ss_max(bc[SS_SLOT(s->y[j + s->m - 1])], qs[SS_SLOT(s->y[j + s->m])]);
   }
 }
 
@@ -278,7 +294,7 @@ static void ss_zhu_takaoka(ss_t *s) {
     ss_brute(s);
     return;
   }
-  zt = (ss_i *)ss_alloc(s, 65536, sizeof(ss_i));
+  zt = ss_scratch(s, 256, 256, 0);
   gs = (ss_i *)ss_alloc(s, (size_t)m, sizeof(ss_i));
   suff = (ss_i *)ss_alloc(s, (size_t)m, sizeof(ss_i));
   if (zt == NULL || gs == NULL || suff == NULL) {
@@ -289,14 +305,14 @@ static void ss_zhu_takaoka(ss_t *s) {
   }
   for (a = 0; a < 256; a++) {
     for (b = 0; b < 256; b++) {
-      zt[a * 256 + b] = m;
+      zt[SS_PAIR(a, b)] = m;
     }
   }
   for (a = 0; a < 256; a++) {
-    zt[a * 256 + s->x[0]] = m - 1;
+    zt[SS_PAIR(a, s->x[0])] = m - 1;
   }
   for (i = 1; i < m - 1; i++) {
-    zt[s->x[i - 1] * 256 + s->x[i]] = m - 1 - i;
+    zt[SS_PAIR(s->x[i - 1], s->x[i])] = m - 1 - i;
   }
   ss_bm_gs(s, gs, suff);
   while (j <= s->n - m && !s->stop) {
@@ -308,7 +324,7 @@ static void ss_zhu_takaoka(ss_t *s) {
       ss_report(s, j);
       j += gs[0];
     } else {
-      j += ss_max(gs[i], zt[s->y[j + m - 2] * 256 + s->y[j + m - 1]]);
+      j += ss_max(gs[i], zt[SS_PAIR(s->y[j + m - 2], s->y[j + m - 1])]);
     }
   }
   ds_context_free(s->ctx, zt);
@@ -350,7 +366,7 @@ static void ss_turbo_bm(ss_t *s) {
     } else {
       v = m - 1 - i;
       turbo = u - v;
-      bcs = bc[s->y[i + j]] - m + 1 + i;
+      bcs = bc[SS_SLOT(s->y[i + j])] - m + 1 + i;
       shift = ss_max(turbo, bcs);
       shift = ss_max(shift, gs[i]);
       if (shift == gs[i]) {
@@ -418,7 +434,7 @@ static void ss_apostolico_giancarlo(ss_t *s) {
       shift = gs[0];
     } else {
       skip[m - 1] = m - 1 - i;
-      shift = ss_max(gs[i], bc[s->y[i + j]] - m + 1 + i);
+      shift = ss_max(gs[i], bc[SS_SLOT(s->y[i + j])] - m + 1 + i);
     }
     j += shift;
     if (shift < m) { /* slide the skip table along with the window */
@@ -604,24 +620,18 @@ static void ss_two_way(ss_t *s) {
 }
 
 static void ss_shift_or(ss_t *s) {
-  unsigned long mask[256];
+  ds_pattern_masks_t mask;
   unsigned long state = ~0UL;
   unsigned long lim;
-  ss_i i;
   ss_i j;
-  if ((size_t)s->m > CHAR_BIT * sizeof(unsigned long)) {
+  if ((size_t)s->m > DS_ULONG_BITS) {
     ss_morris_pratt(s);
     return;
   }
-  for (i = 0; i < 256; i++) {
-    mask[i] = ~0UL;
-  }
-  for (i = 0; i < s->m; i++) {
-    mask[s->x[i]] &= ~(1UL << i);
-  }
+  pattern_masks_init(&mask, s->x, (size_t)s->m);
   lim = 1UL << (s->m - 1);
   for (j = 0; j < s->n && !s->stop; j++) {
-    state = (state << 1) | mask[s->y[j]];
+    state = (state << 1) | ~pattern_mask(&mask, s->y[j]);
     if ((state & lim) == 0) {
       ss_report(s, j - s->m + 1);
     }
@@ -637,6 +647,7 @@ static void ss_dfa(ss_t *s) {
   ss_i j;
   unsigned int c;
   if ((size_t)m + 1 > ((size_t)-1) / 256 / sizeof(size_t)) {
+    s->error = DS_ERR_OVERFLOW;
     return;
   }
   delta = (size_t *)ss_alloc(s, ((size_t)m + 1) * 256, sizeof(size_t));
@@ -756,8 +767,8 @@ static void ss_skip_q(ss_t *s, ss_i q) {
 
 static void ss_alpha_skip(ss_t *s) {
   ss_i q = 1;
-  ss_i span = 256;
-  while (span < s->m && q < 3) {
+  unsigned long span = 256;
+  while (span < (size_t)s->m && q < 3) {
     span *= 256;
     q++;
   }
@@ -781,7 +792,7 @@ static ss_i ss_kmpskip_attempt(const ss_t *s, ss_i start, ss_i wall) {
 }
 
 static void ss_kmp_skip(ss_t *s) {
-  ss_i *kmp = (ss_i *)ss_alloc(s, (size_t)(4 * s->m + 4), sizeof(ss_i));
+  ss_i *kmp = ss_scratch(s, (size_t)s->m, 4, 4);
   ss_i *mp;
   ss_i *list;
   ss_i z[256];
@@ -956,7 +967,7 @@ static ss_i ss_colussi_pre(ss_t *s, ss_i *h, ss_i *next, ss_i *shift,
 }
 
 static void ss_colussi_or_gg(ss_t *s, bool galil_giancarlo) {
-  ss_i *h = (ss_i *)ss_alloc(s, (size_t)(7 * s->m + 16), sizeof(ss_i));
+  ss_i *h = ss_scratch(s, (size_t)s->m, 7, 16);
   ss_i *next;
   ss_i *shift;
   ss_i i;
@@ -1060,12 +1071,11 @@ static void ss_reverse_colussi(ss_t *s) {
   ss_i t;
   ss_i j;
   ss_i sh;
-  bc =
-      (ss_i *)ss_alloc(s, (size_t)(256 * (m + 1) + 8 * (m + 2)), sizeof(ss_i));
+  bc = ss_scratch(s, (size_t)m, 264, 272);
   if (bc == NULL) {
     return;
   }
-  gs = bc + 256 * (m + 1);
+  gs = bc + 256 * ((size_t)m + 1);
   h = gs + m + 2;
   hmin = h + m + 2;
   kmin = hmin + 2 * (m + 2);
@@ -1093,7 +1103,7 @@ static void ss_reverse_colussi(ss_t *s) {
       while (i - jj > t) {
         i = link[i + 1];
       }
-      bc[a * (m + 1) + t] = m - i - 1;
+      bc[(size_t)a * ((size_t)m + 1) + (size_t)t] = m - i - 1;
     }
   }
   k = 1;
@@ -1146,7 +1156,7 @@ static void ss_reverse_colussi(ss_t *s) {
   sh = m;
   while (j <= n - m && !s->stop) {
     while (j <= n - m && x[m - 1] != y[j + m - 1]) {
-      sh = bc[y[j + m - 1] * (m + 1) + sh];
+      sh = bc[(size_t)y[j + m - 1] * ((size_t)m + 1) + (size_t)sh];
       j += sh;
     }
     if (j > n - m) {
@@ -1349,8 +1359,8 @@ static void ss_ordered_search(ss_t *s, const ss_i *key) {
       ss_report(s, j);
     }
     sh = gs[i];
-    if (j + m < n && qs[y[j + m]] > sh) {
-      sh = qs[y[j + m]];
+    if (j + m < n && qs[SS_SLOT(y[j + m])] > sh) {
+      sh = qs[SS_SLOT(y[j + m])];
     }
     j += sh;
   }
@@ -1386,10 +1396,10 @@ static void ss_optimal_mismatch(ss_t *s) {
     freq[i] = 0;
   }
   for (i = 0; i < s->n; i++) {
-    freq[s->y[i]]++;
+    freq[SS_SLOT(s->y[i])]++;
   }
   for (i = 0; i < s->m; i++) {
-    key[i] = -freq[s->x[i]];
+    key[i] = -freq[SS_SLOT(s->x[i])];
   }
   ss_ordered_search(s, key);
   ds_context_free(s->ctx, key);
@@ -1405,21 +1415,21 @@ typedef struct ss_rf {
 static int ss_rf_init(ss_t *s, ss_rf_t *rf) {
   ss_i i;
   size_t u;
-  if (ds_suffix_automaton_init(&rf->sa, s->ctx) != DS_OK) {
-    s->failed = true;
+  s->error = ds_suffix_automaton_init(&rf->sa, s->ctx);
+  if (s->error != DS_OK) {
     return 0;
   }
   for (i = s->m; i-- > 0;) {
-    if (ds_suffix_automaton_extend(&rf->sa, s->x[i]) != DS_OK) {
+    s->error = ds_suffix_automaton_extend(&rf->sa, s->x[i]);
+    if (s->error != DS_OK) {
       ds_suffix_automaton_destroy(&rf->sa);
-      s->failed = true;
       return 0;
     }
   }
   rf->terminal = (unsigned char *)ds_context_calloc(s->ctx, rf->sa.states, 1);
   if (rf->terminal == NULL) {
     ds_suffix_automaton_destroy(&rf->sa);
-    s->failed = true;
+    s->error = DS_ERR_ALLOC;
     return 0;
   }
   for (u = rf->sa.last; u != (size_t)-1; u = rf->sa.link[u]) {
@@ -1686,8 +1696,16 @@ ds_status_t ds_string_search(ds_string_search_algorithm_t algorithm,
   s.user = user;
   s.count = 0;
   s.stop = false;
-  s.failed = false;
+  s.error = DS_OK;
   s.ctx = context;
+#if !DS_NATIVE_OCTETS
+  /* These automata require distinct alphabet columns, unlike skip hints. */
+  if ((algorithm == DS_SEARCH_DFA || algorithm == DS_SEARCH_KMP_SKIP ||
+       algorithm == DS_SEARCH_REVERSE_COLUSSI) &&
+      (!DS_OCTETS_FIT(pattern, m) || !DS_OCTETS_FIT(text, n))) {
+    algorithm = DS_SEARCH_TWO_WAY;
+  }
+#endif
   switch (algorithm) {
   case DS_SEARCH_BRUTE_FORCE:
     ss_brute(&s);
@@ -1777,7 +1795,10 @@ ds_status_t ds_string_search(ds_string_search_algorithm_t algorithm,
   if (out_count != NULL) {
     *out_count = s.count;
   }
-  if (s.failed) {
+  if (s.error != DS_OK && s.error != DS_ERR_ALLOC) {
+    return s.error;
+  }
+  if (s.error == DS_ERR_ALLOC) {
     return DS_CONTEXT_ERROR(context, DS_ERR_ALLOC,
                             "ds.string_search/scratch_alloc", "string_search",
                             "scratch allocation failed: matches incomplete");
@@ -1823,8 +1844,8 @@ typedef struct cw {
   size_t *queue;
   size_t *first_child;
   size_t *sibling;
-  size_t *label;
-  size_t *hkey; /* node * 256 + byte + 1, 0 empty */
+  unsigned char *label;
+  size_t *hkey; /* parent + 1, zero for an unused slot */
   size_t *hval;
   size_t hmask;
   size_t *pat_next;
@@ -1832,24 +1853,24 @@ typedef struct cw {
 
 #define CW_NONE ((size_t)-1)
 
-static size_t cw_slot(const cw_t *t, size_t key) {
-  size_t h = (key * (size_t)2654435761u) & t->hmask;
-  while (t->hkey[h] != 0 && t->hkey[h] != key) {
+static size_t cw_slot(const cw_t *t, size_t parent, unsigned char c) {
+  size_t h = (size_t)(parent * 2654435761UL + c) & t->hmask;
+  while (t->hkey[h] != 0 &&
+         (t->hkey[h] != parent + 1 || t->label[t->hval[h]] != c)) {
     h = (h + 1) & t->hmask;
   }
   return h;
 }
 
 static size_t cw_child(const cw_t *t, size_t v, unsigned char c) {
-  size_t h = cw_slot(t, v * 256 + c + 1);
+  size_t h = cw_slot(t, v, c);
   return t->hkey[h] == 0 ? CW_NONE : t->hval[h];
 }
 
-size_t ds_commentz_walter_search(const unsigned char *text, size_t n,
-                                 const unsigned char *const *patterns,
-                                 const size_t *lengths, size_t count,
-                                 ds_multi_match_func_t on_match, void *user,
-                                 ds_context_t *context) {
+ds_status_t ds_commentz_walter_search_ex(
+    const unsigned char *text, size_t n, const unsigned char *const *patterns,
+    const size_t *lengths, size_t count, ds_multi_match_func_t on_match,
+    void *user, size_t *out_count, ds_context_t *context) {
   cw_t t;
   size_t total = 1;
   size_t wmin = CW_NONE;
@@ -1869,31 +1890,51 @@ size_t ds_commentz_walter_search(const unsigned char *text, size_t n,
   size_t sh;
   size_t found = 0;
   size_t c;
-  if (text == NULL || patterns == NULL || lengths == NULL) {
-    return 0;
+  size_t bytes;
+  ds_status_t st = DS_OK;
+  if (out_count != NULL) {
+    *out_count = 0;
+  }
+  if ((text == NULL && n != 0) ||
+      (count != 0 && (patterns == NULL || lengths == NULL))) {
+    return DS_ERR_NULL;
+  }
+  if (!ds_size_mul(count, sizeof(size_t), &bytes) ||
+      !ds_size_mul(count, sizeof(*patterns), &bytes)) {
+    return DS_ERR_OVERFLOW;
   }
   for (p = 0; p < count; p++) {
-    if (lengths[p] == 0 || patterns[p] == NULL) {
+    if (lengths[p] == 0) {
       continue;
     }
-    if (lengths[p] > ((size_t)-1) / 1024 - total) {
-      return 0;
+    if (patterns[p] == NULL) {
+      return DS_ERR_NULL;
     }
-    total += lengths[p];
+    if (!ds_size_add(total, lengths[p], &total)) {
+      return DS_ERR_OVERFLOW;
+    }
     if (lengths[p] < wmin) {
       wmin = lengths[p];
     }
   }
   if (wmin == CW_NONE || wmin > n) {
-    return 0;
+    return DS_OK;
   }
-  while (hsize < 2 * total) {
+  while (hsize / 2 < total) {
+    if (hsize > (size_t)-1 / 2) {
+      return DS_ERR_OVERFLOW;
+    }
     hsize *= 2;
   }
-  words = 9 * total + 2 * hsize + count;
-  block = (size_t *)ds_context_alloc(context, words * sizeof(size_t));
+  /* Eight node arrays, two hash arrays, pattern chains and edge labels. */
+  if (!ds_size_mul_add(total, 8, count, &words) ||
+      !ds_size_mul_add(hsize, 2, words, &words) ||
+      !ds_size_mul_add(words, sizeof(size_t), total, &bytes)) {
+    return DS_ERR_OVERFLOW;
+  }
+  block = (size_t *)ds_context_alloc(context, bytes);
   if (block == NULL) {
-    return 0;
+    return DS_ERR_ALLOC;
   }
   t.depth = block;
   t.fail = t.depth + total;
@@ -1903,10 +1944,10 @@ size_t ds_commentz_walter_search(const unsigned char *text, size_t n,
   t.queue = t.shift2 + total;
   t.first_child = t.queue + total;
   t.sibling = t.first_child + total;
-  t.label = t.sibling + total;
-  t.hkey = t.label + total;
+  t.hkey = t.sibling + total;
   t.hval = t.hkey + hsize;
   t.pat_next = t.hval + hsize;
+  t.label = (unsigned char *)(block + words);
   t.hmask = hsize - 1;
   for (k = 0; k < hsize; k++) {
     t.hkey[k] = 0;
@@ -1925,18 +1966,19 @@ size_t ds_commentz_walter_search(const unsigned char *text, size_t n,
     }
     v = 0;
     for (k = lengths[p]; k-- > 0;) {
-      c = patterns[p][k];
-      w = cw_child(&t, v, (unsigned char)c);
+      unsigned char label = patterns[p][k];
+      c = SS_SLOT(label);
+      w = cw_child(&t, v, label);
       if (w == CW_NONE) {
         w = t.nodes++;
         t.depth[w] = t.depth[v] + 1;
         t.out[w] = CW_NONE;
         t.first_child[w] = CW_NONE;
-        t.label[w] = c;
+        t.label[w] = label;
         t.sibling[w] = t.first_child[v];
         t.first_child[v] = w;
-        f = cw_slot(&t, v * 256 + c + 1);
-        t.hkey[f] = v * 256 + c + 1;
+        f = cw_slot(&t, v, label);
+        t.hkey[f] = v + 1;
         t.hval[f] = w;
         if (t.depth[w] < chr[c]) {
           chr[c] = t.depth[w];
@@ -1958,10 +2000,10 @@ size_t ds_commentz_walter_search(const unsigned char *text, size_t n,
     v = t.queue[head++];
     for (w = t.first_child[v]; w != CW_NONE; w = t.sibling[w]) {
       f = t.fail[v];
-      while (f != 0 && cw_child(&t, f, (unsigned char)t.label[w]) == CW_NONE) {
+      while (f != 0 && cw_child(&t, f, t.label[w]) == CW_NONE) {
         f = t.fail[f];
       }
-      f = cw_child(&t, f, (unsigned char)t.label[w]);
+      f = cw_child(&t, f, t.label[w]);
       t.fail[w] = f == CW_NONE || f == w ? 0 : f;
       t.queue[tail++] = w;
     }
@@ -2013,14 +2055,19 @@ size_t ds_commentz_walter_search(const unsigned char *text, size_t n,
       v = w;
       j++;
       for (p = t.out[v]; p != CW_NONE; p = t.pat_next[p]) {
+        if (found == (size_t)-1) {
+          st = DS_ERR_OVERFLOW;
+          goto done;
+        }
         found++;
-        if (on_match != NULL && !on_match(p, i - j + 1, user)) {
+        if (on_match != NULL && !on_match(p, i + 1 - j, user)) {
+          st = DS_STOP;
           goto done;
         }
       }
     }
     if (j <= i) {
-      c = chr[text[i - j]];
+      c = chr[SS_SLOT(text[i - j])];
       sh = c > j + 1 ? c - j - 1 : 0;
       if (sh < t.shift1[v]) {
         sh = t.shift1[v];
@@ -2031,9 +2078,26 @@ size_t ds_commentz_walter_search(const unsigned char *text, size_t n,
     if (sh > t.shift2[v]) {
       sh = t.shift2[v];
     }
+    if (sh >= n - i) {
+      break;
+    }
     i += sh;
   }
 done:
   ds_context_free(context, block);
+  if (out_count != NULL) {
+    *out_count = found;
+  }
+  return st;
+}
+
+size_t ds_commentz_walter_search(const unsigned char *text, size_t n,
+                                 const unsigned char *const *patterns,
+                                 const size_t *lengths, size_t count,
+                                 ds_multi_match_func_t on_match, void *user,
+                                 ds_context_t *context) {
+  size_t found = 0;
+  (void)ds_commentz_walter_search_ex(text, n, patterns, lengths, count,
+                                     on_match, user, &found, context);
   return found;
 }

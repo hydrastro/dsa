@@ -186,17 +186,17 @@ long ds_str_find_bmh(ds_str_t *s, const void *needle, size_t n, size_t start) {
     skip[i] = (unsigned char)n;
   }
   for (i = 0; i < n - 1; ++i) {
-    skip[pat[i]] = (unsigned char)(n - 1 - i);
+    skip[pat[i] & 255U] = (unsigned char)(n - 1 - i);
   }
   h = (const unsigned char *)s->buf;
   i = start;
-  while (i + n <= len) {
+  while (i <= len - n) {
     unsigned char last = h[i + n - 1];
     if (last == pat[n - 1] && memcmp(h + i, pat, n) == 0) {
       ret = (long)i;
       break;
     }
-    i += skip[last];
+    i += skip[last & 255U];
   }
   return ret;
 }

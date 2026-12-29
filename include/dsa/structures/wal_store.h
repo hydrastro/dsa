@@ -54,7 +54,10 @@
  * small foreign files and torn/unrecognizable markers. Both stores
  * need the same page size, at least 128 bytes and at most 2^32 - 1.
  *
- * Log format (little-endian, 8-byte counters):
+ * Data pages retain all CHAR_BIT bits of every C byte. Log metadata
+ * stores one octet per unsigned char, with little-endian eight-octet
+ * counters. The format version identifies the native payload width.
+ * A log with a different width cannot be replayed (DS_ERR_UNSUPPORTED).
  *
  *   pages 0, 1  superblocks: magic, page size, epoch (stored in slot
  *               epoch % 2), first transaction number of the epoch, page

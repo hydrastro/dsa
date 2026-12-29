@@ -1,3 +1,4 @@
+#include "core/octets.h"
 #include <dsa/algorithms/stringology.h>
 #include <string.h>
 
@@ -137,7 +138,7 @@ ds_status_t ds_suffix_array(const unsigned char *s, size_t n, size_t *out_sa,
   size_t *tmp;
   size_t *cnt;
   size_t *swap;
-  size_t buckets = n > 256 ? n + 1 : 257;
+  size_t buckets;
   size_t classes;
   size_t i;
   size_t k;
@@ -152,6 +153,10 @@ ds_status_t ds_suffix_array(const unsigned char *s, size_t n, size_t *out_sa,
   if (n == 0) {
     return DS_OK;
   }
+  if (n >= (size_t)-1 / sizeof(size_t)) {
+    return DS_ERR_OVERFLOW;
+  }
+  buckets = n > 256 ? n + 1 : 257;
   rank = (size_t *)sg_alloc(context, n, sizeof(size_t));
   tmp = (size_t *)sg_alloc(context, n, sizeof(size_t));
   cnt = (size_t *)sg_alloc(context, buckets, sizeof(size_t));
@@ -161,7 +166,8 @@ ds_status_t ds_suffix_array(const unsigned char *s, size_t n, size_t *out_sa,
     ds_context_free(context, cnt);
     return DS_ERR_ALLOC;
   }
-  /* Round 0: counting sort by the first byte. */
+  /* Counting sort by the first native byte. */
+#if DS_NATIVE_OCTETS
   memset(cnt, 0, 257 * sizeof(size_t));
   for (i = 0; i < n; i++) {
     cnt[s[i] + 1]++;
@@ -172,6 +178,33 @@ ds_status_t ds_suffix_array(const unsigned char *s, size_t n, size_t *out_sa,
   for (i = 0; i < n; i++) {
     out_sa[cnt[s[i]]++] = i;
   }
+#else
+  {
+    /* Stable low-to-high passes keep the counter table bounded. Choose
+     * the first buffer so the final pass always lands in out_sa. */
+    unsigned pass;
+    size_t *src = DS_BYTE_GROUPS % 2 ? tmp : out_sa;
+    size_t *dst = src == tmp ? out_sa : tmp;
+    for (i = 0; i < n; i++) {
+      src[i] = i;
+    }
+    for (pass = 0; pass < DS_BYTE_GROUPS; pass++) {
+      memset(cnt, 0, 257 * sizeof(size_t));
+      for (i = 0; i < n; i++) {
+        cnt[DS_BYTE_GROUP(s[i], pass) + 1]++;
+      }
+      for (i = 1; i < 257; i++) {
+        cnt[i] += cnt[i - 1];
+      }
+      for (i = 0; i < n; i++) {
+        dst[cnt[DS_BYTE_GROUP(s[src[i]], pass)]++] = src[i];
+      }
+      swap = src;
+      src = dst;
+      dst = swap;
+    }
+  }
+#endif
   rank[out_sa[0]] = 0;
   classes = 1;
   for (i = 1; i < n; i++) {
@@ -206,8 +239,8 @@ ds_status_t ds_suffix_array(const unsigned char *s, size_t n, size_t *out_sa,
     for (i = 1; i < n; i++) {
       a1 = rank[out_sa[i]];
       b1 = rank[out_sa[i - 1]];
-      a2 = out_sa[i] + k < n ? rank[out_sa[i] + k] + 1 : 0;
-      b2 = out_sa[i - 1] + k < n ? rank[out_sa[i - 1] + k] + 1 : 0;
+      a2 = out_sa[i] < n - k ? rank[out_sa[i] + k] + 1 : 0;
+      b2 = out_sa[i - 1] < n - k ? rank[out_sa[i - 1] + k] + 1 : 0;
       if (a1 != b1 || a2 != b2) {
         classes++;
       }
@@ -216,6 +249,9 @@ ds_status_t ds_suffix_array(const unsigned char *s, size_t n, size_t *out_sa,
     swap = rank;
     rank = tmp;
     tmp = swap;
+    if (k >= n - k) {
+      break;
+    }
   }
   ds_context_free(context, rank);
   ds_context_free(context, tmp);

@@ -1,16 +1,17 @@
+#include <dsa/core/platform.h>
 #include <dsa/algorithms/hash.h>
 #include <dsa/structures/bloom_filter.h>
 #include <limits.h>
 #include <math.h>
 #include <stdlib.h>
 
-#define DS_BLOOM_BITS_PER_WORD (sizeof(unsigned long) * CHAR_BIT)
+#define DS_BLOOM_BITS_PER_WORD DS_ULONG_BITS
 
 static size_t bloom_compute_words(size_t num_bits) {
   if (num_bits == 0) {
     return 1;
   }
-  return (num_bits + DS_BLOOM_BITS_PER_WORD - 1) / DS_BLOOM_BITS_PER_WORD;
+  return 1 + (num_bits - 1) / DS_BLOOM_BITS_PER_WORD;
 }
 
 static ds_status_t bloom_dimensions(size_t expected_items,
@@ -147,7 +148,7 @@ static size_t bloom_index(const ds_bloom_filter_t *filter, unsigned long h1,
                           unsigned long h2, size_t i) {
   unsigned long lo = ds_hash_mix32(h1 + (unsigned long)i * 0x9e3779b9UL);
   unsigned long hi = ds_hash_mix32(h2 + (unsigned long)i * 0x85ebca6bUL);
-  size_t combined = (size_t)lo | (((size_t)hi << 16) << 16);
+  size_t combined = (size_t)lo | (((((size_t)hi << 8) << 8) << 8) << 8);
   return combined % filter->num_bits;
 }
 

@@ -3,8 +3,9 @@
 
 /*
  * FM-index (Ferragina & Manzini, 2000): a compressed full-text index over
- * the Burrows-Wheeler transform of a byte string T (n bytes; any byte
- * value, a unique smallest end marker is added internally).
+ * the Burrows-Wheeler transform of n octets. The index adds a unique
+ * smallest end marker. Build and locate return DS_ERR_RANGE on a symbol
+ * above 255. Backward search treats such a symbol as absent.
  *
  *   count(P)          backward search, O(|P|) rank queries
  *   locate(P)         plus O(s) LF steps per occurrence, with one suffix
@@ -29,17 +30,16 @@
  *
  * The suffix array is built by the configured builder: any function with
  * the signature of dsa/algorithms/stringology.h's ds_suffix_array (sorting
- * suffixes so that a proper prefix comes first) fits; the default is an
- * internal O(n log n) prefix-doubling radix sort.
+ * suffixes so that a proper prefix comes first) fits. The default is
+ * ds_suffix_array, an O(n log n) prefix-doubling radix sort.
  *
- * Construction memory: the build holds the whole suffix array (n + 1
- * words) and the BWT as 16-bit symbols (2 (n + 1) bytes) while the rank
- * structure and the samples are made; the default builder adds three more
- * n-word arrays while sorting, so the peak is about 4 n words + 2 n bytes
- * plus the finished index. The finished index keeps only the rank
+ * Construction holds the whole suffix array (n + 1 words) and the BWT
+ * (n + 1 unsigned shorts). The default builder adds two n-word arrays and
+ * max(n + 1, 257) counters while sorting. These are freed before rank
+ * construction. The finished index keeps the rank
  * structure, the sampled suffix array (one word per sa_sample rows) and
  * the sampled inverse (one word per isa_sample positions). Indexes live in
- * memory; there is no serialized form yet. Memory comes from the context.
+ * memory allocated through the context.
  */
 
 #include <dsa/core/context.h>
@@ -82,7 +82,7 @@ typedef struct ds_fm_config {
   const ds_fm_occ_ops_t *occ;    /* NULL: ds_fm_occ_table() */
   size_t sa_sample;              /* 0: 32 */
   size_t isa_sample;             /* 0: sa_sample */
-  ds_fm_sa_builder_t sa_builder; /* NULL: internal */
+  ds_fm_sa_builder_t sa_builder; /* NULL: ds_suffix_array */
   ds_context_t *context;
 } ds_fm_config_t;
 

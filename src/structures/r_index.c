@@ -1,3 +1,4 @@
+#include "core/octets.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/r_index.h>
 #include <dsa/structures/suffix_array.h>
@@ -106,6 +107,9 @@ ds_status_t ds_rindex_build(ds_rindex_t *r, const unsigned char *text,
   if (rows == 0 || !ds_size_mul(rows, sizeof(size_t), &bytes)) {
     return DS_ERR_OVERFLOW;
   }
+  if (!DS_OCTETS_FIT(text, n)) {
+    return DS_ERR_RANGE;
+  }
   sa = (size_t *)ds_context_alloc(context, bytes);
   if (sa == NULL) {
     return DS_ERR_ALLOC;
@@ -119,9 +123,18 @@ ds_status_t ds_rindex_build(ds_rindex_t *r, const unsigned char *text,
     return st;
   }
   for (i = 0; i < rows; i++) {
+    if (i != 0 && sa[i] >= n) {
+      ds_context_free(context, sa);
+      return DS_ERR_INVALID;
+    }
     if (i == 0 || ri_symbol(text, sa, i) != ri_symbol(text, sa, i - 1)) {
       runs++;
     }
+  }
+  if (runs >= (size_t)-1 / sizeof(size_t) ||
+      runs > (size_t)-1 / sizeof(unsigned short)) {
+    ds_context_free(context, sa);
+    return DS_ERR_OVERFLOW;
   }
   r->runs = runs;
   r->start = (size_t *)ds_context_alloc(context, (runs + 1) * sizeof(size_t));
@@ -252,7 +265,11 @@ static size_t ri_search(const ds_rindex_t *r, const unsigned char *p, size_t m,
   size_t last = r->last_sa;
   size_t j;
   for (j = m; j-- > 0;) {
-    unsigned c = (unsigned)p[j] + 1u;
+    unsigned c;
+    if (!DS_IS_OCTET(p[j])) {
+      return 0;
+    }
+    c = (unsigned)p[j] + 1u;
     if (r->C[c] == r->C[c + 1]) {
       return 0;
     }
@@ -305,6 +322,9 @@ ds_status_t ds_rindex_locate(const ds_rindex_t *r, const unsigned char *p,
   if (r == NULL || out_total == NULL || (m > 0 && p == NULL) ||
       (capacity > 0 && out == NULL)) {
     return DS_ERR_NULL;
+  }
+  if (!DS_OCTETS_FIT(p, m)) {
+    return DS_ERR_RANGE;
   }
   total = ri_search(r, p, m, &sp, &ep, &x);
   *out_total = total;

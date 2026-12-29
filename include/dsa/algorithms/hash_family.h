@@ -5,6 +5,12 @@
  * Hash function families and incremental hashes (all results 32-bit,
  * platform independent).
  *
+ * Pearson and the two tabulation buffer functions process each native
+ * byte as low-to-high octets, padding the last octet with zeros. Rolling
+ * hashes count native bytes in the window. Buzhash folds all octets of
+ * a byte into one table contribution. Integer tabulation uses the low
+ * 32 bits of its key.
+ *
  * Classic constructions:
  *   ds_hash_pearson()          Pearson's 8-bit table hash (1990) over a
  *                              permutation of 0..255 (the default table or

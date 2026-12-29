@@ -4,8 +4,12 @@
 /*
  * Non-cryptographic hash functions and checksums.
  *
- * The octet algorithms take one value in 0..255 per unsigned char.
- * CRC-32C also supports streams of native C bytes, described below.
+ * Direct buffer functions take length native C bytes. CRC-32 and
+ * CRC-32C use all CHAR_BIT bits, low bit first. For the other algorithms
+ * each native byte contributes ceil(CHAR_BIT / 8) octets, low octet
+ * first, with zero padding in the last octet if necessary. A nonempty
+ * span requires a valid pointer. Use the checked octet functions below
+ * for protocol data, one octet per unsigned char.
  * None of these functions are suitable against an
  * adversary: use a keyed hash such as SipHash for hash tables exposed to
  * untrusted input, and a cryptographic hash where integrity matters.
@@ -17,7 +21,7 @@
  *   ds_hash_combine32   mix a value into a running hash (boost style)
  *
  * Checksums take the previous value so data can be fed in chunks; start
- * with 0 for CRC-32/CRC-32C and 1 for Adler-32:
+ * with 0 for CRC-32/CRC-32C and 1 for Adler-32. Fletcher-16 is one-shot.
  *   ds_crc32 (IEEE 802.3, as zlib/PNG/Ethernet), ds_crc32c (Castagnoli,
  *   as iSCSI/ext4/SSE4.2), ds_adler32 (zlib), ds_fletcher16.
  */
@@ -53,6 +57,21 @@ ds_status_t ds_crc32c_octets(unsigned long crc, const unsigned char *data,
 
 unsigned long ds_adler32(unsigned long adler, const void *data, size_t length);
 unsigned int ds_fletcher16(const void *data, size_t length);
+
+/* Checked octet variants have the same input and output rules as
+ * ds_crc32c_octets. On eight-bit machines they need no validation pass. */
+ds_status_t ds_hash_fnv1a32_octets(const unsigned char *data, size_t count,
+                                   unsigned long *out);
+ds_status_t ds_hash_murmur3_32_octets(const unsigned char *data, size_t count,
+                                      unsigned long seed, unsigned long *out);
+ds_status_t ds_hash_xxh32_octets(const unsigned char *data, size_t count,
+                                 unsigned long seed, unsigned long *out);
+ds_status_t ds_crc32_octets(unsigned long crc, const unsigned char *data,
+                            size_t count, unsigned long *out);
+ds_status_t ds_adler32_octets(unsigned long adler, const unsigned char *data,
+                              size_t count, unsigned long *out);
+ds_status_t ds_fletcher16_octets(const unsigned char *data, size_t count,
+                                 unsigned int *out);
 
 #ifdef __cplusplus
 }

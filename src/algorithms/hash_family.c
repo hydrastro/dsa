@@ -1,3 +1,4 @@
+#include "core/octets.h"
 #include <dsa/algorithms/hash_family.h>
 #include <dsa/algorithms/numeric.h>
 
@@ -34,6 +35,15 @@ static unsigned long hf_rotl32(unsigned long x, unsigned int r) {
   return ((x << r) | (x >> (32U - r))) & HF_MASK32;
 }
 
+static unsigned int hf_pearson_byte(const unsigned char *t, unsigned int h,
+                                    unsigned char c) {
+  unsigned int j;
+  for (j = 0; j < DS_BYTE_GROUPS; j++) {
+    h = t[h ^ DS_BYTE_GROUP(c, j)] & 255U;
+  }
+  return h;
+}
+
 unsigned int ds_hash_pearson(const void *data, size_t length,
                              const unsigned char *table) {
   const unsigned char *p = (const unsigned char *)data;
@@ -41,7 +51,7 @@ unsigned int ds_hash_pearson(const void *data, size_t length,
   unsigned int h = 0;
   size_t i;
   for (i = 0; i < length; i++) {
-    h = t[h ^ p[i]];
+    h = hf_pearson_byte(t, h, p[i]);
   }
   return h;
 }
@@ -63,9 +73,9 @@ unsigned long ds_hash_pearson_wide(const void *data, size_t length,
   }
   for (j = 0; j < bytes; j++) {
     /* Each output byte starts from a different first step. */
-    h = t[(length > 0 ? p[0] : 0U) ^ j];
+    h = length == 0 ? t[j] & 255U : hf_pearson_byte(t, j, p[0]);
     for (i = 1; i < length; i++) {
-      h = t[h ^ p[i]];
+      h = hf_pearson_byte(t, h, p[i]);
     }
     out = (out << 8) | h;
   }
@@ -102,22 +112,39 @@ unsigned long ds_hash_multiplicative(unsigned long key, unsigned int bits) {
 unsigned long ds_hash_order_preserving(unsigned long key, unsigned long low,
                                        unsigned long high,
                                        unsigned long buckets) {
-  unsigned long span;
-  unsigned long off;
-  if (buckets == 0 || high <= low || key <= low) {
+  unsigned long width, off, bit, q = 0, r = 0;
+  if (buckets <= 1 || high <= low || key <= low) {
     return 0;
   }
   if (key >= high) {
     return buckets - 1;
   }
-  span = high - low;
+  width = high - low + 1;
   off = key - low;
-  /* floor(off * buckets / (span + 1)) without overflow */
-  if (span == ~0UL) {
-    return off / (span / buckets + 1);
+  if (off <= ~0UL / buckets) {
+    return width == 0 ? 0 : off * buckets / width;
   }
-  off = (unsigned long)((double)off * (double)buckets / ((double)span + 1.0));
-  return off < buckets ? off : buckets - 1; /* rounding near the top */
+  /* Divide the product as we form it, one bit of buckets at a time.
+   * In the full-domain case width wraps to 0 and unsigned arithmetic
+   * gives exactly the desired remainder modulo ULONG_MAX + 1. */
+  for (bit = 1UL << (DS_ULONG_BITS - 1); bit != 0; bit >>= 1) {
+    q += q;
+    if (r > (width - 1) / 2) {
+      r -= width - r;
+      q++;
+    } else {
+      r += r;
+    }
+    if ((buckets & bit) != 0) {
+      if (r >= width - off) {
+        r -= width - off;
+        q++;
+      } else {
+        r += off;
+      }
+    }
+  }
+  return q;
 }
 
 void ds_universal_hash_init(ds_universal_hash_t *h, unsigned long m,
@@ -169,10 +196,14 @@ unsigned long ds_tabulation_hash(const ds_tabulation_hash_t *h,
 unsigned long ds_tabulation_hash_bytes(const ds_tabulation_hash_t *h,
                                        const void *data, size_t length) {
   const unsigned char *p = (const unsigned char *)data;
-  unsigned long x = h->table[0][length & 0xFFUL];
+  unsigned long x = h->table[0][(length * DS_BYTE_GROUPS) & 255U];
+  unsigned int j, lane = 0;
   size_t i;
   for (i = 0; i < length; i++) {
-    x = hf_rotl32(x, 5) ^ h->table[i & 3U][p[i]];
+    for (j = 0; j < DS_BYTE_GROUPS; j++) {
+      x = hf_rotl32(x, 5) ^ h->table[lane][DS_BYTE_GROUP(p[i], j)];
+      lane = (lane + 1) & 3U;
+    }
   }
   return x;
 }
@@ -200,25 +231,30 @@ unsigned long ds_twisted_tabulation_hash(const ds_twisted_tabulation_hash_t *h,
   unsigned int c3 = (unsigned int)((key >> 24) & 0xFFUL);
   tw = (unsigned int)(h->twist[1][c1] ^ h->twist[2][c2] ^ h->twist[3][c3]);
   r = h->table[1][c1] ^ h->table[2][c2] ^ h->table[3][c3];
-  return r ^ h->table[0][(unsigned int)(key & 0xFFUL) ^ tw];
+  return r ^ h->table[0][(unsigned int)(key & 0xFFUL) ^ (tw & 255U)];
 }
 
 unsigned long
 ds_twisted_tabulation_hash_bytes(const ds_twisted_tabulation_hash_t *h,
                                  const void *data, size_t length) {
   const unsigned char *p = (const unsigned char *)data;
-  unsigned long r = h->table[1][length & 0xFFUL];
-  unsigned int tw = h->twist[1][length & 0xFFUL];
+  unsigned int n = (unsigned int)(length * DS_BYTE_GROUPS) & 255U;
+  unsigned long r = h->table[1][n];
+  unsigned int tw = h->twist[1][n] & 255U;
+  unsigned int j, lane = 2;
   size_t i;
   if (length == 0) {
     return r;
   }
-  for (i = 1; i < length; i++) {
-    unsigned int t = 1U + (unsigned int)(i % 3);
-    r = hf_rotl32(r, 5) ^ h->table[t][p[i]];
-    tw = (tw ^ h->twist[t][p[i]]) & 0xFFU;
+  for (i = 0; i < length; i++) {
+    for (j = i == 0 ? 1U : 0U; j < DS_BYTE_GROUPS; j++) {
+      unsigned int c = (unsigned int)DS_BYTE_GROUP(p[i], j);
+      r = hf_rotl32(r, 5) ^ h->table[lane][c];
+      tw = (tw ^ h->twist[lane][c]) & 255U;
+      lane = lane == 3 ? 1 : lane + 1;
+    }
   }
-  return r ^ h->table[0][(unsigned int)p[0] ^ tw];
+  return r ^ h->table[0][DS_BYTE_GROUP(p[0], 0) ^ tw];
 }
 
 void ds_rolling_hash_init(ds_rolling_hash_t *h, unsigned long base) {
@@ -229,7 +265,7 @@ void ds_rolling_hash_init(ds_rolling_hash_t *h, unsigned long base) {
 }
 
 void ds_rolling_hash_push(ds_rolling_hash_t *h, unsigned char in) {
-  h->value = (ds_mulmod(h->value, h->base, HF_P) + in) % HF_P;
+  h->value = (ds_mulmod(h->value, h->base, HF_P) + in % HF_P) % HF_P;
   if (h->window > 0) {
     h->power = ds_mulmod(h->power, h->base, HF_P);
   }
@@ -245,7 +281,7 @@ void ds_rolling_hash_roll(ds_rolling_hash_t *h, unsigned char out,
   }
   drop = ds_mulmod(out, h->power, HF_P);
   h->value = (h->value + HF_P - drop) % HF_P;
-  h->value = (ds_mulmod(h->value, h->base, HF_P) + in) % HF_P;
+  h->value = (ds_mulmod(h->value, h->base, HF_P) + in % HF_P) % HF_P;
 }
 
 unsigned long ds_rolling_hash_of(unsigned long base, const void *data,
@@ -274,8 +310,17 @@ void ds_buzhash_reset(ds_buzhash_t *h) {
   h->window = 0;
 }
 
+static unsigned long hf_buz_byte(const ds_buzhash_t *h, unsigned char c) {
+  unsigned long value = h->table[DS_BYTE_GROUP(c, 0)];
+  unsigned int j;
+  for (j = 1; j < DS_BYTE_GROUPS; j++) {
+    value = hf_rotl32(value, 5) ^ h->table[DS_BYTE_GROUP(c, j)];
+  }
+  return value;
+}
+
 void ds_buzhash_push(ds_buzhash_t *h, unsigned char in) {
-  h->value = hf_rotl32(h->value, 1) ^ h->table[in];
+  h->value = hf_rotl32(h->value, 1) ^ hf_buz_byte(h, in);
   h->window++;
 }
 
@@ -285,6 +330,6 @@ void ds_buzhash_roll(ds_buzhash_t *h, unsigned char out, unsigned char in) {
     return;
   }
   h->value = hf_rotl32(h->value, 1) ^
-             hf_rotl32(h->table[out], (unsigned int)(h->window % 32U)) ^
-             h->table[in];
+             hf_rotl32(hf_buz_byte(h, out), (unsigned int)(h->window % 32U)) ^
+             hf_buz_byte(h, in);
 }

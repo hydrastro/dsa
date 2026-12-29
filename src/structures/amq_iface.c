@@ -1,4 +1,4 @@
-#include <dsa/algorithms/hash.h>
+#include "core/image64.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/platform.h>
 #include <dsa/structures/amq_iface.h>
@@ -8,7 +8,7 @@
 #include <limits.h>
 #include <string.h>
 
-#define AMQ_W (sizeof(unsigned long) * CHAR_BIT)
+#define AMQ_W DS_ULONG_BITS
 
 static unsigned long amq_mix(unsigned long h) {
 #if DS_ULONG_IS_64
@@ -52,20 +52,8 @@ static ds_status_t amq_unsupported(void *f, unsigned long hash) {
 #define AMQ_MAGIC 0x51415344UL /* bytes "DSAQ" */
 #define AMQ_VERSION 1u
 #define AMQ_HEADER 16
-#define AMQ_WB (sizeof(unsigned long)) /* bytes per word */
+#define AMQ_WB (AMQ_W / 8U) /* image octets per word */
 #define AMQ_BLOOM_MAX_K 64u
-
-static void amq_put32(unsigned char *p, unsigned long v) {
-  p[0] = (unsigned char)(v & 0xFFUL);
-  p[1] = (unsigned char)((v >> 8) & 0xFFUL);
-  p[2] = (unsigned char)((v >> 16) & 0xFFUL);
-  p[3] = (unsigned char)((v >> 24) & 0xFFUL);
-}
-
-static unsigned long amq_get32(const unsigned char *p) {
-  return (unsigned long)p[0] | ((unsigned long)p[1] << 8) |
-         ((unsigned long)p[2] << 16) | ((unsigned long)p[3] << 24);
-}
 
 /* Eight little-endian octets. Each shift must also work on targets
  * with a 16-bit size_t and a 16-bit int. */
@@ -87,21 +75,6 @@ static bool amq_get_size(const unsigned char *p, size_t *out) {
     v = (size_t)((v << 8) | p[--i]);
   }
   *out = v;
-  return true;
-}
-
-static void amq_put_ulong(unsigned char *p, unsigned long v) {
-  amq_put32(p, v & 0xFFFFFFFFUL);
-  amq_put32(p + 4, ((v >> 16) >> 16) & 0xFFFFFFFFUL);
-}
-
-static bool amq_get_ulong(const unsigned char *p, unsigned long *out) {
-  unsigned long hi = amq_get32(p + 4);
-  unsigned long upper = (hi << 16) << 16;
-  if (((upper >> 16) >> 16) != hi) {
-    return false;
-  }
-  *out = amq_get32(p) | upper;
   return true;
 }
 
@@ -225,7 +198,7 @@ static ds_status_t bl_save(const void *p, unsigned char *out, size_t cap,
     return DS_ERR_RANGE;
   }
   amq_put_size(out, b->m);
-  amq_put32(out + 8, b->k);
+  image_put32(out + 8, b->k);
   amq_bits_out(b->bits, b->m, out + 12);
   return DS_OK;
 }
@@ -239,7 +212,7 @@ static ds_status_t bl_load(void *p, const unsigned char *in, size_t len,
   if (len < 12 || !amq_get_size(in, &m) || m < 64) {
     return DS_ERR_INVALID;
   }
-  k = amq_get32(in + 8);
+  k = image_get32(in + 8);
   if (k < 1 || k > AMQ_BLOOM_MAX_K || len - 12 != amq_nbytes(m)) {
     return DS_ERR_INVALID;
   }
@@ -314,7 +287,7 @@ static ds_status_t ck_save(const void *p, unsigned char *out, size_t cap,
   amq_put_size(out, c->buckets);
   amq_put_size(out + 8, c->count);
   amq_put_size(out + 16, c->victim_bucket);
-  amq_put32(out + 24, c->rng & 0xFFFFFFFFUL);
+  image_put32(out + 24, c->rng & 0xFFFFFFFFUL);
   out[28] = (unsigned char)(c->victim & 0xFFU);
   out[29] = (unsigned char)((c->victim >> 8) & 0xFFU);
   out[30] = (unsigned char)DS_CUCKOO_SLOTS;
@@ -344,7 +317,7 @@ static ds_status_t ck_load(void *p, const unsigned char *in, size_t len,
       in[30] != DS_CUCKOO_SLOTS) {
     return DS_ERR_INVALID;
   }
-  rng = amq_get32(in + 24);
+  rng = image_get32(in + 24);
   victim = (unsigned)in[28] | ((unsigned)in[29] << 8);
   /* the table is a power of two of buckets, and the victim's bucket is
    * one of them: removing a key re-inserts the victim from there */
@@ -384,14 +357,20 @@ static ds_status_t ck_load(void *p, const unsigned char *in, size_t len,
 static ds_status_t qt_init(void *p, size_t capacity, unsigned fp_bits,
                            ds_context_t *ctx) {
   unsigned q = 1;
-  size_t need = capacity + capacity / 3 + 1; /* stay below 75% load */
+  size_t need;
+  if (!ds_size_add(capacity, capacity / 3 + 1, &need)) {
+    return DS_ERR_OVERFLOW;
+  }
   if (fp_bits == 0) {
     fp_bits = 8;
   }
-  while (q < sizeof(size_t) * CHAR_BIT - 2 && ((size_t)1 << q) < need) {
+  while (q < DS_SIZE_BITS - 2 && ((size_t)1 << q) < need) {
     q++;
   }
-  if (q + fp_bits > AMQ_W) {
+  if (q >= AMQ_W || ((size_t)1 << q) < need) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (fp_bits > AMQ_W - q) {
     fp_bits = (unsigned)AMQ_W - q;
   }
   return ds_quotient_filter_init((ds_quotient_filter_t *)p, q, fp_bits, ctx);
@@ -493,7 +472,7 @@ static ds_status_t qt_load(void *p, const unsigned char *in, size_t len,
   q = in[0];
   r = in[1];
   if (q == 0 || r == 0 || q + r > AMQ_W ||
-      q >= sizeof(size_t) * CHAR_BIT - 1) {
+      q >= DS_SIZE_BITS - 1) {
     return DS_ERR_INVALID;
   }
   slots = (size_t)1 << q;
@@ -602,7 +581,7 @@ static ds_status_t xo_save(const void *p, unsigned char *out, size_t cap,
   if (x->built) {
     amq_put_size(out + 2, x->f.segment);
     amq_put_size(out + 10, x->f.count);
-    amq_put_ulong(out + 18, x->f.seed);
+    image_put64(out + 18, x->f.seed);
     amq_bits_out(x->f.table, x->f.capacity * x->f.fp_bits, out + XO_HEAD);
   }
   return DS_OK;
@@ -632,7 +611,7 @@ static ds_status_t xo_load(void *p, const unsigned char *in, size_t len,
     return len == 2 ? DS_OK : DS_ERR_INVALID;
   }
   if (len < XO_HEAD || !amq_get_size(in + 2, &segment) ||
-      !amq_get_size(in + 10, &count) || !amq_get_ulong(in + 18, &seed) ||
+      !amq_get_size(in + 10, &count) || !image_get64(in + 18, &seed) ||
       segment == 0 || !ds_size_mul(segment, 3, &capacity) ||
       !ds_size_mul(capacity, fp, &nbits) || count > capacity ||
       len - XO_HEAD != amq_nbytes(nbits)) {
@@ -808,7 +787,7 @@ ds_status_t ds_amq_save(const ds_amq_t *f, void *out, size_t cap,
   if (f == NULL || f->ops == NULL || out_len == NULL) {
     return DS_ERR_NULL;
   }
-  if (!DS_NATIVE_OCTETS) {
+  if ((!DS_ULONG_IS_32 && !DS_ULONG_IS_64) || DS_SIZE_BITS > 64U) {
     return DS_ERR_UNSUPPORTED;
   }
   if (f->ops->save == NULL || f->ops->id == 0 || f->ops->id > 255) {
@@ -828,7 +807,7 @@ ds_status_t ds_amq_save(const ds_amq_t *f, void *out, size_t cap,
   if (cap < total) {
     return DS_ERR_RANGE;
   }
-  amq_put32(p, AMQ_MAGIC);
+  image_put32(p, AMQ_MAGIC);
   p[4] = (unsigned char)AMQ_VERSION;
   p[5] = (unsigned char)f->ops->id;
   p[6] = (unsigned char)AMQ_W;
@@ -838,10 +817,10 @@ ds_status_t ds_amq_save(const ds_amq_t *f, void *out, size_t cap,
   if (st != DS_OK) {
     return st;
   }
-  if (plen2 != plen) {
+  if (plen2 != plen || !DS_OCTETS_FIT(p + AMQ_HEADER, plen)) {
     return DS_ERR_INTERNAL;
   }
-  amq_put32(p + total - 4, ds_crc32c(0, p, total - 4));
+  image_put32(p + total - 4, image_crc32c(0, p, total - 4));
   return DS_OK;
 }
 
@@ -852,11 +831,9 @@ ds_status_t ds_amq_image_info(const void *in, size_t avail,
   if (p == NULL || info == NULL) {
     return DS_ERR_NULL;
   }
-  if (!DS_NATIVE_OCTETS) {
-    return DS_ERR_UNSUPPORTED;
-  }
   memset(info, 0, sizeof(*info));
-  if (avail < DS_AMQ_IMAGE_OVERHEAD || amq_get32(p) != AMQ_MAGIC) {
+  if (avail < DS_AMQ_IMAGE_OVERHEAD || !DS_OCTETS_FIT(p, AMQ_HEADER) ||
+      image_get32(p) != AMQ_MAGIC) {
     return DS_ERR_INVALID;
   }
   info->version = p[4];
@@ -865,7 +842,8 @@ ds_status_t ds_amq_image_info(const void *in, size_t avail,
   }
   if (p[7] != 0 || !amq_get_size(p + 8, &length) ||
       length < DS_AMQ_IMAGE_OVERHEAD || length > avail ||
-      amq_get32(p + length - 4) != ds_crc32c(0, p, length - 4)) {
+      !DS_OCTETS_FIT(p + AMQ_HEADER, length - AMQ_HEADER) ||
+      image_get32(p + length - 4) != image_crc32c(0, p, length - 4)) {
     return DS_ERR_INVALID;
   }
   info->id = p[5];
@@ -893,7 +871,7 @@ ds_status_t ds_amq_load_with(ds_amq_t *f, const ds_amq_ops_t *ops,
   if (info.length != len) {
     return DS_ERR_INVALID;
   }
-  if (info.word_bits != AMQ_W) {
+  if ((!DS_ULONG_IS_32 && !DS_ULONG_IS_64) || info.word_bits != AMQ_W) {
     return DS_ERR_UNSUPPORTED;
   }
   if (ops == NULL) {
