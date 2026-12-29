@@ -78,6 +78,11 @@ BSTW operate on octets. Use `ds_move_to_front_encode_ex` and
 significant bit first. `ds_bit_reader_init_ex` checks that the bit count
 fits in `size_t` before updating the reader.
 
+A string stores native bytes, including embedded zeros. `ds_str_find_ex`
+and `ds_str_rfind_ex` report positions in `size_t`. UTF-8 decoding treats
+each element as an octet and rejects values above 255 even when the
+caller relaxes scalar validation.
+
 ### Storage
 
 SSTable and LSM keys, values and metadata hold one octet per C byte.
@@ -89,6 +94,26 @@ or 64-bit `unsigned long` value widths.
 The write-ahead log preserves the full contents of native pages. Its
 metadata uses octets and identifies the payload width. A valid log
 from another byte width returns `DS_ERR_UNSUPPORTED` on open.
+
+## Numerical buffers and ranges
+
+- `ds_ext_gcd_ex` takes signed inputs and returns an unsigned magnitude.
+  On a two's complement machine the gcd of `LONG_MIN` and zero is one
+  greater than `LONG_MAX`. Both coefficients still fit in signed longs.
+- `ds_tri_size_ex` counts packed entries. The matrix routines check the
+  byte size of every required layout before touching the entries.
+- `ds_fft_workspace_size` reports a count of `ds_complex_t` elements.
+  A radix-2 transform uses no workspace. For other positive lengths it
+  uses `n + 2*m` elements, where `m` is the smallest power of two at least
+  `2*n - 1`. The [workspace example](../examples/fft_workspace.c) reuses
+  one buffer in both directions. A short buffer returns `DS_ERR_RANGE`
+  before either array changes.
+- Root solvers reject nonfinite arguments and function values. An
+  exhausted iteration budget returns `DS_NOT_FOUND` and leaves the
+  supplied output unchanged.
+- `ds_rng_next` supplies 32 random bits. Bounded and signed range draws
+  may consume multiple outputs. Sampling code should rely on the
+  documented range or distribution. The number of draws can vary.
 
 ## Element schema
 
@@ -150,6 +175,11 @@ A `ds_context_t` describes its allocator through resource traits:
 The C heap, arena, pool, buddy and debug contexts describe themselves; custom
 functions should be described with `ds_context_set_resource`.
 
+- `ds_context_alloc_array` takes an element count and a byte width.
+  `ds_context_resize_array` takes the live element count and the new
+  capacity. Both check byte sizes before calling an allocator. An
+  overflow returns NULL, leaves the original allocation intact and
+  records `DS_ERR_OVERFLOW` unless last-error recording is disabled.
 - `ds_context_resize` preserves a known live prefix. It uses general
   `realloc` when available. Otherwise it allocates a new block, copies
   the prefix and releases the old block only after success. On arenas

@@ -5,11 +5,8 @@
 #define ADQ_MIN_CAPACITY 4
 
 static size_t adq_phys(const ds_array_deque_t *deque, size_t index) {
-  size_t pos = deque->head + index;
-  if (pos >= deque->capacity) {
-    pos -= deque->capacity;
-  }
-  return pos;
+  size_t tail = deque->capacity - deque->head;
+  return index < tail ? deque->head + index : index - tail;
 }
 
 static unsigned char *adq_slot(const ds_array_deque_t *deque, size_t index) {
@@ -74,7 +71,7 @@ static ds_status_t adq_set_capacity(ds_array_deque_t *deque, size_t capacity) {
     deque->head = 0;
     return DS_OK;
   }
-  data = (unsigned char *)ds_context_alloc(deque->context, capacity * es);
+  data = (unsigned char *)ds_context_alloc_array(deque->context, capacity, es);
   if (data == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -97,20 +94,17 @@ static ds_status_t adq_stage(ds_array_deque_t *deque, const void *elem,
   size_t capacity;
   unsigned char *data;
   if (deque->size == deque->capacity) {
-    if (deque->fixed) {
+    size_t limit = ADQ_SIZE_MAX / es;
+    if (deque->fixed || deque->capacity >= limit) {
       return DS_ERR_OVERFLOW;
     }
     if (deque->capacity < ADQ_MIN_CAPACITY) {
-      capacity = ADQ_MIN_CAPACITY;
-    } else if (deque->capacity > ADQ_SIZE_MAX / 2) {
-      return DS_ERR_OVERFLOW;
+      capacity = limit < ADQ_MIN_CAPACITY ? limit : ADQ_MIN_CAPACITY;
     } else {
-      capacity = deque->capacity * 2;
+      capacity = deque->capacity > limit / 2 ? limit : deque->capacity * 2;
     }
-    if (capacity > ADQ_SIZE_MAX / es) {
-      return DS_ERR_OVERFLOW;
-    }
-    data = (unsigned char *)ds_context_alloc(deque->context, capacity * es);
+    data = (unsigned char *)ds_context_alloc_array(
+        deque->context, capacity, es);
     if (data == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -163,6 +157,9 @@ ds_status_t ds_array_deque_init_buffer(ds_array_deque_t *deque,
   }
   if (elem_size == 0) {
     return DS_ERR_INVALID;
+  }
+  if (capacity > ADQ_SIZE_MAX / elem_size) {
+    return DS_ERR_OVERFLOW;
   }
   deque->data = (unsigned char *)buffer;
   deque->head = 0;
@@ -286,7 +283,7 @@ ds_status_t ds_array_deque_push_back_overwrite(ds_array_deque_t *deque,
     return DS_ERR_OVERFLOW;
   }
   if (deque->size < deque->capacity) {
-    memcpy(adq_slot(deque, deque->size), elem, deque->elem_size);
+    memmove(adq_slot(deque, deque->size), elem, deque->elem_size);
     deque->size++;
     return DS_OK;
   }
@@ -407,7 +404,7 @@ void *ds_array_deque_linearize(ds_array_deque_t *deque) {
     deque->head = 0;
     return deque->data;
   }
-  if (deque->head + deque->size <= deque->capacity) {
+  if (deque->size <= deque->capacity - deque->head) {
     if (deque->head != 0) {
       memmove(deque->data, deque->data + deque->head * es, deque->size * es);
     }

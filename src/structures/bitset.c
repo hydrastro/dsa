@@ -1,7 +1,6 @@
 #include "core/word.h"
 #include <dsa/structures/bitset.h>
 #include <limits.h>
-#include <stdlib.h>
 
 #define DS_BITSET_BITS_PER_WORD DS_ULONG_BITS
 
@@ -33,8 +32,8 @@ static ds_bitset_t *bitset_create_internal(size_t num_bits,
   bitset->num_words = num_words;
   bitset->words = num_words == 0
                       ? NULL
-                      : (unsigned long *)ds_context_alloc(
-                            context, num_words * sizeof(unsigned long));
+                      : (unsigned long *)ds_context_alloc_array(
+                            context, num_words, sizeof(unsigned long));
   if (num_words > 0 && bitset->words == NULL) {
     ds_context_free(context, bitset);
     return NULL;

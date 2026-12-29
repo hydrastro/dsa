@@ -21,15 +21,11 @@ static unsigned rs_select_word(unsigned long x, size_t k) {
 
 static void *rs_array(ds_context_t *ctx, size_t count, size_t size,
                       bool zero) {
-  size_t bytes;
   if (count == 0) {
     count = 1;
   }
-  if (!ds_size_mul(count, size, &bytes)) {
-    return NULL;
-  }
   return zero ? ds_context_calloc(ctx, count, size)
-              : ds_context_alloc(ctx, bytes);
+              : ds_context_alloc_array(ctx, count, size);
 }
 
 /* ---- plain: bits + rank directory + select hints ---- */

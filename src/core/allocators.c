@@ -1,6 +1,5 @@
 #include <dsa/core/allocators.h>
 #include <dsa/core/checked.h>
-#include <stdlib.h>
 #include <string.h>
 
 #define DS_DEBUG_ALLOC_MAGIC 0x4453414cUL

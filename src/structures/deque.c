@@ -1,5 +1,4 @@
 #include <dsa/structures/deque.h>
-#include <stdlib.h>
 
 static ds_deque_t *deque_create_internal(ds_context_t *context) {
   ds_deque_t *deque;

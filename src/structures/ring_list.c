@@ -1,5 +1,4 @@
 #include <dsa/structures/ring_list.h>
-#include <stdlib.h>
 
 static ds_ring_list_t *ring_list_create_internal(ds_context_t *context) {
   ds_ring_list_t *list;

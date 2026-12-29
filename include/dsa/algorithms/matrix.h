@@ -3,7 +3,9 @@
 
 /*
  * Dense matrix multiplication and triangular matrices (doubles, row
- * major).
+ * major). Operations on buffers reject layouts whose byte sizes do not
+ * fit size_t before reading or writing matrix entries. Size and index
+ * queries count elements independently of the size of a double.
  *
  * ds_matrix_multiply computes C = A B (A: n x m, B: m x p, C: n x p) with a
  * chosen algorithm:
@@ -63,7 +65,10 @@ typedef enum ds_tri_kind {
   DS_TRI_STRICT_UPPER
 } ds_tri_kind_t;
 
-/* Entries stored for an n x n matrix of this kind. */
+/* Number of stored entries. The checked form reports a bad kind or
+ * an unrepresentable count without changing *out_count. The direct
+ * form returns zero for an empty triangle or either error. */
+ds_status_t ds_tri_size_ex(size_t n, ds_tri_kind_t kind, size_t *out_count);
 size_t ds_tri_size(size_t n, ds_tri_kind_t kind);
 /* Packed index of (i, j); DS_ERR_RANGE outside the triangle. */
 ds_status_t ds_tri_index(size_t n, ds_tri_kind_t kind, size_t i, size_t j,
@@ -100,7 +105,7 @@ ds_status_t ds_cholesky_solve(const double *l, size_t n, const double *b,
  * the factorization then stops there. */
 ds_status_t ds_lu(double *a, size_t n, size_t *perm, int *out_sign);
 /* solves A x = b from the factorization; x must not alias b
- * (DS_ERR_INVALID) */
+ * (DS_ERR_INVALID). An out-of-range permutation entry gives DS_ERR_RANGE. */
 ds_status_t ds_lu_solve(const double *lu, const size_t *perm, size_t n,
                         const double *b, double *x);
 /* det A, 0 for a singular A */

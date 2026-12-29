@@ -1,5 +1,4 @@
 #include <dsa/structures/circular_buffer.h>
-#include <stdlib.h>
 
 static ds_circular_buffer_t *
 circular_buffer_create_internal(size_t capacity, bool overwrite,
@@ -28,8 +27,8 @@ circular_buffer_create_internal(size_t capacity, bool overwrite,
     return NULL;
   }
   buffer->nil->placeholder = buffer->nil;
-  buffer->data = (ds_circular_buffer_node_t **)ds_context_alloc(
-      context, slots * sizeof(ds_circular_buffer_node_t *));
+  buffer->data = (ds_circular_buffer_node_t **)ds_context_alloc_array(
+      context, slots, sizeof(ds_circular_buffer_node_t *));
   if (buffer->data == NULL) {
     ds_context_free(context, buffer->nil);
     ds_context_free(context, buffer);
@@ -151,9 +150,14 @@ ds_circular_buffer_peek_tail(ds_circular_buffer_t *buffer) {
   if (buffer->size == 0) {
     return buffer->nil;
   }
-  index = (buffer->tail + buffer->capacity - 1) % buffer->capacity;
+  index = buffer->tail == 0 ? buffer->capacity - 1 : buffer->tail - 1;
   node = buffer->data[index];
   return node;
+}
+
+static size_t circular_slot(const ds_circular_buffer_t *buffer, size_t i) {
+  size_t tail = buffer->capacity - buffer->head;
+  return i < tail ? buffer->head + i : i - tail;
 }
 
 ds_circular_buffer_node_t *ds_circular_buffer_at(ds_circular_buffer_t *buffer,
@@ -162,7 +166,7 @@ ds_circular_buffer_node_t *ds_circular_buffer_at(ds_circular_buffer_t *buffer,
   if (index >= buffer->size) {
     return buffer->nil;
   }
-  node = buffer->data[(buffer->head + index) % buffer->capacity];
+  node = buffer->data[circular_slot(buffer, index)];
   return node;
 }
 
@@ -171,7 +175,7 @@ void ds_circular_buffer_walk_forward(
     void (*callback)(ds_circular_buffer_node_t *)) {
   size_t i;
   for (i = 0; i < buffer->size; i++) {
-    callback(buffer->data[(buffer->head + i) % buffer->capacity]);
+    callback(buffer->data[circular_slot(buffer, i)]);
   }
 }
 
@@ -188,7 +192,7 @@ circular_buffer_destroy_internal(ds_circular_buffer_t *buffer,
   size_t i;
   if (destroy != NULL) {
     for (i = 0; i < buffer->size; i++) {
-      destroy(buffer->data[(buffer->head + i) % buffer->capacity], user);
+      destroy(buffer->data[circular_slot(buffer, i)], user);
     }
   }
   ds_context_free(buffer->context, buffer->data);
@@ -224,7 +228,7 @@ static bool circular_buffer_clone_nodes(
   size_t i;
   for (i = 0; i < buffer->size; i++) {
     ds_circular_buffer_node_t *node =
-        clone_node(buffer->data[(buffer->head + i) % buffer->capacity]);
+        clone_node(buffer->data[circular_slot(buffer, i)]);
     if (node == NULL) {
       return false;
     }

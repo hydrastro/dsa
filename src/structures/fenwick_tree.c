@@ -1,7 +1,6 @@
 #include <dsa/core/checked.h>
 #include <dsa/structures/fenwick_tree.h>
 #include <limits.h>
-#include <stdlib.h>
 
 typedef struct fw_term {
   unsigned long magnitude;
@@ -163,7 +162,7 @@ static ds_fenwick_tree_t *fenwick_tree_create_internal(size_t size,
   tree->context = context != NULL ? context : ds_default_context();
 
   tree->size = size;
-  tree->data = (long *)ds_context_alloc(context, (size + 1) * sizeof(long));
+  tree->data = (long *)ds_context_alloc_array(context, size + 1, sizeof(long));
   if (tree->data == NULL) {
     ds_context_free(context, tree);
     return NULL;

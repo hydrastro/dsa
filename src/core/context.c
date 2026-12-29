@@ -1,6 +1,9 @@
+#include <dsa/core/checked.h>
 #include <dsa/core/context.h>
-#include <stdlib.h>
 #include <string.h>
+
+#ifndef DS_NO_DEFAULT_HEAP
+#include <stdlib.h>
 
 static void *ctx_default_alloc(size_t size, void *user) {
   (void)user;
@@ -19,32 +22,29 @@ static void ctx_default_free(void *ptr, void *user) {
   free(ptr);
 }
 
+#define CTX_CALLBACKS ctx_default_alloc, ctx_default_calloc, \
+                      ctx_default_realloc, ctx_default_free
+#define CTX_RESOURCE DS_RESOURCE_HEAP
+#else
+#define CTX_CALLBACKS NULL, NULL, NULL, NULL
+#define CTX_RESOURCE 0U
+#endif
+
+/* A new context never inherits mutations of the process default. */
+#define CTX_INIT                                                              \
+  { CTX_CALLBACKS, NULL, NULL,                                                \
+    {DS_OK, NULL, NULL, NULL, NULL, 0UL, NULL, DS_ERROR_UNCLASSIFIED, NULL, 0}, \
+    0U, CTX_RESOURCE }
+
 void ds_context_init(ds_context_t *context) {
-  if (context == NULL) {
-    return;
+  static const ds_context_t initial = CTX_INIT;
+  if (context != NULL) {
+    *context = initial;
   }
-  context->alloc = ctx_default_alloc;
-  context->calloc = ctx_default_calloc;
-  context->realloc = ctx_default_realloc;
-  context->free = ctx_default_free;
-  context->user = NULL;
-  context->diagnostic_sink = NULL;
-  ds_error_clear(&context->last_error);
-  context->flags = 0U;
-  context->resource = DS_RESOURCE_HEAP;
 }
 
 ds_context_t *ds_default_context(void) {
-  static ds_context_t context = {ctx_default_alloc,
-                                 ctx_default_calloc,
-                                 ctx_default_realloc,
-                                 ctx_default_free,
-                                 NULL,
-                                 NULL,
-                                 {DS_OK, NULL, NULL, NULL, NULL, 0UL, NULL,
-                                  DS_ERROR_UNCLASSIFIED, NULL, 0},
-                                 0U,
-                                 DS_RESOURCE_HEAP};
+  static ds_context_t context = CTX_INIT;
   return &context;
 }
 
@@ -74,14 +74,31 @@ void *ds_context_alloc(ds_context_t *context, size_t size) {
   return memory;
 }
 
+static bool ctx_bytes(ds_context_t *context, size_t count, size_t size,
+                      size_t *out) {
+  if (!ds_size_mul(count, size, out)) {
+    DS_CONTEXT_ERROR(context, DS_ERR_OVERFLOW, "ds.alloc/size_overflow",
+                     "context", "Allocation size overflows size_t");
+    return false;
+  }
+  return true;
+}
+
+void *ds_context_alloc_array(ds_context_t *context, size_t count, size_t size) {
+  size_t bytes;
+  if (!ctx_bytes(context, count, size, &bytes)) {
+    return NULL;
+  }
+  return ds_context_alloc(context, bytes);
+}
+
 void *ds_context_calloc(ds_context_t *context, size_t count, size_t size) {
   void *memory;
+  size_t bytes;
   if (context == NULL) {
     context = ds_default_context();
   }
-  if (size != 0 && count > (size_t)-1 / size) {
-    DS_CONTEXT_ERROR(context, DS_ERR_OVERFLOW, "ds.alloc/size_overflow",
-                     "context", "Allocation size overflows size_t");
+  if (!ctx_bytes(context, count, size, &bytes)) {
     return NULL;
   }
   if (context->calloc == NULL) {
@@ -90,7 +107,7 @@ void *ds_context_calloc(ds_context_t *context, size_t count, size_t size) {
     return NULL;
   }
   memory = context->calloc(count, size, context->user);
-  if (memory == NULL && count != 0 && size != 0) {
+  if (memory == NULL && bytes != 0) {
     DS_CONTEXT_ERROR(context, DS_ERR_ALLOC, "ds.alloc/calloc_failed",
                      "context", "Memory allocation failed");
   }
@@ -145,6 +162,17 @@ void *ds_context_resize(ds_context_t *context, void *ptr, size_t used,
     ds_context_free(context, ptr);
   }
   return next;
+}
+
+void *ds_context_resize_array(ds_context_t *context, void *ptr, size_t used,
+                              size_t count, size_t size) {
+  size_t live;
+  size_t bytes;
+  if (!ctx_bytes(context, count, size, &bytes) ||
+      !ctx_bytes(context, used, size, &live)) {
+    return NULL;
+  }
+  return ds_context_resize(context, ptr, live, bytes);
 }
 
 void ds_context_free(ds_context_t *context, void *ptr) {

@@ -86,6 +86,9 @@ ds_status_t ds_error_set(ds_error_t *error, ds_status_t status, const char *id,
 ds_status_t ds_error_set_desc(ds_error_t *error, const ds_error_desc_t *desc,
                               const char *file, unsigned long line,
                               const char *function);
+/* No allocation. A nonempty buffer is always NUL terminated. Returns
+ * the full length excluding the terminator, or -1 for a missing or
+ * zero-size buffer or a length greater than INT_MAX. */
 int ds_error_format(const ds_error_t *error, char *buffer, size_t buffer_size);
 
 #ifdef __cplusplus

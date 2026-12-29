@@ -11,6 +11,8 @@
 extern "C" {
 #endif
 
+/* UTF-8 uses one octet per C byte. The decoder rejects a native value
+ * above 255 in any position, independently of the scalar-value flags. */
 #define DS_U8_REJECT_SURROGATE 0x01u
 #define DS_U8_REJECT_NONCHAR 0x02u
 #define DS_U8_REJECT_OVERLONG 0x04u

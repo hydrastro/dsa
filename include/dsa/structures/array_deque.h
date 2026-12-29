@@ -48,6 +48,8 @@ typedef struct ds_array_deque {
 
 ds_status_t ds_array_deque_init(ds_array_deque_t *deque, size_t elem_size,
                                 ds_context_t *context);
+/* Capacity counts elements. An unrepresentable capacity * elem_size
+ * returns DS_ERR_OVERFLOW before modifying the deque. */
 ds_status_t ds_array_deque_init_buffer(ds_array_deque_t *deque,
                                        size_t elem_size, void *buffer,
                                        size_t capacity);

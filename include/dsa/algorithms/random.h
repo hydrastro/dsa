@@ -61,7 +61,9 @@ typedef struct ds_rng {
 void ds_rng_seed(ds_rng_t *rng, unsigned long seed);
 unsigned long ds_rng_next(ds_rng_t *rng);
 unsigned long ds_rng_callback(void *rng);
+/* [0, bound) for every nonzero bound. Zero requests one raw 32-bit draw. */
 unsigned long ds_rng_bounded(ds_rng_t *rng, unsigned long bound);
+/* Inclusive endpoints. Returns low if high <= low. */
 long ds_rng_range(ds_rng_t *rng, long low, long high);
 double ds_rng_double(ds_rng_t *rng);
 double ds_rng_normal(ds_rng_t *rng);
@@ -134,7 +136,10 @@ typedef enum ds_reservoir_algorithm {
 /* Reads the stream through next (DS_NOT_FOUND at its end; other statuses
  * are returned) into reservoir (k elements). The number of stream items
  * goes to *out_seen; when it is below k only that many are filled.
- * Elements above 64 bytes need one scratch element from the context. */
+ * Elements above 64 bytes need one scratch element from the context.
+ * An unrepresentable reservoir is rejected before the first callback.
+ * A stream longer than SIZE_MAX consumes one extra item, then reports
+ * DS_ERR_OVERFLOW with *out_seen at SIZE_MAX. */
 typedef ds_status_t (*ds_stream_next_func_t)(void *out_elem, void *user);
 ds_status_t ds_reservoir_sample(ds_stream_next_func_t next, void *user,
                                 size_t elem_size, size_t k, void *reservoir,

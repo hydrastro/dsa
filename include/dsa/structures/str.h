@@ -50,6 +50,15 @@ ds_str_t *ds_str_clone(ds_str_t *s);
 ds_str_t *ds_str_clone_cap(ds_str_t *s);
 int ds_str_cmp(ds_str_t *a, ds_str_t *b);
 int ds_str_eq(ds_str_t *a, ds_str_t *b);
+/* Find a nonempty native byte sequence. Forward search starts at start.
+ * Reverse search uses [0, min(end, len)). The checked forms return
+ * DS_NOT_FOUND for a miss and DS_ERR_INVALID for an empty needle.
+ * Only DS_OK sets *out. The long forms return -1 on failure or if the
+ * index does not fit in long. */
+ds_status_t ds_str_find_ex(const ds_str_t *s, const void *needle, size_t n,
+                           size_t start, size_t *out);
+ds_status_t ds_str_rfind_ex(const ds_str_t *s, const void *needle, size_t n,
+                            size_t end, size_t *out);
 long ds_str_find(ds_str_t *s, const void *needle, size_t n, size_t start);
 long ds_str_rfind(ds_str_t *s, const void *needle, size_t n, size_t start);
 void ds_str_to_upper(ds_str_t *s);
@@ -88,6 +97,8 @@ ds_status_t ds_str_append_ex(ds_str_t *s, const void *data, size_t length);
 ds_status_t ds_str_insert_ex(ds_str_t *s, size_t position, const void *data,
                              size_t length);
 ds_status_t ds_str_erase_ex(ds_str_t *s, size_t position, size_t length);
+/* DS_ERR_RANGE leaves the string intact if its last native byte
+ * cannot be represented as int. */
 ds_status_t ds_str_pop_ex(ds_str_t *s, int *out);
 /* Same-owner swap is O(1). Incompatible owners stage copies (O(capacity)
  * space) while preserving each string header's owner. Direct swap ignores

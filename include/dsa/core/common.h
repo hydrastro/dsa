@@ -39,9 +39,6 @@ extern "C" {
 #define DS_VA_COPY(dst, src) __va_copy((dst), (src))
 #elif defined(va_copy)
 #define DS_VA_COPY(dst, src) va_copy((dst), (src))
-#else
-#error                                                                        \
-    "No va_copy/__va_copy available on this platform; cannot safely copy va_list under -std=c89."
 #endif
 #endif
 #endif

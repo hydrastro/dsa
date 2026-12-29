@@ -1,7 +1,6 @@
 #include <dsa/core/checked.h>
 #include <dsa/structures/segment_tree.h>
 #include <limits.h>
-#include <stdlib.h>
 #include <string.h>
 
 static long seg_identity(const ds_segment_tree_t *st) {
@@ -94,8 +93,8 @@ static ds_status_t seg_record(seg_journal_t *journal, size_t node) {
       return DS_ERR_OVERFLOW;
     }
     capacity = journal->capacity * 2;
-    data = (seg_snapshot_t *)ds_context_alloc(st->context,
-                                              capacity * sizeof(*data));
+    data = (seg_snapshot_t *)ds_context_alloc_array(
+        st->context, capacity, sizeof(*data));
     if (data == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -283,14 +282,18 @@ static ds_status_t seg_create_internal(const long *values, size_t n,
   st->n = n;
   st->capacity = capacity;
   st->op = op;
-  st->tree = (long *)ds_context_alloc(st->context, capacity * sizeof(long));
+  st->tree =
+      (long *)ds_context_alloc_array(st->context, capacity, sizeof(long));
   st->lazy_add =
-      (long *)ds_context_alloc(st->context, capacity * sizeof(long));
+      (long *)ds_context_alloc_array(st->context, capacity, sizeof(long));
   st->lazy_set =
-      (long *)ds_context_alloc(st->context, capacity * sizeof(long));
-  st->minimum = (long *)ds_context_alloc(st->context, capacity * sizeof(long));
-  st->maximum = (long *)ds_context_alloc(st->context, capacity * sizeof(long));
-  st->has_set = (bool *)ds_context_alloc(st->context, capacity * sizeof(bool));
+      (long *)ds_context_alloc_array(st->context, capacity, sizeof(long));
+  st->minimum =
+      (long *)ds_context_alloc_array(st->context, capacity, sizeof(long));
+  st->maximum =
+      (long *)ds_context_alloc_array(st->context, capacity, sizeof(long));
+  st->has_set =
+      (bool *)ds_context_alloc_array(st->context, capacity, sizeof(bool));
   if (st->tree == NULL || st->lazy_add == NULL || st->lazy_set == NULL ||
       st->minimum == NULL || st->maximum == NULL || st->has_set == NULL) {
     ds_segment_tree_destroy(st);

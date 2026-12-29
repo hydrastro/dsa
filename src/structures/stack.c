@@ -1,5 +1,4 @@
 #include <dsa/structures/stack.h>
-#include <stdlib.h>
 
 static ds_stack_t *stack_create_internal(ds_context_t *context) {
   ds_stack_t *stack;

@@ -1,5 +1,4 @@
 #include <dsa/structures/queue.h>
-#include <stdlib.h>
 
 static ds_queue_t *queue_create_internal(ds_context_t *context) {
   ds_queue_t *queue;

@@ -26,6 +26,11 @@ for the modules you use. If you only need packed arrays, bitvectors
 or succinct trees, [`make succinct`](docs/building.md#building-just-the-succinct-structures)
 builds a smaller static library without the file formats.
 
+If your target has no system heap, [`make embedded`](docs/building.md#building-without-a-system-heap)
+builds a static subset with fixed buffers, allocator contexts, Results and
+diagnostics. The [sensor example](examples/sensor_window.c) keeps a sliding
+window of readings in four caller-owned slots.
+
 ```sh
 make -j4
 make examples

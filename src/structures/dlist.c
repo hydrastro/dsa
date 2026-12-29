@@ -1,6 +1,4 @@
 #include <dsa/structures/dlist.h>
-#include <stdio.h>
-#include <stdlib.h>
 
 static ds_dlist_t *dlist_create_internal(ds_context_t *context) {
   ds_dlist_t *list;

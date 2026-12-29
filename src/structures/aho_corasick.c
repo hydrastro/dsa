@@ -1,7 +1,6 @@
 #include <dsa/structures/aho_corasick.h>
 #include <dsa/core/platform.h>
 #include <limits.h>
-#include <stdlib.h>
 
 typedef ds_aho_corasick_node_t ac_node_t;
 

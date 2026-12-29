@@ -141,6 +141,9 @@ void ds_diagnostic_emit_desc(ds_diagnostic_sink_t *sink,
                              const ds_diagnostic_arg_t *args, size_t arg_count,
                              const char *file, unsigned long line,
                              const char *function);
+/* No allocation. A nonempty buffer is always NUL terminated. Returns
+ * the full length excluding the terminator, or -1 for a missing or
+ * zero-size buffer or a length greater than INT_MAX. */
 int ds_diagnostic_format(const ds_diagnostic_t *diagnostic, char *buffer,
                          size_t buffer_size);
 

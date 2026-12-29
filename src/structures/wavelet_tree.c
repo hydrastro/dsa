@@ -1,6 +1,5 @@
 #include <dsa/core/platform.h>
 #include <dsa/structures/wavelet_tree.h>
-#include <stdlib.h>
 
 static void wavelet_destroy_node(ds_wavelet_tree_t *wt,
                                  ds_wavelet_node_t *node);
@@ -122,9 +121,9 @@ ds_status_t ds_wavelet_tree_create_context(const size_t *sequence,
   wt->length = length;
   wt->sigma = sigma;
   if (lo < hi) {
-    dest = (size_t *)ds_context_alloc(context, length * sizeof(*dest));
+    dest = (size_t *)ds_context_alloc_array(context, length, sizeof(*dest));
     if (dest != NULL) {
-      spare = (size_t *)ds_context_alloc(context, length * sizeof(*spare));
+      spare = (size_t *)ds_context_alloc_array(context, length, sizeof(*spare));
     }
     if (spare == NULL) {
       st = DS_ERR_ALLOC;

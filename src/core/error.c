@@ -1,7 +1,6 @@
-#define _POSIX_C_SOURCE 200112L
+#include "format.h"
 #include <dsa/core/context.h>
 #include <dsa/core/error.h>
-#include <stdio.h>
 #include <string.h>
 
 void ds_error_clear(ds_error_t *error) {
@@ -78,12 +77,18 @@ int ds_error_format(const ds_error_t *error, char *buffer,
   const char *message;
   const char *file;
   const char *function;
+  ds_text_buffer_t text;
+  char digits[sizeof(unsigned long) * CHAR_BIT / 3 + 2];
+  char *cursor = digits + sizeof(digits);
+  unsigned long line;
 
   if (buffer == NULL || buffer_size == 0U) {
     return -1;
   }
+  ds_text_begin(&text, buffer, buffer_size);
   if (error == NULL || error->status == DS_OK) {
-    return snprintf(buffer, buffer_size, "[OK]");
+    ds_text_append(&text, "[OK]");
+    return ds_text_end(&text);
   }
 
   id = error->id != NULL ? error->id : "ds.error/unknown";
@@ -92,9 +97,20 @@ int ds_error_format(const ds_error_t *error, char *buffer,
   file = error->file != NULL ? error->file : "?";
   function = error->function != NULL ? error->function : "?";
 
-  return snprintf(buffer, buffer_size, "[%s] %s (%s): %s at %s:%lu:%s",
-                  ds_status_name(error->status), id, module, message, file,
-                  error->line, function);
+  line = error->line;
+  *--cursor = '\0';
+  do {
+    *--cursor = (char)('0' + (int)(line % 10UL));
+    line /= 10UL;
+  } while (line != 0);
+  ds_text_record(&text, ds_status_name(error->status), id, module, message);
+  ds_text_append(&text, " at ");
+  ds_text_append(&text, file);
+  ds_text_append(&text, ":");
+  ds_text_append(&text, cursor);
+  ds_text_append(&text, ":");
+  ds_text_append(&text, function);
+  return ds_text_end(&text);
 }
 
 bool ds_error_matches(const ds_error_t *error, const char *id) {

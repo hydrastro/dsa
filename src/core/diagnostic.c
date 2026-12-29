@@ -1,9 +1,7 @@
-#define _POSIX_C_SOURCE 200112L
+#include "format.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/context.h>
 #include <dsa/core/diagnostic.h>
-#include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 static void diagnostics_collector_emit(ds_diagnostic_sink_t *sink,
@@ -69,22 +67,23 @@ int ds_diagnostic_format(const ds_diagnostic_t *diagnostic, char *buffer,
   const char *id;
   const char *module;
   const char *message;
-  int n;
+  ds_text_buffer_t text;
 
   if (buffer == NULL || buffer_size == 0U) {
     return -1;
   }
+  ds_text_begin(&text, buffer, buffer_size);
   if (diagnostic == NULL) {
-    return snprintf(buffer, buffer_size, "[DIAGNOSTIC NULL]");
+    ds_text_append(&text, "[DIAGNOSTIC NULL]");
+    return ds_text_end(&text);
   }
 
   id = diagnostic->id != NULL ? diagnostic->id : "ds.diagnostic/unknown";
   module = diagnostic->module != NULL ? diagnostic->module : "unknown";
   message = diagnostic->message != NULL ? diagnostic->message : "";
-  n = snprintf(buffer, buffer_size, "[%s] %s (%s): %s",
-               ds_diagnostic_level_name(diagnostic->level), id, module,
-               message);
-  return n;
+  ds_text_record(&text, ds_diagnostic_level_name(diagnostic->level), id,
+                 module, message);
+  return ds_text_end(&text);
 }
 
 struct ds_diagnostic_snapshot {

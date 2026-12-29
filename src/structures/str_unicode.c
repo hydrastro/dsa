@@ -1,6 +1,6 @@
+#include "core/octets.h"
 #include <dsa/structures/str_unicode.h>
 #include <limits.h>
-#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -14,19 +14,25 @@ int ds__is_nonchar(unsigned long cp) {
   return 0;
 }
 
+static bool u8_continuation(unsigned char c) {
+  return c >= 0x80u && c < 0xC0u;
+}
+
 int ds__decode_one(const unsigned char *s, size_t n, size_t *adv,
                    unsigned long *out, unsigned int flags) {
   unsigned long cp;
-  size_t need;
 
   if (n == 0) {
     return 0;
+  }
+  if (!DS_IS_OCTET(s[0])) {
+    return -1;
   }
   if (s[0] < 0x80u) {
     *adv = 1;
     cp = s[0];
   } else if ((s[0] & 0xE0u) == 0xC0u) {
-    if (n < 2 || (s[1] & 0xC0u) != 0x80u) {
+    if (n < 2 || !u8_continuation(s[1])) {
       return -1;
     }
     cp = ((unsigned long)(s[0] & 0x1Fu) << 6) | (unsigned long)(s[1] & 0x3Fu);
@@ -35,7 +41,7 @@ int ds__decode_one(const unsigned char *s, size_t n, size_t *adv,
       return -1;
     }
   } else if ((s[0] & 0xF0u) == 0xE0u) {
-    if (n < 3 || (s[1] & 0xC0u) != 0x80u || (s[2] & 0xC0u) != 0x80u) {
+    if (n < 3 || !u8_continuation(s[1]) || !u8_continuation(s[2])) {
       return -1;
     }
     cp = ((unsigned long)(s[0] & 0x0Fu) << 12) |
@@ -48,8 +54,8 @@ int ds__decode_one(const unsigned char *s, size_t n, size_t *adv,
       return -1;
     }
   } else if ((s[0] & 0xF8u) == 0xF0u) {
-    if (n < 4 || (s[1] & 0xC0u) != 0x80u || (s[2] & 0xC0u) != 0x80u ||
-        (s[3] & 0xC0u) != 0x80u) {
+    if (n < 4 || !u8_continuation(s[1]) || !u8_continuation(s[2]) ||
+        !u8_continuation(s[3])) {
       return -1;
     }
     cp = ((unsigned long)(s[0] & 0x07u) << 18) |
@@ -76,7 +82,6 @@ int ds__decode_one(const unsigned char *s, size_t n, size_t *adv,
   if (out) {
     *out = cp;
   }
-  (void)need;
   return 1;
 }
 
@@ -131,7 +136,7 @@ int ds_str_u8_pop_cp(ds_str_t *s, unsigned long *out_cp) {
   i = len;
   while (i > 0) {
     unsigned char c = p[i - 1];
-    if ((c & 0xC0u) != 0x80u) {
+    if (!u8_continuation(c)) {
       size_t adv;
       unsigned long cp;
       if (ds__decode_one(p + (i - 1), len - (i - 1), &adv, &cp,
@@ -257,7 +262,7 @@ int ds_str_u8_prev(const char *buf, size_t len, size_t *ioff,
     if (j > len) {
       j = len;
     }
-    while (j > 0 && (p[j - 1] & 0xC0u) == 0x80u) {
+    while (j > 0 && u8_continuation(p[j - 1])) {
       --j;
     }
     if (j == 0) {
@@ -286,7 +291,7 @@ size_t ds_str_u8_cp_to_byte(const ds_str_t *s, size_t cp_index,
   size_t cp = 0;
   const unsigned char *p;
   if (!s) {
-    return SIZE_MAX;
+    return ((size_t)-1);
   }
   n = s->len;
   p = (const unsigned char *)s->buf;
@@ -294,7 +299,7 @@ size_t ds_str_u8_cp_to_byte(const ds_str_t *s, size_t cp_index,
     size_t adv;
     int r = ds__decode_one(p + i, n - i, &adv, NULL, flags);
     if (r <= 0) {
-      return SIZE_MAX;
+      return ((size_t)-1);
     }
     if (cp == cp_index) {
       return i;
@@ -302,14 +307,14 @@ size_t ds_str_u8_cp_to_byte(const ds_str_t *s, size_t cp_index,
     ++cp;
     i += adv;
   }
-  return (cp_index == cp) ? i : SIZE_MAX;
+  return (cp_index == cp) ? i : ((size_t)-1);
 }
 
 int ds_str_u8_slice_cp(ds_str_t *dst, const ds_str_t *src, size_t start_cp,
                        size_t count_cp, unsigned int flags) {
   size_t a, b;
   size_t start_byte = ds_str_u8_cp_to_byte(src, start_cp, flags);
-  if (start_byte == SIZE_MAX) {
+  if (start_byte == ((size_t)-1)) {
     return -1;
   }
 
@@ -323,7 +328,7 @@ int ds_str_u8_slice_cp(ds_str_t *dst, const ds_str_t *src, size_t start_cp,
     }
     end_cp = start_cp + count_cp;
     end_byte = ds_str_u8_cp_to_byte(src, end_cp, flags);
-    if (end_byte == SIZE_MAX) {
+    if (end_byte == ((size_t)-1)) {
       return -1;
     }
     a = start_byte;
@@ -454,7 +459,7 @@ long ds_str_find_ascii_folded(ds_str_t *s, const void *needle, size_t n,
     return -1;
   }
   len = s->len;
-  if (start > len) {
+  if (start > len || n > len - start) {
     return -1;
   }
   h = (const unsigned char *)s->buf;
@@ -462,18 +467,18 @@ long ds_str_find_ascii_folded(ds_str_t *s, const void *needle, size_t n,
     unsigned char t = ds__ascii_fold(nd[0]);
     for (i = start; i < len; ++i) {
       if (ds__ascii_fold(h[i]) == t) {
-        return (long)i;
+        return i > LONG_MAX ? -1 : (long)i;
       }
     }
     return -1;
   }
-  for (i = start; i + n <= len; ++i) {
+  for (i = start; i <= len - n; ++i) {
     size_t k = 0;
     while (k < n && ds__ascii_fold(h[i + k]) == ds__ascii_fold(nd[k])) {
       ++k;
     }
     if (k == n) {
-      return (long)i;
+      return i > LONG_MAX ? -1 : (long)i;
     }
   }
   return -1;
@@ -532,7 +537,7 @@ int ds_str_view_u8_prev(ds_str_view_t v, size_t *ioff, unsigned long *out_cp,
   {
     size_t j = i, start, adv;
     unsigned long cp;
-    while (j > 0 && (p[j - 1] & 0xC0u) == 0x80u) {
+    while (j > 0 && u8_continuation(p[j - 1])) {
       --j;
     }
     if (j == 0) {
@@ -899,17 +904,17 @@ size_t ds_str_u8_cursor_prev(const ds_str_t *s, size_t cursor_byte) {
   int r;
 
   if (!s) {
-    return SIZE_MAX;
+    return ((size_t)-1);
   }
   if (cursor_byte > s->len) {
     cursor_byte = s->len;
   }
   if (ds_ucd_init_once() != 0) {
-    return SIZE_MAX;
+    return ((size_t)-1);
   }
 
   if (ds_str_u8_grapheme_iter_init(&it, s) != 0) {
-    return SIZE_MAX;
+    return ((size_t)-1);
   }
 
   while ((r = ds_str_u8_grapheme_next(&it, &a, &n)) == 1) {
@@ -919,7 +924,7 @@ size_t ds_str_u8_cursor_prev(const ds_str_t *s, size_t cursor_byte) {
     last_start = a;
   }
   if (r < 0) {
-    return SIZE_MAX;
+    return ((size_t)-1);
   }
 
   return last_start;
@@ -931,17 +936,17 @@ size_t ds_str_u8_cursor_next(const ds_str_t *s, size_t cursor_byte) {
   int r;
 
   if (!s) {
-    return SIZE_MAX;
+    return ((size_t)-1);
   }
   if (cursor_byte >= s->len) {
     return s->len;
   }
   if (ds_ucd_init_once() != 0) {
-    return SIZE_MAX;
+    return ((size_t)-1);
   }
 
   if (ds_str_u8_grapheme_iter_init(&it, s) != 0) {
-    return SIZE_MAX;
+    return ((size_t)-1);
   }
 
   while ((r = ds_str_u8_grapheme_next(&it, &a, &n)) == 1) {
@@ -954,7 +959,7 @@ size_t ds_str_u8_cursor_next(const ds_str_t *s, size_t cursor_byte) {
     }
   }
   if (r < 0) {
-    return SIZE_MAX;
+    return ((size_t)-1);
   }
   return s->len;
 }

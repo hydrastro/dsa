@@ -1,7 +1,6 @@
 #include "core/word.h"
 #include <dsa/structures/bitvector.h>
 #include <limits.h>
-#include <stdlib.h>
 
 #define DS_BV_BITS_PER_WORD DS_ULONG_BITS
 /* A block stores the count in preceding words of its superblock.
@@ -27,8 +26,8 @@ static ds_bitvector_t *bitvector_create_internal(size_t num_bits,
   bv->num_bits = num_bits;
   bv->num_words = num_words;
   bv->words = num_words == 0 ? NULL
-                             : (unsigned long *)ds_context_alloc(
-                                   context, num_words * sizeof(unsigned long));
+                             : (unsigned long *)ds_context_alloc_array(
+                                   context, num_words, sizeof(unsigned long));
   if (num_words != 0 && bv->words == NULL) {
     ds_context_free(context, bv);
     return NULL;
@@ -120,10 +119,10 @@ ds_status_t ds_bitvector_build_ex(ds_bitvector_t *bv) {
     return DS_ERR_OVERFLOW;
   }
   /* Publish both levels together after both allocations succeed. */
-  superblock_rank =
-      (size_t *)ds_context_alloc(bv->context, superblocks * sizeof(size_t));
-  block_rank = (unsigned short *)ds_context_alloc(
-      bv->context, (blocks + 1) * sizeof(unsigned short));
+  superblock_rank = (size_t *)ds_context_alloc_array(
+      bv->context, superblocks, sizeof(size_t));
+  block_rank = (unsigned short *)ds_context_alloc_array(
+      bv->context, blocks + 1, sizeof(unsigned short));
   if (superblock_rank == NULL || block_rank == NULL) {
     ds_context_free(bv->context, superblock_rank);
     ds_context_free(bv->context, block_rank);

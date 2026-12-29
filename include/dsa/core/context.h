@@ -31,10 +31,11 @@ extern "C" {
  * Resource traits: what the context's allocator can do. Structures that
  * grow by realloc, free individual nodes or transfer nodes between
  * containers depend on these, and a fixed pool or an arena is not a
- * general heap. ds_context_init describes the C heap; the
- * ds_context_use_* adapters (arena, pool, buddy, debug) set their own; a
- * context given custom functions should describe them with
- * ds_context_set_resource.
+ * general heap. ds_context_init normally describes the C heap.
+ * A library built with DS_NO_DEFAULT_HEAP starts with no allocation
+ * callbacks or traits. Bind an allocator before requesting storage.
+ * The ds_context_use_* adapters (arena, pool, buddy, debug) set their
+ * own traits. Describe custom functions with ds_context_set_resource.
  */
 #define DS_RESOURCE_REALLOC 0x1u      /* resizes any live block */
 #define DS_RESOURCE_FREE 0x2u         /* free returns memory for reuse */
@@ -69,6 +70,9 @@ void ds_context_set_diagnostic_sink(ds_context_t *context,
  * the caller (custom allocators must honor that contract).
  */
 void *ds_context_alloc(ds_context_t *context, size_t size);
+/* Uninitialized storage for count elements. Like calloc, reports
+ * DS_ERR_OVERFLOW without calling the allocator if count * size wraps. */
+void *ds_context_alloc_array(ds_context_t *context, size_t count, size_t size);
 void *ds_context_calloc(ds_context_t *context, size_t count, size_t size);
 void *ds_context_realloc(ds_context_t *context, void *ptr, size_t size);
 /* Resize a block when the caller knows the length of its live prefix.
@@ -79,6 +83,11 @@ void *ds_context_realloc(ds_context_t *context, void *ptr, size_t size);
  * block. An arena retains that storage until reset. */
 void *ds_context_resize(ds_context_t *context, void *ptr, size_t used,
                         size_t size);
+/* Like resize, with used and count in elements of size bytes. Both
+ * products are checked before any callback, including on shrink. An
+ * overflow records DS_ERR_OVERFLOW and leaves the original block live. */
+void *ds_context_resize_array(ds_context_t *context, void *ptr, size_t used,
+                              size_t count, size_t size);
 void ds_context_free(ds_context_t *context, void *ptr);
 /* the resource traits (NULL: the default context) */
 unsigned int ds_context_resource(const ds_context_t *context);

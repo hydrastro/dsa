@@ -1,3 +1,4 @@
+#include "core/random_index.h"
 #include <dsa/algorithms/random.h>
 #include <dsa/core/checked.h>
 #include <float.h>
@@ -50,42 +51,57 @@ unsigned long ds_rng_callback(void *rng) {
   return ds_rng_next((ds_rng_t *)rng);
 }
 
+/* Draw the full value width of unsigned long from successive 32-bit
+ * outputs. Sequence the calls explicitly so the first supplies high bits. */
+static unsigned long rng_word(ds_rng_t *rng) {
+  unsigned long word = ds_rng_next(rng);
+  unsigned int bits;
+  for (bits = 32; bits < DS_ULONG_BITS; bits += 32) {
+    word = (word << 16 << 16) | ds_rng_next(rng);
+  }
+  return word;
+}
+
 unsigned long ds_rng_bounded(ds_rng_t *rng, unsigned long bound) {
   unsigned long threshold;
   unsigned long x;
-  if (bound == 0 || bound > M32) {
+  if (bound == 0 || bound - 1 == M32) {
     return ds_rng_next(rng);
   }
-  threshold = (M32 - bound + 1UL) % bound;
-  for (;;) {
-    x = ds_rng_next(rng);
-    if (x >= threshold) {
-      return x % bound;
-    }
+  if (bound <= M32) {
+    threshold = (M32 - bound + 1UL) % bound;
+    do {
+      x = ds_rng_next(rng);
+    } while (x < threshold);
+  } else {
+    threshold = (0UL - bound) % bound;
+    do {
+      x = rng_word(rng);
+    } while (x < threshold);
   }
+  return x % bound;
 }
 
 long ds_rng_range(ds_rng_t *rng, long low, long high) {
   unsigned long span;
   unsigned long r;
-  unsigned long limit;
   if (high <= low) {
     return low;
   }
-  span =
-      (unsigned long)high - (unsigned long)low; /* high - low, no overflow */
-  if (span < M32) {
-    return (long)((unsigned long)low + ds_rng_bounded(rng, span + 1UL));
+  span = (unsigned long)high - (unsigned long)low;
+  r = span == ULONG_MAX ? rng_word(rng) : ds_rng_bounded(rng, span + 1);
+  /* Convert only nonnegative values representable as signed long. */
+  if (r > (unsigned long)LONG_MAX) {
+    return (long)(r - (0UL - (unsigned long)low));
   }
-  /* Only reachable when long is wider than 32 bits: combine two draws. */
-  limit = span == ~0UL ? ~0UL : ~0UL - ~0UL % (span + 1UL);
-  do {
-    r = (ds_rng_next(rng) << 16 << 16) | ds_rng_next(rng);
-  } while (span != ~0UL && r >= limit);
-  if (span != ~0UL) {
-    r %= span + 1UL;
+  return low + (long)r;
+}
+
+static size_t rnd_index(ds_rng_t *rng, size_t bound) {
+  if ((size_t)(unsigned long)bound == bound) {
+    return (size_t)ds_rng_bounded(rng, (unsigned long)bound);
   }
-  return (long)((unsigned long)low + r);
+  return ds_uniform_index(ds_rng_callback, rng, bound);
 }
 
 double ds_rng_double(ds_rng_t *rng) {
@@ -135,6 +151,12 @@ void ds_rng_jump(ds_rng_t *rng) {
   for (i = 0; i < 4; i++) {
     rng->s[i] = t[i];
   }
+}
+
+static bool alias_size_fits(size_t count) {
+  size_t width = sizeof(double) > sizeof(size_t) ? sizeof(double)
+                                                 : sizeof(size_t);
+  return count <= RNG_SIZE_MAX / width;
 }
 
 static ds_status_t alias_build(ds_alias_table_t *table, const double *weights,
@@ -203,7 +225,7 @@ ds_status_t ds_alias_table_init(ds_alias_table_t *table, const double *weights,
   if (count == 0) {
     return DS_ERR_INVALID;
   }
-  if (count > RNG_SIZE_MAX / sizeof(double)) {
+  if (!alias_size_fits(count)) {
     return DS_ERR_OVERFLOW;
   }
   table->count = count;
@@ -238,6 +260,9 @@ ds_status_t ds_alias_table_init_buffer(ds_alias_table_t *table,
   if (count == 0) {
     return DS_ERR_INVALID;
   }
+  if (!alias_size_fits(count)) {
+    return DS_ERR_OVERFLOW;
+  }
   table->prob = prob;
   table->alias = alias;
   table->count = count;
@@ -247,12 +272,7 @@ ds_status_t ds_alias_table_init_buffer(ds_alias_table_t *table,
 }
 
 size_t ds_alias_table_sample(const ds_alias_table_t *table, ds_rng_t *rng) {
-  size_t i;
-  if (table->count <= M32) {
-    i = (size_t)ds_rng_bounded(rng, (unsigned long)table->count);
-  } else {
-    i = (size_t)ds_rng_range(rng, 0, (long)(table->count - 1));
-  }
+  size_t i = rnd_index(rng, table->count);
   return ds_rng_double(rng) < table->prob[i] ? i : table->alias[i];
 }
 
@@ -446,13 +466,12 @@ static double rnd_unit_open(ds_rng_t *rng) {
   return u;
 }
 
-static size_t rnd_index(ds_rng_t *rng, size_t bound) {
-  size_t j;
-  if (!DS_ABOVE_U32(bound - 1)) {
-    return (size_t)ds_rng_bounded(rng, (unsigned long)bound);
-  }
-  j = (size_t)(ds_rng_double(rng) * (double)bound);
-  return j < bound ? j : bound - 1;
+/* At the counter limit, distinguish exact end of stream from one more
+ * item without overwriting an element of the reservoir. */
+static ds_status_t rnd_end(ds_stream_next_func_t next, void *user,
+                           unsigned char *scratch) {
+  ds_status_t st = next(scratch, user);
+  return st == DS_OK ? DS_ERR_OVERFLOW : st;
 }
 
 ds_status_t ds_reservoir_sample(ds_stream_next_func_t next, void *user,
@@ -462,9 +481,7 @@ ds_status_t ds_reservoir_sample(ds_stream_next_func_t next, void *user,
                                 ds_context_t *context) {
   unsigned char *res = (unsigned char *)reservoir;
   union {
-    long l;
-    double d;
-    void *p;
+    ds_max_align_t align;
     unsigned char b[64];
   } local;
   unsigned char *scratch = local.b;
@@ -486,7 +503,10 @@ ds_status_t ds_reservoir_sample(ds_stream_next_func_t next, void *user,
   if (k == 0) {
     return DS_OK;
   }
-  if (elem_size > sizeof(local)) {
+  if (k > RNG_SIZE_MAX / elem_size) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (elem_size > sizeof(local.b)) {
     scratch = (unsigned char *)ds_context_alloc(context, elem_size);
     if (scratch == NULL) {
       return DS_ERR_ALLOC;
@@ -503,6 +523,10 @@ ds_status_t ds_reservoir_sample(ds_stream_next_func_t next, void *user,
     for (;;) {
       /* the next item replaces a random slot with probability
        * k / (seen + 1) */
+      if (seen == RNG_SIZE_MAX) {
+        st = rnd_end(next, user, scratch);
+        break;
+      }
       j = rnd_index(rng, seen + 1);
       st = next(j < k ? res + j * elem_size : scratch, user);
       if (st != DS_OK) {
@@ -514,8 +538,20 @@ ds_status_t ds_reservoir_sample(ds_stream_next_func_t next, void *user,
     w = exp(log(rnd_unit_open(rng)) / (double)k);
     for (;;) {
       /* skip a geometric number of items, then replace a random slot */
-      skip = w < 1.0 ? floor(log(rnd_unit_open(rng)) / log(1.0 - w)) : 0.0;
-      while (st == DS_OK && skip >= 1.0) {
+      if (seen == RNG_SIZE_MAX) {
+        st = rnd_end(next, user, scratch);
+        break;
+      }
+      /* log(1-w) rounds to zero for small w. */
+      if (w <= 0.0) {
+        skip = (double)RNG_SIZE_MAX;
+      } else if (w < 1.0) {
+        double log_tail = w < DBL_EPSILON ? -w : log(1.0 - w);
+        skip = floor(log(rnd_unit_open(rng)) / log_tail);
+      } else {
+        skip = 0.0;
+      }
+      while (st == DS_OK && skip >= 1.0 && seen < RNG_SIZE_MAX) {
         st = next(scratch, user);
         if (st == DS_OK) {
           seen++;
@@ -523,6 +559,10 @@ ds_status_t ds_reservoir_sample(ds_stream_next_func_t next, void *user,
         }
       }
       if (st != DS_OK) {
+        break;
+      }
+      if (seen == RNG_SIZE_MAX) {
+        st = rnd_end(next, user, scratch);
         break;
       }
       st = next(res + rnd_index(rng, k) * elem_size, user);
@@ -552,9 +592,12 @@ ds_status_t ds_selection_sample(size_t n, size_t k, size_t *out_indices,
   if (k > n) {
     return DS_ERR_RANGE;
   }
+  if (k > RNG_SIZE_MAX / sizeof(*out_indices)) {
+    return DS_ERR_OVERFLOW;
+  }
   for (t = 0; t < n && chosen < k; t++) {
     /* select t with probability (k - chosen) / (n - t) */
-    if ((double)(n - t) * ds_rng_double(rng) < (double)(k - chosen)) {
+    if (rnd_index(rng, n - t) < k - chosen) {
       out_indices[chosen++] = t;
     }
   }
@@ -640,7 +683,8 @@ unsigned long ds_zipf_sample(const ds_zipf_t *z, ds_rng_t *rng) {
     } else if (kd > (double)z->n) {
       kd = (double)z->n;
     }
-    k = (unsigned long)kd;
+    /* (double)ULONG_MAX can round up to a power of two. */
+    k = kd >= (double)z->n ? z->n : (unsigned long)kd;
     if (kd - x <= z->squeeze ||
         u >= rz_hint(z->s, kd + 0.5) - rz_h(z->s, kd)) {
       return k;

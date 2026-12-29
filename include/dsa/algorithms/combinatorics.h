@@ -42,7 +42,8 @@ ds_status_t ds_combination_unrank(unsigned long rank, size_t k, size_t n,
                                   size_t *out_c);
 
 ds_status_t ds_factorial(unsigned long n, unsigned long *out);
-/* Lexicographic rank of a permutation of 0..n-1 (n <= 20 on 64-bit). */
+/* Lexicographic rank of a permutation of 0..n-1. The rank can fit
+ * even if n! does not. */
 ds_status_t ds_permutation_rank(const size_t *perm, size_t n,
                                 unsigned long *out_rank);
 ds_status_t ds_permutation_unrank(unsigned long rank, size_t n,
@@ -65,7 +66,7 @@ bool ds_sjt_next(ds_sjt_t *s, size_t *out_i);
 
 ds_status_t ds_derangement_count(unsigned long n, unsigned long *out);
 /* Uniform random derangement of 0..n-1 (n != 1) by rejection, expected
- * e tries. */
+ * e tries. The random callback supplies uniform 32-bit draws. */
 ds_status_t ds_random_derangement(size_t *out, size_t n,
                                   ds_random_func_t random, void *state);
 

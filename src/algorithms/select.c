@@ -1,6 +1,6 @@
+#include "core/random_index.h"
 #include <dsa/algorithms/select.h>
 #include <dsa/algorithms/sort.h>
-#include <dsa/core/checked.h>
 #include <math.h>
 #include <stddef.h>
 
@@ -282,29 +282,6 @@ static unsigned long sel_default_random(void *state) {
   return *x & 0xFFFFFFFFUL;
 }
 
-/* Uniform value in [0, bound) from 32-bit draws (rejection sampling). */
-static size_t sel_bounded(ds_random_func_t random, void *state, size_t bound) {
-  unsigned long x;
-  unsigned long limit;
-  size_t hi;
-  if (bound <= 1) {
-    return 0;
-  }
-  if (!DS_ABOVE_U32(bound - 1)) {
-    limit = 0xFFFFFFFFUL -
-            (0xFFFFFFFFUL % (unsigned long)bound + 1UL) % (unsigned long)bound;
-    do {
-      x = random(state) & 0xFFFFFFFFUL;
-    } while (x > limit);
-    return (size_t)(x % (unsigned long)bound);
-  }
-  /* wider than 32 bits: combine draws (bias below 2^-32 per step) */
-  hi = (size_t)(random(state) & 0xFFFFFFFFUL);
-  hi = (hi << 16) << 16;
-  hi |= (size_t)(random(state) & 0xFFFFFFFFUL);
-  return hi % bound;
-}
-
 void ds_select_randomized(void *base, size_t count, size_t elem_size, size_t k,
                           ds_compare_func_t compare, void *user,
                           ds_random_func_t random, void *random_state) {
@@ -326,7 +303,7 @@ void ds_select_randomized(void *base, size_t count, size_t elem_size, size_t k,
   sel_init(&c, base, elem_size, compare, user);
   r = (ptrdiff_t)count - 1;
   while (l < r) {
-    p = l + (ptrdiff_t)sel_bounded(random, random_state, (size_t)(r - l + 1));
+    p = l + (ptrdiff_t)ds_uniform_index(random, random_state, (size_t)(r - l + 1));
     sel_partition3(&c, l, r, p, &lt, &gt);
     if (kk < lt) {
       r = lt - 1;

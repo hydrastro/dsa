@@ -1,9 +1,11 @@
+#include "core/random_index.h"
 #include <dsa/algorithms/combinatorics.h>
+#include <dsa/core/platform.h>
 #include <limits.h>
 #include <string.h>
 
 #define CB_MAX ((unsigned long)-1)
-#define CB_BITS ((unsigned int)(CHAR_BIT * sizeof(unsigned long)))
+#define CB_BITS DS_ULONG_BITS
 
 static unsigned long cb_gcd(unsigned long a, unsigned long b) {
   unsigned long t;
@@ -62,6 +64,9 @@ ds_status_t ds_binomial(unsigned long n, unsigned long k, unsigned long *out) {
 bool ds_next_combination(size_t *c, size_t k, size_t n) {
   size_t i = k;
   size_t j;
+  if (k > n || c == NULL) {
+    return false;
+  }
   while (i > 0) {
     i--;
     if (c[i] < n - k + i) {
@@ -86,11 +91,24 @@ ds_status_t ds_combination_rank(const size_t *c, size_t k, size_t n,
   if (out_rank == NULL || (c == NULL && k > 0)) {
     return DS_ERR_NULL;
   }
+  if (k > n) {
+    return DS_ERR_RANGE;
+  }
+  if (k > (size_t)-1 / sizeof(*c) || (size_t)(unsigned long)n != n) {
+    return DS_ERR_OVERFLOW;
+  }
   for (i = 0; i < k; i++) {
     if (c[i] >= n || (i > 0 && c[i] <= c[i - 1])) {
       return DS_ERR_INVALID;
     }
-    for (j = i == 0 ? 0 : prev + 1; j < c[i]; j++) {
+    j = i == 0 ? 0 : prev + 1;
+    if (i == k - 1) {
+      if (!cb_add(rank, (unsigned long)(c[i] - j), &rank)) {
+        return DS_ERR_OVERFLOW;
+      }
+      break;
+    }
+    for (; j < c[i]; j++) {
       s = ds_binomial((unsigned long)(n - 1 - j), (unsigned long)(k - 1 - i),
                       &b);
       if (s != DS_OK || !cb_add(rank, b, &rank)) {
@@ -115,17 +133,25 @@ ds_status_t ds_combination_unrank(unsigned long rank, size_t k, size_t n,
   if (k > n) {
     return DS_ERR_RANGE;
   }
+  if (k > (size_t)-1 / sizeof(*out_c) || (size_t)(unsigned long)n != n) {
+    return DS_ERR_OVERFLOW;
+  }
   for (i = 0; i < k; i++) {
+    if (i == k - 1) {
+      if (rank >= (unsigned long)(n - j)) {
+        return DS_ERR_RANGE;
+      }
+      out_c[i] = j + (size_t)rank;
+      return DS_OK;
+    }
     for (;;) {
       if (j >= n) {
         return DS_ERR_RANGE;
       }
       s = ds_binomial((unsigned long)(n - 1 - j), (unsigned long)(k - 1 - i),
                       &b);
-      if (s != DS_OK) {
-        return s;
-      }
-      if (rank < b) {
+      /* A block larger than ULONG_MAX contains every possible rank. */
+      if (s == DS_ERR_OVERFLOW || rank < b) {
         break;
       }
       rank -= b;
@@ -154,12 +180,14 @@ ds_status_t ds_factorial(unsigned long n, unsigned long *out) {
 ds_status_t ds_permutation_rank(const size_t *perm, size_t n,
                                 unsigned long *out_rank) {
   unsigned long rank = 0;
-  unsigned long f;
   size_t i;
   size_t j;
   size_t smaller;
   if (out_rank == NULL || (perm == NULL && n > 0)) {
     return DS_ERR_NULL;
+  }
+  if (n > (size_t)-1 / sizeof(*perm) || (size_t)(unsigned long)n != n) {
+    return DS_ERR_OVERFLOW;
   }
   for (i = 0; i < n; i++) {
     if (perm[i] >= n) {
@@ -172,8 +200,10 @@ ds_status_t ds_permutation_rank(const size_t *perm, size_t n,
       }
       smaller += perm[j] < perm[i];
     }
-    if (ds_factorial((unsigned long)(n - 1 - i), &f) != DS_OK ||
-        !cb_mul(f, (unsigned long)smaller, &f) || !cb_add(rank, f, &rank)) {
+    /* Evaluate the Lehmer digits directly. A zero leading digit does
+     * not require the corresponding factorial to fit. */
+    if (!cb_mul(rank, (unsigned long)(n - i), &rank) ||
+        !cb_add(rank, (unsigned long)smaller, &rank)) {
       return DS_ERR_OVERFLOW;
     }
   }
@@ -190,6 +220,9 @@ ds_status_t ds_permutation_unrank(unsigned long rank, size_t n,
   if (out_perm == NULL && n > 0) {
     return DS_ERR_NULL;
   }
+  if (n > (size_t)-1 / sizeof(*out_perm) || (size_t)(unsigned long)n != n) {
+    return DS_ERR_OVERFLOW;
+  }
   for (i = 0; i < n; i++) {
     out_perm[i] = i;
   }
@@ -198,11 +231,11 @@ ds_status_t ds_permutation_unrank(unsigned long rank, size_t n,
       /* (n - 1 - i)! exceeds every representable rank: digit is 0 */
       continue;
     }
-    q = (size_t)(rank / f);
-    rank %= f;
-    if (i + q >= n) {
+    if (rank / f >= (unsigned long)(n - i)) {
       return DS_ERR_RANGE;
     }
+    q = (size_t)(rank / f);
+    rank %= f;
     /* move out_perm[i + q] to position i */
     {
       size_t v = out_perm[i + q];
@@ -302,12 +335,15 @@ ds_status_t ds_random_derangement(size_t *out, size_t n,
   if (n == 1) {
     return DS_ERR_RANGE;
   }
+  if (n > (size_t)-1 / sizeof(*out)) {
+    return DS_ERR_OVERFLOW;
+  }
   do {
     for (i = 0; i < n; i++) {
       out[i] = i;
     }
     for (i = n; i > 1; i--) {
-      j = (size_t)(random(state) % (unsigned long)i);
+      j = ds_uniform_index(random, state, i);
       t = out[i - 1];
       out[i - 1] = out[j];
       out[j] = t;
@@ -349,39 +385,39 @@ ds_status_t ds_partition_count(unsigned long n, unsigned long *out) {
   unsigned long p[512];
   unsigned long i;
   unsigned long k;
-  unsigned long g1;
-  unsigned long g2;
-  unsigned long plus;
-  unsigned long minus;
   if (out == NULL) {
     return DS_ERR_NULL;
   }
-  if (n >= 512) {
-    return DS_ERR_OVERFLOW; /* p(416) already exceeds 2^64 */
+  if (n >= sizeof(p) / sizeof(p[0])) {
+    return DS_ULONG_BITS <= 64U ? DS_ERR_OVERFLOW : DS_ERR_RANGE;
   }
   p[0] = 1;
   for (i = 1; i <= n; i++) {
-    plus = 0;
-    minus = 0;
-    for (k = 1;; k++) {
-      g1 = k * (3 * k - 1) / 2;
-      g2 = k * (3 * k + 1) / 2;
-      if (g1 > i) {
+    unsigned long sum = 0;
+    for (k = 1;; k += 2) {
+      unsigned long g = k * (3 * k - 1) / 2;
+      unsigned long h = g + 3 * k + 1;
+      unsigned long term;
+      if (g > i) {
         break;
       }
-      if (k & 1UL) {
-        if (!cb_add(plus, p[i - g1], &plus) ||
-            (g2 <= i && !cb_add(plus, p[i - g2], &plus))) {
-          return DS_ERR_OVERFLOW;
-        }
-      } else {
-        if (!cb_add(minus, p[i - g1], &minus) ||
-            (g2 <= i && !cb_add(minus, p[i - g2], &minus))) {
+      /* Pair each positive pentagonal term with the following
+       * negative one. p is nondecreasing, so the partial sums never
+       * leave [0, p(i)], even at the last representable count. */
+      term = p[i - g] - (h <= i ? p[i - h] : 0);
+      if (!cb_add(sum, term, &sum)) {
+        return DS_ERR_OVERFLOW;
+      }
+      g += k;
+      h += k + 1;
+      if (g <= i) {
+        term = p[i - g] - (h <= i ? p[i - h] : 0);
+        if (!cb_add(sum, term, &sum)) {
           return DS_ERR_OVERFLOW;
         }
       }
     }
-    p[i] = plus - minus;
+    p[i] = sum;
   }
   *out = p[n];
   return DS_OK;
@@ -389,26 +425,29 @@ ds_status_t ds_partition_count(unsigned long n, unsigned long *out) {
 
 ds_status_t ds_bell(unsigned long n, unsigned long *out) {
   unsigned long row[64];
-  unsigned long next[64];
   unsigned long i;
   unsigned long j;
   if (out == NULL) {
     return DS_ERR_NULL;
   }
-  if (n >= 63) {
-    return DS_ERR_OVERFLOW;
+  if (n > sizeof(row) / sizeof(row[0])) {
+    return DS_ULONG_BITS <= 64U ? DS_ERR_OVERFLOW : DS_ERR_RANGE;
   }
-  row[0] = 1; /* Bell triangle */
-  for (i = 1; i <= n; i++) {
-    next[0] = row[i - 1];
-    for (j = 1; j <= i; j++) {
-      if (!cb_add(next[j - 1], row[j - 1], &next[j])) {
+  /* The last entry of row n-1 is B(n). Computing row n as well
+   * would require B(n+1) to fit. */
+  row[0] = 1;
+  for (i = 1; i < n; i++) {
+    unsigned long next = row[i - 1];
+    for (j = 0; j < i; j++) {
+      unsigned long old = row[j];
+      row[j] = next;
+      if (!cb_add(next, old, &next)) {
         return DS_ERR_OVERFLOW;
       }
     }
-    memcpy(row, next, (i + 1) * sizeof(unsigned long));
+    row[i] = next;
   }
-  *out = row[0];
+  *out = row[n == 0 ? 0 : n - 1];
   return DS_OK;
 }
 
@@ -500,6 +539,9 @@ ds_status_t ds_n_queens(size_t n, size_t *cols, ds_queens_visit_func_t visit,
     }
     cols[r] = c;
     if (r + 1 == n) {
+      if (count == CB_MAX) {
+        return DS_ERR_OVERFLOW;
+      }
       count++;
       if (visit != NULL) {
         s = visit(cols, n, user);

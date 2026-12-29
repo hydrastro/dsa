@@ -4,11 +4,9 @@
 /*
  * Number theory and small numerics.
  *
- * Integer functions use unsigned long and never overflow internally:
  * ds_mulmod falls back to double-and-add when the product could exceed
- * unsigned long, so ds_powmod and ds_is_prime are exact for every modulus.
- * ds_is_prime is a deterministic Miller-Rabin test (bases 2, 7, 61 below
- * 2^32; a 7-base set proven for all 64-bit values above that).
+ * unsigned long. ds_is_prime uses deterministic Miller-Rabin bases for
+ * inputs up to 64 bits. For larger inputs a positive result is probable.
  *
  * ds_sieve marks primes below n in a caller byte array (Eratosthenes,
  * odd-only inner loop) and returns how many there are.
@@ -28,6 +26,12 @@ extern "C" {
 unsigned long ds_gcd(unsigned long a, unsigned long b);
 unsigned long ds_binary_gcd(unsigned long a, unsigned long b);
 ds_status_t ds_lcm(unsigned long a, unsigned long b, unsigned long *out);
+/* Nonnegative gcd and signed coefficients x, y with a*x + b*y = gcd.
+ * out_gcd is required, the coefficient outputs are optional. Both zero
+ * inputs give gcd 0, x = 1, y = 0. Handles the full range of long. */
+ds_status_t ds_ext_gcd_ex(long a, long b, unsigned long *out_gcd,
+                          long *out_x, long *out_y);
+/* Returns -1 without changing the coefficients if the gcd exceeds LONG_MAX. */
 long ds_ext_gcd(long a, long b, long *out_x, long *out_y);
 unsigned long ds_mulmod(unsigned long a, unsigned long b, unsigned long m);
 unsigned long ds_powmod(unsigned long base, unsigned long exponent,
@@ -46,6 +50,9 @@ typedef struct ds_welford {
 } ds_welford_t;
 
 void ds_welford_init(ds_welford_t *w);
+/* The checked form reports a full sample counter as DS_ERR_OVERFLOW.
+ * Both forms leave the accumulator unchanged in that case. */
+ds_status_t ds_welford_add_ex(ds_welford_t *w, double x);
 void ds_welford_add(ds_welford_t *w, double x);
 double ds_welford_mean(const ds_welford_t *w);
 double ds_welford_variance(const ds_welford_t *w);

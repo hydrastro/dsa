@@ -32,9 +32,8 @@ static ds_status_t vec_set_capacity(ds_vec_t *vec, size_t capacity) {
     vec->capacity = 0;
     return DS_OK;
   }
-  data = (unsigned char *)ds_context_resize(
-      vec->context, vec->data, vec->size * vec->elem_size,
-      capacity * vec->elem_size);
+  data = (unsigned char *)ds_context_resize_array(
+      vec->context, vec->data, vec->size, capacity, vec->elem_size);
   if (data == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -48,8 +47,12 @@ static ds_status_t vec_set_capacity(ds_vec_t *vec, size_t capacity) {
 static size_t vec_next_capacity(const ds_vec_t *vec, size_t needed) {
   size_t capacity =
       vec->capacity < VEC_MIN_CAPACITY ? VEC_MIN_CAPACITY : vec->capacity;
+  size_t limit = VEC_SIZE_MAX / vec->elem_size;
+  if (capacity > limit) {
+    return needed;
+  }
   while (capacity < needed) {
-    if (capacity > VEC_SIZE_MAX / 2) {
+    if (capacity > limit / 2) {
       return needed;
     }
     capacity *= 2;
@@ -118,7 +121,7 @@ static ds_status_t vec_open(ds_vec_t *vec, size_t index, const void *src,
     if (capacity > VEC_SIZE_MAX / es) {
       return DS_ERR_OVERFLOW;
     }
-    data = (unsigned char *)ds_context_alloc(vec->context, capacity * es);
+    data = (unsigned char *)ds_context_alloc_array(vec->context, capacity, es);
     if (data == NULL) {
       return DS_ERR_ALLOC;
     }

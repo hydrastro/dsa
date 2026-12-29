@@ -5,6 +5,7 @@ endif
 .DEFAULT_GOAL := all
 
 CC ?= cc
+HOSTCC ?= $(CC)
 AR ?= ar
 INSTALL ?= install
 CLANG_FORMAT ?= clang-format
@@ -56,15 +57,34 @@ SUCCINCT_OBJ := $(addprefix $(BUILD_DIR)/obj/core/,$(addsuffix .o,$(SUCCINCT_COR
                 $(addprefix $(BUILD_DIR)/obj/structures/,$(addsuffix .o,$(SUCCINCT_STRUCTURES)))
 SUCCINCT_EXAMPLES := frame_checksum sparse_wavelet succinct_structures succinct_trees
 
+# Separate objects let an application build hosted and heap-free archives
+# together. The embedded target runs no target executable during the build.
+LIB_EMBEDDED := $(BUILD_DIR)/libdsa-embedded.a
+EMBEDDED_CORE := $(SUCCINCT_CORE) diagnostic_log iter result schema stage
+EMBEDDED_ALGO := $(SUCCINCT_ALGO) combinatorics elem hash numeric sequence
+EMBEDDED_STRUCTURES := $(SUCCINCT_STRUCTURES) aho_corasick array_deque \
+                       circular_buffer deque dlist fenwick_tree list queue \
+                       ring_list rrb_vector segment_tree stack vec
+EMBEDDED_OBJ := $(addprefix $(BUILD_DIR)/embedded/obj/core/,$(addsuffix .o,$(EMBEDDED_CORE))) \
+                $(addprefix $(BUILD_DIR)/embedded/obj/algorithms/,$(addsuffix .o,$(EMBEDDED_ALGO))) \
+                $(addprefix $(BUILD_DIR)/embedded/obj/structures/,$(addsuffix .o,$(EMBEDDED_STRUCTURES)))
+EMBEDDED_CFLAGS ?= $(filter-out -O% -fPIC,$(CFLAGS)) -Os -ffreestanding
+EMBEDDED_CPPFLAGS ?= -DDS_BITS_PORTABLE -DDS_CRC32_SMALL -DDS_CRC32C_SMALL
+EMBEDDED_EXAMPLES := frame_checksum sparse_wavelet sensor_window
+
 EXAMPLE_SRC := $(sort $(wildcard examples/*.c))
 EXAMPLE_BIN := $(patsubst examples/%.c,$(BUILD_DIR)/examples/%,$(EXAMPLE_SRC))
 UCD_FILES := data/UnicodeData.txt data/CaseFolding.txt \
              data/CompositionExclusions.txt data/GraphemeBreakProperty.txt \
              data/emoji-data.txt data/DerivedCoreProperties.txt
 
-.PHONY: all examples succinct succinct-examples unicode-data install uninstall clean check-headers \
+.PHONY: all static examples succinct succinct-examples embedded embedded-examples \
+        unicode-data install uninstall clean check-headers \
         check-noinline check-o3 format format-check lint
 all: $(LIB_STATIC) $(LIB_SHARED)
+static: $(LIB_STATIC)
+embedded: $(LIB_EMBEDDED)
+embedded-examples: $(addprefix $(BUILD_DIR)/embedded/,$(EMBEDDED_EXAMPLES))
 examples: $(EXAMPLE_BIN)
 succinct: $(LIB_SUCCINCT)
 succinct-examples: $(addprefix $(BUILD_DIR)/succinct/,$(SUCCINCT_EXAMPLES))
@@ -72,7 +92,7 @@ unicode-data: $(GEN_C) $(GEN_H)
 
 $(GEN_BIN): tools/gen_ucd.c Makefile
 	@mkdir -p $(@D)
-	$(CC) $(GEN_CFLAGS) -o $@ $<
+	$(HOSTCC) $(GEN_CFLAGS) -o $@ $<
 
 # Unicode inputs are part of the source tree; builds need no download.
 $(GEN_C) $(GEN_H) &: $(GEN_BIN) $(UCD_FILES)
@@ -99,11 +119,24 @@ $(GEN_OBJ): $(GEN_C) $(GEN_H) Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(INCLUDES) -MMD -MP -c -o $@ $(GEN_C)
 
--include $(LIB_OBJ:.o=.d) $(GEN_OBJ:.o=.d)
+$(BUILD_DIR)/embedded/obj/%.o: src/%.c Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(EMBEDDED_CPPFLAGS) -DDS_NO_DEFAULT_HEAP \
+	  $(EMBEDDED_CFLAGS) -Iinclude -Isrc -MMD -MP -c -o $@ $<
+
+-include $(LIB_OBJ:.o=.d) $(GEN_OBJ:.o=.d) $(EMBEDDED_OBJ:.o=.d)
 
 $(LIB_STATIC): $(LIB_OBJ) $(GEN_OBJ) Makefile
 	@rm -f $@
 	$(AR) $(ARFLAGS) $@ $(LIB_OBJ) $(GEN_OBJ)
+
+$(LIB_EMBEDDED): $(EMBEDDED_OBJ) Makefile
+	@rm -f $@
+	$(AR) $(ARFLAGS) $@ $(EMBEDDED_OBJ)
+
+$(BUILD_DIR)/embedded/%: examples/%.c $(LIB_EMBEDDED) Makefile
+	@mkdir -p $(@D)
+	$(CC) $(CPPFLAGS) $(EXAMPLE_CFLAGS) -Iinclude $(LDFLAGS) -o $@ $< $(LIB_EMBEDDED)
 
 $(LIB_SUCCINCT): $(SUCCINCT_OBJ) Makefile
 	@rm -f $@

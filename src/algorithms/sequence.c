@@ -1,3 +1,4 @@
+#include "core/random_index.h"
 #include <dsa/algorithms/sequence.h>
 #include <limits.h>
 #include <string.h>
@@ -5,37 +6,6 @@
 #define AT(base, i, es) ((unsigned char *)(base) + (i) * (es))
 #define CAT(base, i, es) ((const unsigned char *)(base) + (i) * (es))
 #define SEQ_SIZE_MAX ((size_t)-1)
-#define SEQ_U32 0xFFFFFFFFUL
-
-/* Uniform value in [0, bound) from a 32-bit generator, by rejection. */
-static size_t seq_bounded(ds_random_func_t random, void *state, size_t bound) {
-  unsigned long b;
-  unsigned long threshold;
-  unsigned long x;
-  size_t r;
-  size_t limit;
-  size_t bits;
-  if (bound <= SEQ_U32) {
-    b = (unsigned long)bound;
-    threshold = (SEQ_U32 - b + 1UL) % b;
-    for (;;) {
-      x = random(state) & SEQ_U32;
-      if (x >= threshold) {
-        return (size_t)(x % b);
-      }
-    }
-  }
-  limit = SEQ_SIZE_MAX - SEQ_SIZE_MAX % bound;
-  for (;;) {
-    r = 0;
-    for (bits = 0; bits < sizeof(size_t) * CHAR_BIT; bits += 32) {
-      r = (r << 16 << 16) | (size_t)(random(state) & SEQ_U32);
-    }
-    if (r < limit) {
-      return r % bound;
-    }
-  }
-}
 
 void ds_rotate(void *base, size_t count, size_t elem_size, size_t middle) {
   if (base == NULL || middle >= count) {
@@ -83,11 +53,12 @@ void ds_shuffle(void *base, size_t count, size_t elem_size,
                 ds_random_func_t random, void *random_state) {
   size_t i;
   size_t j;
-  if (base == NULL || random == NULL) {
+  if (base == NULL || random == NULL ||
+      (count > 0 && elem_size > SEQ_SIZE_MAX / count)) {
     return;
   }
   for (i = count; i > 1; i--) {
-    j = seq_bounded(random, random_state, i);
+    j = ds_uniform_index(random, random_state, i);
     ds_elem_swap(AT(base, i - 1, elem_size), AT(base, j, elem_size),
                  elem_size);
   }
@@ -459,20 +430,25 @@ long ds_max_subarray_long(const long *values, size_t count, size_t *out_first,
  * --------------------------------------------------------
  */
 
-/* the riffle of the 2m elements at a (1-based positions): i -> 2i mod
- * (2m + 1) when forward, i -> (m + 1) i mod (2m + 1) when inverse; for
- * 2m + 1 = 3^k the cycles are led by 1, 3, ..., 3^(k-1) */
+/* The cycle leaders are powers of three. Double or halve modulo
+ * 2m+1 using conditional subtraction, never a product of two indices. */
+static size_t sq_step(size_t j, size_t m, bool forward) {
+  if (forward) {
+    return j <= m ? j + j : j - (2 * m + 1 - j);
+  }
+  return (j & 1U) != 0 ? j / 2 + m + 1 : j / 2;
+}
+
 static void sq_cycles(unsigned char *a, size_t m, size_t elem_size,
                       bool forward) {
   size_t mod = 2 * m + 1;
-  size_t mult = forward ? 2 : m + 1;
   size_t s;
   for (s = 1; s < mod; s *= 3) {
-    size_t j = s * mult % mod;
+    size_t j = sq_step(s, m, forward);
     while (j != s) {
       ds_elem_swap(a + (s - 1) * elem_size, a + (j - 1) * elem_size,
                    elem_size);
-      j = j * mult % mod;
+      j = sq_step(j, m, forward);
     }
   }
 }
@@ -498,25 +474,22 @@ static void sq_in_shuffle(unsigned char *a, size_t n, size_t es) {
 }
 
 static void sq_in_unshuffle(unsigned char *a, size_t n, size_t es) {
-  size_t steps[64];
-  size_t offs[64];
-  size_t ns[64];
+  /* m >= n/3, so every two steps more than halve the remainder. */
+  size_t steps[2 * DS_STORAGE_BITS(size_t)];
   size_t k = 0;
-  size_t off = 0;
-  while (n > 0 && k < 64) {
+  size_t total = n;
+  while (n > 0) {
     size_t m = sq_block(n);
-    steps[k] = m;
-    offs[k] = off;
-    ns[k] = n;
-    k++;
-    off += 2 * m;
+    steps[k++] = m;
     n -= m;
   }
-  while (k-- > 0) {
-    unsigned char *b = a + offs[k] * es;
-    size_t m = steps[k];
+  while (k > 0) {
+    size_t m = steps[--k];
+    unsigned char *b;
+    n += m;
+    b = a + 2 * (total - n) * es;
     sq_cycles(b, m, es, false);
-    ds_rotate(b + m * es, ns[k], es, m);
+    ds_rotate(b + m * es, n, es, m);
   }
 }
 
@@ -528,6 +501,9 @@ ds_status_t ds_perfect_shuffle(void *base, size_t count, size_t elem_size,
   }
   if (count % 2 != 0) {
     return DS_ERR_INVALID;
+  }
+  if (count > 0 && elem_size > SEQ_SIZE_MAX / count) {
+    return DS_ERR_OVERFLOW;
   }
   if (count < 4 && !in_shuffle) {
     return DS_OK;
@@ -549,6 +525,9 @@ ds_status_t ds_perfect_unshuffle(void *base, size_t count, size_t elem_size,
   }
   if (count % 2 != 0) {
     return DS_ERR_INVALID;
+  }
+  if (count > 0 && elem_size > SEQ_SIZE_MAX / count) {
+    return DS_ERR_OVERFLOW;
   }
   if (count < 4 && !in_shuffle) {
     return DS_OK;

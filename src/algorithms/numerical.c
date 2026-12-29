@@ -1,4 +1,7 @@
 #include <dsa/algorithms/numerical.h>
+#include <dsa/algorithms/numeric.h>
+#include <dsa/core/checked.h>
+#include <float.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +23,17 @@ double ds_horner(const double *coef, size_t degree, double x,
   return p;
 }
 
+static bool nm_finite(double x) { return x >= -DBL_MAX && x <= DBL_MAX; }
+
+static bool nm_zero(double x) { return !(x < 0.0 || x > 0.0); }
+
+static double nm_midpoint(double a, double b) {
+  if (fabs(a) > DBL_MAX / 2 || fabs(b) > DBL_MAX / 2) {
+    return a / 2 + b / 2;
+  }
+  return (a + b) / 2;
+}
+
 ds_status_t ds_root_bisection(ds_real_func_t f, void *user, double a, double b,
                               double tolerance, unsigned int max_iter,
                               double *out_root) {
@@ -31,28 +45,40 @@ ds_status_t ds_root_bisection(ds_real_func_t f, void *user, double a, double b,
   if (f == NULL || out_root == NULL) {
     return DS_ERR_NULL;
   }
+  if (!nm_finite(a) || !nm_finite(b) ||
+      !(tolerance >= 0.0 && tolerance <= DBL_MAX)) {
+    return DS_ERR_INVALID;
+  }
+  if (b < a) {
+    m = a;
+    a = b;
+    b = m;
+  }
   fa = f(a, user);
   fb = f(b, user);
-  if (!(fa < 0 || fa > 0)) {
-    *out_root = a;
-    return DS_OK;
+  if (!nm_finite(fa) || !nm_finite(fb)) {
+    return DS_ERR_INVALID;
   }
-  if (!(fb < 0 || fb > 0)) {
-    *out_root = b;
+  if (nm_zero(fa) || nm_zero(fb)) {
+    *out_root = nm_zero(fa) ? a : b;
     return DS_OK;
   }
   if ((fa < 0) == (fb < 0)) {
     return DS_ERR_INVALID;
   }
   for (i = 0; i < max_iter; i++) {
-    m = a + (b - a) / 2;
-    if (fabs(b - a) / 2 <= tolerance || !(m > a && m < b) ||
-        !(m < a || m > a)) {
-      break;
+    m = nm_midpoint(a, b);
+    if (!(m > a && m < b) || (m - a <= tolerance && b - m <= tolerance)) {
+      *out_root = m;
+      return DS_OK;
     }
     fm = f(m, user);
-    if (!(fm < 0 || fm > 0)) {
-      break;
+    if (!nm_finite(fm)) {
+      return DS_ERR_INVALID;
+    }
+    if (nm_zero(fm)) {
+      *out_root = m;
+      return DS_OK;
     }
     if ((fm < 0) == (fa < 0)) {
       a = m;
@@ -61,8 +87,7 @@ ds_status_t ds_root_bisection(ds_real_func_t f, void *user, double a, double b,
       b = m;
     }
   }
-  *out_root = m;
-  return DS_OK;
+  return DS_NOT_FOUND;
 }
 
 ds_status_t ds_root_secant(ds_real_func_t f, void *user, double x0, double x1,
@@ -75,25 +100,50 @@ ds_status_t ds_root_secant(ds_real_func_t f, void *user, double x0, double x1,
   if (f == NULL || out_root == NULL) {
     return DS_ERR_NULL;
   }
+  if (!nm_finite(x0) || !nm_finite(x1) ||
+      !(tolerance >= 0.0 && tolerance <= DBL_MAX)) {
+    return DS_ERR_INVALID;
+  }
   f0 = f(x0, user);
   f1 = f(x1, user);
+  if (!nm_finite(f0) || !nm_finite(f1)) {
+    return DS_ERR_INVALID;
+  }
+  if (nm_zero(f0) || nm_zero(f1)) {
+    *out_root = nm_zero(f1) ? x1 : x0;
+    return DS_OK;
+  }
   for (i = 0; i < max_iter; i++) {
-    if (!(f1 < 0 || f1 > 0)) {
-      *out_root = x1;
-      return DS_OK;
+    /* Use the smaller ratio. Opposite signs give a convex combination
+     * even if x1-x0 or f1-f0 would overflow. */
+    bool first = fabs(f0) < fabs(f1);
+    double r = first ? f0 / f1 : f1 / f0;
+    double near_x = first ? x0 : x1;
+    double far_x = first ? x1 : x0;
+    double f2;
+    if (r >= 1.0) {
+      return DS_NOT_FOUND;
     }
-    if (!(f1 - f0 < 0 || f1 - f0 > 0)) {
-      return DS_NOT_FOUND; /* flat secant */
+    if (r < 0.0) {
+      x2 = near_x / (1.0 - r) - (r / (1.0 - r)) * far_x;
+    } else {
+      x2 = near_x + (near_x - far_x) * (r / (1.0 - r));
     }
-    x2 = x1 - f1 * (x1 - x0) / (f1 - f0);
-    if (fabs(x2 - x1) <= tolerance * (1 + fabs(x2))) {
+    if (!nm_finite(x2)) {
+      return DS_ERR_OVERFLOW;
+    }
+    f2 = f(x2, user);
+    if (!nm_finite(f2)) {
+      return DS_ERR_INVALID;
+    }
+    if (nm_zero(f2) || fabs(x2 - x1) / (1.0 + fabs(x2)) <= tolerance) {
       *out_root = x2;
       return DS_OK;
     }
     x0 = x1;
     f0 = f1;
     x1 = x2;
-    f1 = f(x1, user);
+    f1 = f2;
   }
   return DS_NOT_FOUND;
 }
@@ -108,18 +158,34 @@ ds_status_t ds_root_newton(ds_real_func_t f, ds_real_func_t df, void *user,
   if (f == NULL || df == NULL || out_root == NULL) {
     return DS_ERR_NULL;
   }
+  if (!nm_finite(x0) || !(tolerance >= 0.0 && tolerance <= DBL_MAX)) {
+    return DS_ERR_INVALID;
+  }
+  fx = f(x0, user);
+  if (!nm_finite(fx)) {
+    return DS_ERR_INVALID;
+  }
+  if (nm_zero(fx)) {
+    *out_root = x0;
+    return DS_OK;
+  }
   for (i = 0; i < max_iter; i++) {
-    fx = f(x0, user);
-    if (!(fx < 0 || fx > 0)) {
-      *out_root = x0;
-      return DS_OK;
-    }
     d = df(x0, user);
-    if (!(d < 0 || d > 0)) {
+    if (!nm_finite(d)) {
+      return DS_ERR_INVALID;
+    }
+    if (nm_zero(d)) {
       return DS_NOT_FOUND;
     }
     x1 = x0 - fx / d;
-    if (fabs(x1 - x0) <= tolerance * (1 + fabs(x1))) {
+    if (!nm_finite(x1)) {
+      return DS_ERR_OVERFLOW;
+    }
+    fx = f(x1, user);
+    if (!nm_finite(fx)) {
+      return DS_ERR_INVALID;
+    }
+    if (nm_zero(fx) || fabs(x1 - x0) / (1.0 + fabs(x1)) <= tolerance) {
       *out_root = x1;
       return DS_OK;
     }
@@ -136,12 +202,14 @@ double ds_sqrt_newton(double x) {
   if (x < 0) {
     return sqrt(x); /* NaN with the platform's domain error behaviour */
   }
-  if (!(x > 0) || !(x < HUGE_VAL)) {
+  if (!(x > 0) || !nm_finite(x)) {
     return x;
   }
-  (void)frexp(x, &e);
-  /* 2^ceil(e / 2) is above the root, so Newton decreases monotonically */
-  y = ldexp(1.0, e >= 0 ? (e + 1) / 2 : -((-e) / 2));
+  /* Work on the significand so even the residual squares are bounded.
+   * Keep the exponent remainder paired with the C89 division result. */
+  x = frexp(x, &e);
+  x = ldexp(x, e % 2);
+  y = 2.0;
   for (i = 0; i < 200; i++) {
     next = (y + x / y) / 2;
     if (!(next < y)) {
@@ -158,7 +226,7 @@ double ds_sqrt_newton(double x) {
       y = next;
     }
   }
-  return y;
+  return ldexp(y, e / 2);
 }
 
 double ds_cbrt_newton(double x) {
@@ -167,19 +235,20 @@ double ds_cbrt_newton(double x) {
   double y3;
   int e;
   unsigned int i;
-  if (!(x < 0 || x > 0) || !(fabs(x) < HUGE_VAL)) {
+  if (nm_zero(x) || !nm_finite(x)) {
     return x;
   }
   if (x < 0) {
     return -ds_cbrt_newton(-x);
   }
-  (void)frexp(x, &e);
-  y = ldexp(1.0, e / 3);
+  x = frexp(x, &e);
+  x = ldexp(x, e % 3);
+  y = 1.0;
   for (i = 0; i < 100; i++) { /* Halley's iteration, cubic convergence */
     prev = y;
     y3 = y * y * y;
     y = y * (y3 + 2 * x) / (2 * y3 + x);
-    if (fabs(y - prev) <= 1e-16 * y) {
+    if (fabs(y - prev) <= DBL_EPSILON * y) {
       break;
     }
   }
@@ -189,7 +258,7 @@ double ds_cbrt_newton(double x) {
     yl -= (yl * yl * yl - (long double)x) / (3 * yl * yl);
     y = (double)yl;
   }
-  return y;
+  return ldexp(y, e / 3);
 }
 
 /* ---- CORDIC --------------------------------------------------------------
@@ -337,6 +406,20 @@ void ds_cordic_atan2(double y, double x, unsigned int iterations,
   double t;
   double p2 = 1;
   unsigned int i;
+  double scale = fabs(x) > fabs(y) ? fabs(x) : fabs(y);
+  int exponent;
+  if (nm_zero(scale)) {
+    if (out_angle != NULL) {
+      *out_angle = 0.0;
+    }
+    if (out_radius != NULL) {
+      *out_radius = 0.0;
+    }
+    return;
+  }
+  (void)frexp(scale, &exponent);
+  x = ldexp(x, -exponent);
+  y = ldexp(y, -exponent);
   if (iterations > NM_CORDIC_MAX) {
     iterations = NM_CORDIC_MAX;
   }
@@ -364,7 +447,7 @@ void ds_cordic_atan2(double y, double x, unsigned int iterations,
     *out_angle = z;
   }
   if (out_radius != NULL) {
-    *out_radius = x * nm_cordic_gain[iterations];
+    *out_radius = ldexp(x * nm_cordic_gain[iterations], exponent);
   }
 }
 
@@ -376,13 +459,33 @@ static const double nm_lanczos[9] = {
     771.32342877765313,   -176.61502916214059,   12.507343278686905,
     -0.13857109526572012, 9.9843695780195716e-6, 1.5056327351493116e-7};
 
+/* Reduce the argument before multiplying by pi, especially near poles. */
+static double nm_sin_pi(double x) {
+  double r = fmod(x, 2.0);
+  if (r > 1.0) {
+    r -= 2.0;
+  } else if (r < -1.0) {
+    r += 2.0;
+  }
+  if (r > 0.5) {
+    r = 1.0 - r;
+  } else if (r < -0.5) {
+    r = -1.0 - r;
+  }
+  return sin(NM_PI * r);
+}
+
 double ds_lgamma(double x) {
   double a;
   double t;
   unsigned int i;
   if (x < 0.5) {
     /* reflection: Gamma(x) Gamma(1 - x) = pi / sin(pi x) */
-    return log(NM_PI / fabs(sin(NM_PI * x))) - ds_lgamma(1 - x);
+    double sine = nm_sin_pi(x);
+    if (nm_zero(sine)) {
+      return HUGE_VAL;
+    }
+    return log(NM_PI) - log(fabs(sine)) - ds_lgamma(1 - x);
   }
   x -= 1;
   a = nm_lanczos[0];
@@ -398,13 +501,20 @@ double ds_gamma(double x) {
   double t;
   unsigned int i;
   if (x < 0.5) {
-    return NM_PI / (sin(NM_PI * x) * ds_gamma(1 - x));
+    double sine = nm_sin_pi(x);
+    if (nm_zero(sine)) {
+      return HUGE_VAL;
+    }
+    return (sine < 0.0 ? -1.0 : 1.0) * exp(ds_lgamma(x));
   }
   x -= 1;
   a = nm_lanczos[0];
   t = x + 7.5;
   for (i = 1; i < 9; i++) {
     a += nm_lanczos[i] / (x + (double)i);
+  }
+  if ((x + 0.5) * log(t) > log(DBL_MAX) - 2.0) {
+    return exp(ds_lgamma(x + 1.0));
   }
   return sqrt(2 * NM_PI) * pow(t, x + 0.5) * exp(-t) * a;
 }
@@ -430,25 +540,18 @@ static double nm_bbp_series(unsigned long d, unsigned long j) {
   double t;
   unsigned long k;
   unsigned long den;
-  double r;
-  double base;
-  unsigned long e;
+  double compensation = 0.0;
   for (k = 0; k <= d; k++) {
+    double sum;
+    unsigned long residue;
     den = 8 * k + j;
-    /* 16^(d - k) mod den by repeated squaring in doubles (den < 2^26
-     * keeps the products exact) */
-    r = 1;
-    base = fmod(16.0, (double)den);
-    e = d - k;
-    while (e > 0) {
-      if (e & 1UL) {
-        r = fmod(r * base, (double)den);
-      }
-      base = fmod(base * base, (double)den);
-      e >>= 1;
-    }
-    s += r / (double)den;
-    s -= floor(s);
+    /* At large offsets the square of a residue can exceed the exact
+     * integer range of a double. Keep modular arithmetic integral. */
+    residue = ds_powmod(16, d - k, den);
+    t = (double)residue / (double)den - compensation;
+    sum = s + t;
+    compensation = (sum - s) - t;
+    s = sum >= 1.0 ? sum - 1.0 : sum;
   }
   for (k = d + 1; k <= d + 100; k++) {
     t = pow(16.0, (double)d - (double)k) / (double)(8 * k + j);
@@ -470,8 +573,9 @@ ds_status_t ds_bbp_pi_hex(unsigned long position, size_t count, char *out) {
   if (out == NULL && count > 0) {
     return DS_ERR_NULL;
   }
-  if (position > 10000000UL) {
-    return DS_ERR_RANGE; /* beyond the double-precision guarantee */
+  if (position > 10000000UL || DS_ABOVE_U32(count) ||
+      (unsigned long)count > 10000001UL - position) {
+    return DS_ERR_RANGE;
   }
   i = 0;
   while (i < count) {
@@ -517,14 +621,22 @@ ds_status_t ds_mode(const double *values, size_t n, double *out_mode,
   if (n == 0) {
     return DS_EMPTY;
   }
+  if (n > (size_t)-1 / sizeof(double)) {
+    return DS_ERR_OVERFLOW;
+  }
+  for (i = 0; i < n; i++) {
+    if (!nm_finite(values[i])) {
+      return DS_ERR_INVALID;
+    }
+  }
   c = (double *)ds_context_alloc(context, n * sizeof(double));
   if (c == NULL) {
     return DS_ERR_ALLOC;
   }
   memcpy(c, values, n * sizeof(double));
   qsort(c, n, sizeof(double), nm_cmp);
-  for (i = 1; i <= n; i++) {
-    if (i < n && !(c[i] < c[i - 1] || c[i] > c[i - 1])) {
+  for (i = 1; i < n; i++) {
+    if (!(c[i] < c[i - 1] || c[i] > c[i - 1])) {
       run++;
     } else {
       if (run > best) {
@@ -533,6 +645,10 @@ ds_status_t ds_mode(const double *values, size_t n, double *out_mode,
       }
       run = 1;
     }
+  }
+  if (run > best) {
+    best = run;
+    bv = c[n - 1];
   }
   *out_mode = bv;
   if (out_frequency != NULL) {
@@ -558,5 +674,5 @@ double ds_midrange(const double *values, size_t n) {
       hi = values[i];
     }
   }
-  return lo / 2 + hi / 2;
+  return nm_midpoint(lo, hi);
 }

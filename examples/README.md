@@ -8,6 +8,8 @@ The source is deliberately small enough to read alongside its public headers.
 
 | Example | Demonstrates |
 |---|---|
+| [sensor_window.c](sensor_window.c) | Keep a fixed ring of readings and compute their mean without allocating. |
+| [fft_workspace.c](fft_workspace.c) | Reuse caller-owned memory for a forward and inverse FFT. |
 | [arena_text.c](arena_text.c) | Unicode normalization using a fixed arena, including scratch buffers. |
 | [getting_started.c](getting_started.c) | A growable vector, ordering and cleanup. |
 | [intrusive_list.c](intrusive_list.c) | Links embedded in application records. |

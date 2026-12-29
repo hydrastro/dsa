@@ -3,6 +3,10 @@
 #include <stdbool.h>
 #include <stdlib.h>
 
+#ifndef DS_VA_COPY
+#error "This module needs a safe way to copy va_list. Define DS_VA_COPY."
+#endif
+
 static ds_trie_t *trie_create_internal(
     size_t num_splits, ds_trie_node_t *(*store_search)(void *, size_t),
     void *(*store_create)(struct trie *, size_t),

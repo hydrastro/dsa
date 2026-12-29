@@ -39,7 +39,16 @@ typedef struct ds_complex {
  * and out must not overlap. */
 ds_status_t ds_dft(const ds_complex_t *in, ds_complex_t *out, size_t n,
                    bool inverse);
-/* In place. */
+/* Scratch space in ds_complex_t elements, including both convolution
+ * vectors and the chirp. Zero for length zero and powers of two.
+ * DS_ERR_OVERFLOW if either array would exceed the size_t byte limit. */
+ds_status_t ds_fft_workspace_size(size_t n, size_t *out_count);
+/* In place, without allocation. The workspace must not overlap a.
+ * Capacity counts elements. A short buffer returns DS_ERR_RANGE before
+ * modifying either array. NULL is valid when no workspace is required. */
+ds_status_t ds_fft_with_workspace(ds_complex_t *a, size_t n, bool inverse,
+                                  ds_complex_t *workspace, size_t capacity);
+/* In place. Allocates the same workspace through context if needed. */
 ds_status_t ds_fft(ds_complex_t *a, size_t n, bool inverse,
                    ds_context_t *context);
 /* out: na + nb - 1 entries (nothing when either is empty). */

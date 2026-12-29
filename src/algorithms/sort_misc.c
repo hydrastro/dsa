@@ -1,8 +1,8 @@
+#include "core/random_index.h"
 #include <dsa/algorithms/kway_merge.h>
 #include <dsa/algorithms/select.h>
 #include <dsa/algorithms/sort.h>
 #include <dsa/algorithms/sort_misc.h>
-#include <dsa/core/checked.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -28,28 +28,6 @@ static unsigned long sm_xorshift(void *state) {
   *x ^= *x >> 17;
   *x ^= (*x << 5) & 0xFFFFFFFFUL;
   return *x & 0xFFFFFFFFUL;
-}
-
-/* Uniform index in [0, bound) by rejection from 32-bit draws. */
-static size_t sm_bounded(ds_random_func_t random, void *state, size_t bound) {
-  unsigned long x;
-  unsigned long limit;
-  size_t hi;
-  if (bound <= 1) {
-    return 0;
-  }
-  if (!DS_ABOVE_U32(bound - 1)) {
-    limit = 0xFFFFFFFFUL -
-            (0xFFFFFFFFUL % (unsigned long)bound + 1UL) % (unsigned long)bound;
-    do {
-      x = random(state) & 0xFFFFFFFFUL;
-    } while (x > limit);
-    return (size_t)(x % (unsigned long)bound);
-  }
-  hi = (size_t)(random(state) & 0xFFFFFFFFUL);
-  hi = (hi << 16) << 16;
-  hi |= (size_t)(random(state) & 0xFFFFFFFFUL);
-  return hi % bound;
 }
 
 /* ---- quicksort ------------------------------------------------------ */
@@ -113,7 +91,7 @@ static size_t qs_pivot(qs_ctx_t *c, size_t lo, size_t hi,
     }
     return qs_median3(c, lo, mid, hi - 1);
   case DS_QS_PIVOT_RANDOM:
-    return lo + sm_bounded(rnd, rstate, len);
+    return lo + ds_uniform_index(rnd, rstate, len);
   case DS_QS_PIVOT_MEDIAN:
     ds_select_median_of_medians(c->a + lo * c->es, len, c->es, (len - 1) / 2,
                                 c->compare, c->user);
@@ -1173,7 +1151,7 @@ bool ds_bogosort(void *base, size_t count, size_t elem_size,
     }
     for (i = count; i > 1; i--) {
       ds_elem_swap(AT(base, i - 1, elem_size),
-                   AT(base, sm_bounded(random, random_state, i), elem_size),
+                   AT(base, ds_uniform_index(random, random_state, i), elem_size),
                    elem_size);
     }
     steps++;
@@ -1198,8 +1176,8 @@ bool ds_bozo_sort(void *base, size_t count, size_t elem_size,
     if (max_steps != 0 && steps >= max_steps) {
       return false;
     }
-    ds_elem_swap(AT(base, sm_bounded(random, random_state, count), elem_size),
-                 AT(base, sm_bounded(random, random_state, count), elem_size),
+    ds_elem_swap(AT(base, ds_uniform_index(random, random_state, count), elem_size),
+                 AT(base, ds_uniform_index(random, random_state, count), elem_size),
                  elem_size);
     steps++;
   }
@@ -1227,8 +1205,8 @@ bool ds_qm_sort(void *base, size_t count, size_t elem_size,
       if (max_steps != 0 && steps >= max_steps) {
         return false;
       }
-      j = sm_bounded(random, random_state, count);
-      k = sm_bounded(random, random_state, count);
+      j = ds_uniform_index(random, random_state, count);
+      k = ds_uniform_index(random, random_state, count);
       steps++;
       if (j > k &&
           compare(AT(base, j, elem_size), AT(base, k, elem_size), user) < 0) {
@@ -1322,7 +1300,7 @@ bool ds_taco_sort_ulong(unsigned long *values, size_t count, unsigned bits,
     if (done || (max_steps != 0 && steps >= max_steps)) {
       break;
     }
-    values[sm_bounded(random, random_state, count)] =
+    values[ds_uniform_index(random, random_state, count)] =
         random(random_state) & mask;
     steps++;
   }

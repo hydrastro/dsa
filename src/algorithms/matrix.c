@@ -1,4 +1,5 @@
 #include <dsa/algorithms/matrix.h>
+#include <dsa/core/checked.h>
 #include <float.h>
 #include <math.h>
 #include <stdbool.h>
@@ -6,6 +7,10 @@
 
 /* ---- multiplication -------------------------------------------------------
  */
+
+static bool mx_fits(size_t rows, size_t columns) {
+  return rows == 0 || columns <= (size_t)-1 / sizeof(double) / rows;
+}
 
 static void mx_naive(const double *a, size_t lda, const double *b, size_t ldb,
                      double *c, size_t ldc, size_t n, size_t m, size_t p) {
@@ -41,12 +46,12 @@ static void mx_blocked(const double *a, const double *b, double *c, size_t n,
   for (i = 0; i < n * p; i++) {
     c[i] = 0.0;
   }
-  for (ii = 0; ii < n; ii += bs) {
-    ie = ii + bs < n ? ii + bs : n;
-    for (kk = 0; kk < m; kk += bs) {
-      ke = kk + bs < m ? kk + bs : m;
-      for (jj = 0; jj < p; jj += bs) {
-        je = jj + bs < p ? jj + bs : p;
+  for (ii = 0; ii < n; ii = ie) {
+    ie = bs < n - ii ? ii + bs : n;
+    for (kk = 0; kk < m; kk = ke) {
+      ke = bs < m - kk ? kk + bs : m;
+      for (jj = 0; jj < p; jj = je) {
+        je = bs < p - jj ? jj + bs : p;
         for (i = ii; i < ie; i++) {
           for (k = kk; k < ke; k++) {
             aik = a[i * m + k];
@@ -76,60 +81,79 @@ static void mx_add(const double *x, const double *y, double *z, size_t s,
 static void mx_strassen(const double *a, size_t lda, const double *b,
                         size_t ldb, double *c, size_t ldc, size_t s,
                         size_t cutoff, double *work) {
-  size_t h = s / 2;
-  size_t hh = h * h;
-  const double *a11 = a;
-  const double *a12 = a + h;
-  const double *a21 = a + h * lda;
-  const double *a22 = a + h * lda + h;
-  const double *b11 = b;
-  const double *b12 = b + h;
-  const double *b21 = b + h * ldb;
-  const double *b22 = b + h * ldb + h;
-  double *c11 = c;
-  double *c12 = c + h;
-  double *c21 = c + h * ldc;
-  double *c22 = c + h * ldc + h;
-  double *t1 = work;
-  double *t2 = t1 + hh;
-  double *m1 = t2 + hh;
-  double *m2 = m1 + hh;
-  double *m3 = m2 + hh;
-  double *m4 = m3 + hh;
-  double *m5 = m4 + hh;
-  double *m6 = m5 + hh;
-  double *m7 = m6 + hh;
-  double *next = m7 + hh;
-  size_t i;
-  size_t j;
+  /* The leaf has no scratch. Do not form pointers past the workspace. */
   if (s <= cutoff) {
     mx_naive(a, lda, b, ldb, c, ldc, s, s, s);
     return;
   }
-  mx_add(a11, a22, t1, h, lda, lda, h, 1.0);
-  mx_add(b11, b22, t2, h, ldb, ldb, h, 1.0);
-  mx_strassen(t1, h, t2, h, m1, h, h, cutoff, next);
-  mx_add(a21, a22, t1, h, lda, lda, h, 1.0);
-  mx_strassen(t1, h, b11, ldb, m2, h, h, cutoff, next);
-  mx_add(b12, b22, t2, h, ldb, ldb, h, -1.0);
-  mx_strassen(a11, lda, t2, h, m3, h, h, cutoff, next);
-  mx_add(b21, b11, t2, h, ldb, ldb, h, -1.0);
-  mx_strassen(a22, lda, t2, h, m4, h, h, cutoff, next);
-  mx_add(a11, a12, t1, h, lda, lda, h, 1.0);
-  mx_strassen(t1, h, b22, ldb, m5, h, h, cutoff, next);
-  mx_add(a21, a11, t1, h, lda, lda, h, -1.0);
-  mx_add(b11, b12, t2, h, ldb, ldb, h, 1.0);
-  mx_strassen(t1, h, t2, h, m6, h, h, cutoff, next);
-  mx_add(a12, a22, t1, h, lda, lda, h, -1.0);
-  mx_add(b21, b22, t2, h, ldb, ldb, h, 1.0);
-  mx_strassen(t1, h, t2, h, m7, h, h, cutoff, next);
-  for (i = 0; i < h; i++) {
-    for (j = 0; j < h; j++) {
-      size_t k = i * h + j;
-      c11[i * ldc + j] = m1[k] + m4[k] - m5[k] + m7[k];
-      c12[i * ldc + j] = m3[k] + m5[k];
-      c21[i * ldc + j] = m2[k] + m4[k];
-      c22[i * ldc + j] = m1[k] - m2[k] + m3[k] + m6[k];
+  {
+    size_t h = s / 2;
+    size_t hh = h * h;
+    const double *a11 = a;
+    const double *a12 = a + h;
+    const double *a21 = a + h * lda;
+    const double *a22 = a + h * lda + h;
+    const double *b11 = b;
+    const double *b12 = b + h;
+    const double *b21 = b + h * ldb;
+    const double *b22 = b + h * ldb + h;
+    double *c11 = c;
+    double *c12 = c + h;
+    double *c21 = c + h * ldc;
+    double *c22 = c + h * ldc + h;
+    double *t1 = work;
+    double *t2 = t1 + hh;
+    double *m1 = t2 + hh;
+    double *m2 = m1 + hh;
+    double *m3 = m2 + hh;
+    double *m4 = m3 + hh;
+    double *m5 = m4 + hh;
+    double *m6 = m5 + hh;
+    double *m7 = m6 + hh;
+    double *next = m7 + hh;
+    size_t i;
+    size_t j;
+    mx_add(a11, a22, t1, h, lda, lda, h, 1.0);
+    mx_add(b11, b22, t2, h, ldb, ldb, h, 1.0);
+    mx_strassen(t1, h, t2, h, m1, h, h, cutoff, next);
+    mx_add(a21, a22, t1, h, lda, lda, h, 1.0);
+    mx_strassen(t1, h, b11, ldb, m2, h, h, cutoff, next);
+    mx_add(b12, b22, t2, h, ldb, ldb, h, -1.0);
+    mx_strassen(a11, lda, t2, h, m3, h, h, cutoff, next);
+    mx_add(b21, b11, t2, h, ldb, ldb, h, -1.0);
+    mx_strassen(a22, lda, t2, h, m4, h, h, cutoff, next);
+    mx_add(a11, a12, t1, h, lda, lda, h, 1.0);
+    mx_strassen(t1, h, b22, ldb, m5, h, h, cutoff, next);
+    mx_add(a21, a11, t1, h, lda, lda, h, -1.0);
+    mx_add(b11, b12, t2, h, ldb, ldb, h, 1.0);
+    mx_strassen(t1, h, t2, h, m6, h, h, cutoff, next);
+    mx_add(a12, a22, t1, h, lda, lda, h, -1.0);
+    mx_add(b21, b22, t2, h, ldb, ldb, h, 1.0);
+    mx_strassen(t1, h, t2, h, m7, h, h, cutoff, next);
+    for (i = 0; i < h; i++) {
+      for (j = 0; j < h; j++) {
+        size_t k = i * h + j;
+        c11[i * ldc + j] = m1[k] + m4[k] - m5[k] + m7[k];
+        c12[i * ldc + j] = m3[k] + m5[k];
+        c21[i * ldc + j] = m2[k] + m4[k];
+        c22[i * ldc + j] = m1[k] - m2[k] + m3[k] + m6[k];
+      }
+    }
+  }
+}
+
+static void mx_pad(double *dst, size_t stride, const double *src, size_t rows,
+                   size_t columns) {
+  size_t i;
+  size_t j;
+  for (i = 0; i < stride; i++) {
+    j = 0;
+    if (i < rows) {
+      memcpy(dst + i * stride, src + i * columns, columns * sizeof(double));
+      j = columns;
+    }
+    for (; j < stride; j++) {
+      dst[i * stride + j] = 0.0;
     }
   }
 }
@@ -147,24 +171,28 @@ ds_status_t ds_matrix_multiply(const double *a, const double *b, double *c,
   double *pb;
   double *pc;
   double *pw;
-  if ((n * m > 0 && a == NULL) || (m * p > 0 && b == NULL) ||
-      (n * p > 0 && c == NULL)) {
+  if ((n != 0 && m != 0 && a == NULL) ||
+      (m != 0 && p != 0 && b == NULL) ||
+      (n != 0 && p != 0 && c == NULL)) {
     return DS_ERR_NULL;
   }
-  if ((m != 0 && n > ((size_t)-1) / m) || (p != 0 && m > ((size_t)-1) / p) ||
-      (p != 0 && n > ((size_t)-1) / p)) {
+  if (!mx_fits(n, m) || !mx_fits(m, p) || !mx_fits(n, p)) {
     return DS_ERR_OVERFLOW;
   }
-  if (algorithm == DS_MATMUL_NAIVE) {
+  if (algorithm != DS_MATMUL_NAIVE && algorithm != DS_MATMUL_BLOCKED &&
+      algorithm != DS_MATMUL_STRASSEN) {
+    return DS_ERR_INVALID;
+  }
+  if (n == 0 || p == 0) {
+    return DS_OK;
+  }
+  if (m == 0 || algorithm == DS_MATMUL_NAIVE) {
     mx_naive(a, m, b, p, c, p, n, m, p);
     return DS_OK;
   }
   if (algorithm == DS_MATMUL_BLOCKED) {
     mx_blocked(a, b, c, n, m, p, param == 0 ? 64 : param);
     return DS_OK;
-  }
-  if (algorithm != DS_MATMUL_STRASSEN) {
-    return DS_ERR_INVALID;
   }
   if (param == 0) {
     param = 64;
@@ -180,28 +208,28 @@ ds_status_t ds_matrix_multiply(const double *a, const double *b, double *c,
       return DS_ERR_OVERFLOW;
     }
   }
-  /* temporaries: 9 blocks of (s/2)^2 per level, levels shrink by 4 */
-  work = 0;
-  for (lvl = s; lvl > param; lvl /= 2) {
-    work += 9 * (lvl / 2) * (lvl / 2);
-  }
-  if (s > ((size_t)-1) / s / sizeof(double) / 4 ||
-      work > ((size_t)-1) / sizeof(double) - 3 * s * s) {
+  /* Three padded matrices and nine blocks of (lvl/2)^2 per level. */
+  if (!mx_fits(s, s) || !ds_size_mul(3, s * s, &work)) {
     return DS_ERR_OVERFLOW;
   }
-  pa = (double *)ds_context_calloc(context, 3 * s * s + work, sizeof(double));
+  for (lvl = s; lvl > param; lvl /= 2) {
+    size_t h = lvl / 2;
+    if (!ds_size_mul_add(9, h * h, work, &work)) {
+      return DS_ERR_OVERFLOW;
+    }
+  }
+  if (!ds_size_mul(work, sizeof(double), &work)) {
+    return DS_ERR_OVERFLOW;
+  }
+  pa = (double *)ds_context_alloc(context, work);
   if (pa == NULL) {
     return DS_ERR_ALLOC;
   }
   pb = pa + s * s;
   pc = pb + s * s;
   pw = pc + s * s;
-  for (i = 0; i < n; i++) {
-    memcpy(pa + i * s, a + i * m, m * sizeof(double));
-  }
-  for (i = 0; i < m; i++) {
-    memcpy(pb + i * s, b + i * p, p * sizeof(double));
-  }
+  mx_pad(pa, s, a, n, m);
+  mx_pad(pb, s, b, m, p);
   mx_strassen(pa, s, pb, s, pc, s, s, param, pw);
   for (i = 0; i < n; i++) {
     memcpy(c + i * p, pc + i * s, p * sizeof(double));
@@ -213,26 +241,58 @@ ds_status_t ds_matrix_multiply(const double *a, const double *b, double *c,
 /* ---- packed triangular matrices --------------------------------------------
  */
 
-size_t ds_tri_size(size_t n, ds_tri_kind_t kind) {
-  if (kind == DS_TRI_LOWER || kind == DS_TRI_UPPER) {
-    return n % 2 == 0 ? n / 2 * (n + 1) : (n + 1) / 2 * n;
+static bool tr_kind_ok(ds_tri_kind_t kind) {
+  return (int)kind >= 0 && kind <= DS_TRI_STRICT_UPPER;
+}
+
+/* Return the product factors after dividing the even one by two.
+ * For an odd n, n/2 + 1 works even when n+1 would wrap. */
+static size_t tr_factor(size_t n, ds_tri_kind_t kind) {
+  bool diagonal = kind == DS_TRI_LOWER || kind == DS_TRI_UPPER;
+  if (n == 0) {
+    return 0;
   }
-  return n == 0 ? 0 : (n % 2 == 0 ? n / 2 * (n - 1) : (n - 1) / 2 * n);
+  if (n % 2 == 0) {
+    return diagonal ? n + 1 : n - 1;
+  }
+  return diagonal ? n / 2 + 1 : n / 2;
+}
+
+ds_status_t ds_tri_size_ex(size_t n, ds_tri_kind_t kind, size_t *out_count) {
+  if (out_count == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (!tr_kind_ok(kind)) {
+    return DS_ERR_INVALID;
+  }
+  if (!ds_size_mul(n % 2 == 0 ? n / 2 : n, tr_factor(n, kind), out_count)) {
+    return DS_ERR_OVERFLOW;
+  }
+  return DS_OK;
+}
+
+size_t ds_tri_size(size_t n, ds_tri_kind_t kind) {
+  size_t count;
+  return ds_tri_size_ex(n, kind, &count) == DS_OK ? count : 0;
+}
+
+static bool tr_fits(size_t n, ds_tri_kind_t kind) {
+  size_t count;
+  return ds_tri_size_ex(n, kind, &count) == DS_OK &&
+         count <= (size_t)-1 / sizeof(double);
+}
+
+/* All inner-loop indices are bounded by the validated triangle. */
+static size_t tr_count(size_t n, ds_tri_kind_t kind) {
+  return (n % 2 == 0 ? n / 2 : n) * tr_factor(n, kind);
 }
 
 /* Start of row i in the packed array. */
 static size_t tr_row(size_t n, ds_tri_kind_t kind, size_t i) {
-  switch (kind) {
-  case DS_TRI_LOWER:
-    return ds_tri_size(i, DS_TRI_LOWER);
-  case DS_TRI_STRICT_LOWER:
-    return ds_tri_size(i, DS_TRI_STRICT_LOWER);
-  case DS_TRI_UPPER:
-    return i * n - ds_tri_size(i, DS_TRI_STRICT_LOWER);
-  case DS_TRI_STRICT_UPPER:
-  default:
-    return i * (n - 1) - ds_tri_size(i, DS_TRI_STRICT_LOWER);
+  if (kind == DS_TRI_LOWER || kind == DS_TRI_STRICT_LOWER) {
+    return tr_count(i, kind);
   }
+  return tr_count(n, kind) - tr_count(n - i, kind);
 }
 
 static bool tr_in(ds_tri_kind_t kind, size_t i, size_t j) {
@@ -264,12 +324,9 @@ static size_t tr_at(size_t n, ds_tri_kind_t kind, size_t i, size_t j) {
   }
 }
 
-static bool tr_kind_ok(ds_tri_kind_t kind) {
-  return (int)kind >= 0 && kind <= DS_TRI_STRICT_UPPER;
-}
-
 ds_status_t ds_tri_index(size_t n, ds_tri_kind_t kind, size_t i, size_t j,
                          size_t *out_index) {
+  size_t count;
   if (out_index == NULL) {
     return DS_ERR_NULL;
   }
@@ -278,6 +335,9 @@ ds_status_t ds_tri_index(size_t n, ds_tri_kind_t kind, size_t i, size_t j,
   }
   if (i >= n || j >= n || !tr_in(kind, i, j)) {
     return DS_ERR_RANGE;
+  }
+  if (ds_tri_size_ex(n, kind, &count) != DS_OK) {
+    return DS_ERR_OVERFLOW;
   }
   *out_index = tr_at(n, kind, i, j);
   return DS_OK;
@@ -292,6 +352,9 @@ ds_status_t ds_tri_pack(const double *full, size_t n, ds_tri_kind_t kind,
   }
   if (!tr_kind_ok(kind)) {
     return DS_ERR_INVALID;
+  }
+  if (!mx_fits(n, n)) {
+    return DS_ERR_OVERFLOW;
   }
   for (i = 0; i < n; i++) {
     for (j = 0; j < n; j++) {
@@ -312,6 +375,9 @@ ds_status_t ds_tri_unpack(const double *packed, size_t n, ds_tri_kind_t kind,
   }
   if (!tr_kind_ok(kind)) {
     return DS_ERR_INVALID;
+  }
+  if (!mx_fits(n, n)) {
+    return DS_ERR_OVERFLOW;
   }
   for (i = 0; i < n; i++) {
     for (j = 0; j < n; j++) {
@@ -359,6 +425,9 @@ ds_status_t ds_tri_mul_vec(const double *packed, size_t n, ds_tri_kind_t kind,
   if (!tr_kind_ok(kind)) {
     return DS_ERR_INVALID;
   }
+  if (!tr_fits(n, kind) || n > (size_t)-1 / sizeof(double)) {
+    return DS_ERR_OVERFLOW;
+  }
   for (i = 0; i < n; i++) {
     tr_cols(n, kind, i, &lo, &hi);
     s = 0.0;
@@ -386,6 +455,9 @@ ds_status_t ds_tri_multiply(const double *a, const double *b, double *c,
   }
   if (!tr_kind_ok(kind)) {
     return DS_ERR_INVALID;
+  }
+  if (!tr_fits(n, kind) || n > (size_t)-1 / sizeof(double)) {
+    return DS_ERR_OVERFLOW;
   }
   for (i = 0; i < n; i++) {
     tr_cols(n, kind, i, &lo, &hi);
@@ -426,6 +498,9 @@ ds_status_t ds_tri_solve(const double *packed, size_t n, ds_tri_kind_t kind,
   if (kind != DS_TRI_LOWER && kind != DS_TRI_UPPER) {
     return DS_ERR_INVALID;
   }
+  if (!tr_fits(n, kind) || n > (size_t)-1 / sizeof(double)) {
+    return DS_ERR_OVERFLOW;
+  }
   for (i = 0; i < n; i++) {
     d = packed[tr_at(n, kind, i, i)];
     if (!(d < 0.0 || d > 0.0)) {
@@ -464,6 +539,9 @@ ds_status_t ds_cholesky(double *a, size_t n) {
   if (n > 0 && a == NULL) {
     return DS_ERR_NULL;
   }
+  if (!mx_fits(n, n)) {
+    return DS_ERR_OVERFLOW;
+  }
   for (j = 0; j < n; j++) {
     double d = a[j * n + j];
     for (k = 0; k < j; k++) {
@@ -497,6 +575,9 @@ ds_status_t ds_cholesky_solve(const double *l, size_t n, const double *b,
   if (n > 0 && (l == NULL || b == NULL || x == NULL)) {
     return DS_ERR_NULL;
   }
+  if (!mx_fits(n, n)) {
+    return DS_ERR_OVERFLOW;
+  }
   for (i = 0; i < n; i++) { /* L z = b */
     double s = b[i];
     for (k = 0; k < i; k++) {
@@ -521,6 +602,9 @@ ds_status_t ds_lu(double *a, size_t n, size_t *perm, int *out_sign) {
   int sign = 1;
   if (n > 0 && (a == NULL || perm == NULL)) {
     return DS_ERR_NULL;
+  }
+  if (!mx_fits(n, n) || n > (size_t)-1 / sizeof(*perm)) {
+    return DS_ERR_OVERFLOW;
   }
   for (i = 0; i < n; i++) {
     perm[i] = i;
@@ -577,6 +661,14 @@ ds_status_t ds_lu_solve(const double *lu, const size_t *perm, size_t n,
   if (x == b) { /* permuting in place needs a cycle walk: a copy is simpler */
     return DS_ERR_INVALID;
   }
+  if (!mx_fits(n, n) || n > (size_t)-1 / sizeof(*perm)) {
+    return DS_ERR_OVERFLOW;
+  }
+  for (i = 0; i < n; i++) {
+    if (perm[i] >= n) {
+      return DS_ERR_RANGE;
+    }
+  }
   for (i = 0; i < n; i++) {
     double s = b[perm[i]];
     for (k = 0; k < i; k++) {
@@ -591,6 +683,28 @@ ds_status_t ds_lu_solve(const double *lu, const size_t *perm, size_t n,
     }
     x[i] = s / lu[i * n + i];
   }
+  return DS_OK;
+}
+
+/* A single allocation prevents a partial reservation on a fixed arena. */
+static ds_status_t mx_lu_workspace(size_t n, size_t extra, ds_context_t *ctx,
+                                   double **data, size_t **perm) {
+  size_t count;
+  size_t offset;
+  size_t bytes;
+  unsigned char *block;
+  if (!ds_size_add(n, extra, &count) || !ds_size_mul(n, count, &count) ||
+      !ds_size_mul(count, sizeof(double), &offset) ||
+      !ds_size_align(offset, sizeof(size_t), &offset) ||
+      !ds_size_mul_add(n, sizeof(size_t), offset, &bytes)) {
+    return DS_ERR_OVERFLOW;
+  }
+  block = (unsigned char *)ds_context_alloc(ctx, bytes);
+  if (block == NULL) {
+    return DS_ERR_ALLOC;
+  }
+  *data = (double *)(void *)block;
+  *perm = (size_t *)(void *)(block + offset);
   return DS_OK;
 }
 
@@ -609,15 +723,9 @@ ds_status_t ds_determinant(const double *a, size_t n, double *out,
     *out = 1.0;
     return DS_OK;
   }
-  if (n > (size_t)-1 / n / sizeof(double)) {
-    return DS_ERR_OVERFLOW;
-  }
-  w = (double *)ds_context_alloc(context, n * n * sizeof(double));
-  perm = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
-  if (w == NULL || perm == NULL) {
-    ds_context_free(context, w);
-    ds_context_free(context, perm);
-    return DS_ERR_ALLOC;
+  st = mx_lu_workspace(n, 0, context, &w, &perm);
+  if (st != DS_OK) {
+    return st;
   }
   memcpy(w, a, n * n * sizeof(double));
   st = ds_lu(w, n, perm, &sign);
@@ -631,7 +739,6 @@ ds_status_t ds_determinant(const double *a, size_t n, double *out,
     st = DS_OK;
   }
   ds_context_free(context, w);
-  ds_context_free(context, perm);
   return st;
 }
 
@@ -649,15 +756,9 @@ ds_status_t ds_matrix_inverse(const double *a, size_t n, double *out,
   if (n == 0) {
     return DS_OK;
   }
-  if (n > (size_t)-1 / n / sizeof(double) - 2) {
-    return DS_ERR_OVERFLOW;
-  }
-  w = (double *)ds_context_alloc(context, (n * n + 2 * n) * sizeof(double));
-  perm = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
-  if (w == NULL || perm == NULL) {
-    ds_context_free(context, w);
-    ds_context_free(context, perm);
-    return DS_ERR_ALLOC;
+  st = mx_lu_workspace(n, 2, context, &w, &perm);
+  if (st != DS_OK) {
+    return st;
   }
   col = w + n * n;
   memcpy(w, a, n * n * sizeof(double));
@@ -675,23 +776,34 @@ ds_status_t ds_matrix_inverse(const double *a, size_t n, double *out,
     }
   }
   ds_context_free(context, w);
-  ds_context_free(context, perm);
   return st;
+}
+
+static double mx_average(double x, double y) {
+  if (fabs(x) > DBL_MAX / 2 || fabs(y) > DBL_MAX / 2) {
+    return 0.5 * x + 0.5 * y;
+  }
+  return 0.5 * (x + y);
 }
 
 /* one Jacobi rotation zeroing a[p][q] (p < q) of the full symmetric a */
 static void mx_rotate(double *a, double *v, size_t n, size_t p, size_t q) {
   double apq = a[p * n + q];
-  double theta = (a[q * n + q] - a[p * n + p]) / (2.0 * apq);
-  double t = 1.0 / (fabs(theta) + sqrt(theta * theta + 1.0));
+  double delta = mx_average(a[q * n + q], -a[p * n + p]);
+  double t;
   double c;
   double s;
   size_t r;
-  if (theta < 0.0) {
-    t = -t;
-  }
-  if (fabs(theta) > 1e150) { /* theta^2 overflows: t ~ 1 / (2 theta) */
-    t = 0.5 / theta;
+  /* Form the smaller ratio. Its square is always at most one. */
+  if (fabs(delta) > fabs(apq)) {
+    double z = apq / delta;
+    t = z / (1.0 + sqrt(1.0 + z * z));
+  } else {
+    double z = delta / apq;
+    t = 1.0 / (fabs(z) + sqrt(1.0 + z * z));
+    if (z < 0.0) {
+      t = -t;
+    }
   }
   c = 1.0 / sqrt(t * t + 1.0);
   s = t * c;
@@ -730,18 +842,23 @@ ds_status_t ds_symmetric_eigen(double *a, size_t n, double *w, double *v) {
   if (n > 0 && (a == NULL || w == NULL)) {
     return DS_ERR_NULL;
   }
+  if (!mx_fits(n, n)) {
+    return DS_ERR_OVERFLOW;
+  }
   for (p = 0; p < n; p++) { /* symmetrize: both triangles are read */
     for (q = p + 1; q < n; q++) {
-      double m = 0.5 * (a[p * n + q] + a[q * n + p]);
+      double m = mx_average(a[p * n + q], a[q * n + p]);
       a[p * n + q] = m;
       a[q * n + p] = m;
     }
   }
   for (p = 0; p < n * n; p++) {
-    norm += a[p] * a[p];
+    if (fabs(a[p]) > norm) {
+      norm = fabs(a[p]);
+    }
   }
   /* entries below this are rounding noise next to the matrix */
-  floor_abs = DBL_EPSILON * DBL_EPSILON * sqrt(norm);
+  floor_abs = DBL_EPSILON * DBL_EPSILON * norm;
   if (v != NULL) {
     for (p = 0; p < n; p++) {
       for (q = 0; q < n; q++) {
@@ -760,8 +877,8 @@ ds_status_t ds_symmetric_eigen(double *a, size_t n, double *w, double *v) {
           continue;
         }
         if (apq <= floor_abs ||
-            apq <=
-                DBL_EPSILON * sqrt(fabs(a[p * n + p]) * fabs(a[q * n + q]))) {
+            apq <= DBL_EPSILON * sqrt(fabs(a[p * n + p])) *
+                       sqrt(fabs(a[q * n + q]))) {
           a[p * n + q] = 0.0;
           a[q * n + p] = 0.0;
           continue;

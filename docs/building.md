@@ -1,9 +1,9 @@
 # Building and embedding
 
-You need a C compiler, GNU Make 4.3 or later, and the C math library. The default
+The full build needs a C compiler, GNU Make 4.3 or later and the C math library. The default
 warning flags target GCC. The library, examples and Unicode generator compile
 in C89 mode.
-The supported toolchain still needs `<stdbool.h>`, a safe `va_list` copy
+The full library also uses `<stdbool.h>`, a safe `va_list` copy
 facility, and bounded formatting functions such as `snprintf`. C89 compiler
 mode does not mean the library requires only ISO C89 runtime facilities.
 POSIX file helpers use POSIX system calls; their headers document platform
@@ -43,6 +43,67 @@ tables. For the distinct IEEE CRC-32 in `hash.c`, define `DS_CRC32_SMALL`
 to omit its lookup table. Both CRCs use bitwise updates on wider machines.
 Use a fresh `BUILD_DIR` when changing these compiler flags.
 
+## Building without a system heap
+
+`make embedded` produces `build/libdsa-embedded.a`. The
+[embedded header](../include/dsa_embedded.h) lists the available modules.
+They include the succinct structures, vectors, ring buffers, queues,
+Aho-Corasick, integer arithmetic, checksums, Results and diagnostics.
+Use this archive on its own. The objects in `build/embedded/obj` have their
+own compiler settings, so you can also build the full library in the same
+source tree.
+
+To try the embedded library on a development machine, run
+
+```sh
+make -j4 embedded-examples
+./build/embedded/sensor_window
+./build/embedded/sparse_wavelet
+```
+
+The [sensor window](../examples/sensor_window.c) uses a fixed array.
+The [device index](../examples/sparse_wavelet.c) builds a wavelet tree
+in a caller-supplied arena. The demonstration programs use stdio to
+print their output. The archive itself has no dependency on stdio, the
+system heap, the math library, Unicode generation or POSIX services.
+
+The build defines `DS_NO_DEFAULT_HEAP`. Fresh contexts and the default
+context have no allocation callbacks. Use a fixed-buffer initializer or
+bind storage before constructing objects that allocate.
+
+```c
+unsigned char storage[4096];
+ds_arena_t arena;
+ds_context_t context;
+
+ds_context_init(&context);
+ds_arena_init(&arena, storage, sizeof storage);
+ds_context_use_arena(&context, &arena);
+```
+
+Pass `&context` to constructors and keep the context, arena and storage
+alive until all those objects have been released. An attempt to allocate
+through a missing callback returns NULL and records `DS_ERR_UNSUPPORTED`
+in the context. A constructor that receives NULL may report
+`DS_ERR_ALLOC`. Plain error and diagnostic formatting needs only a
+caller-provided character buffer.
+
+For a cross-build, set `CC` and `AR` to the target tools. For example,
+with an ARM GCC toolchain installed, use
+
+```sh
+make BUILD_DIR=build/device CC=arm-none-eabi-gcc AR=arm-none-eabi-ar embedded
+```
+
+The defaults use GCC in C89 mode with `-Os -ffreestanding`, portable bit
+operations and table-free CRCs. The target needs compiler support for
+`<stdbool.h>`, `<stddef.h>`, `<limits.h>` and the declarations in
+`<string.h>`. Supply `memcpy`, `memmove`, `memset`, `strcmp` and `strlen`,
+plus any arithmetic helpers required by the target compiler. Alignment
+helpers assume addresses can be represented in `size_t`. Check stack
+and arena capacity on the actual device. A fixed allocator limits heap
+use but does not bound the stack of every algorithm.
+
 ## Building just the succinct structures
 
 Use `make succinct` to build `build/libdsa-succinct.a`. It includes bitsets,
@@ -75,6 +136,7 @@ on it for a particular compiler or ABI.
 | Header | Includes |
 |---|---|
 | `<dsa.h>` | All public modules |
+| `<dsa_embedded.h>` | Modules available in the embedded archive |
 | `<dsad.h>` | Data structures and shared services |
 | `<dsaa.h>` | Algorithms and shared services |
 | `<dsa/structures/vec.h>` | One container and its dependencies |
@@ -83,7 +145,7 @@ on it for a particular compiler or ABI.
 
 The umbrellas are conveniences. They do not change allocation, dispatch or
 linkage. Each module includes its own dependencies; an algorithm may naturally
-depend on a structure. All three umbrellas link to the same library. The C
+depend on a structure. The full library also supplies all the modules in the embedded header. The C
 function and type prefix is `ds_`.
 
 From a source checkout:
@@ -126,7 +188,11 @@ same path settings and `DESTDIR` as for installation.
 ## Build options
 
 `CC`, `AR`, `CPPFLAGS`, `CFLAGS`, `LDFLAGS`, `LDLIBS`, `EXAMPLE_CFLAGS` and
-`GEN_CFLAGS` are configurable. `GEN_CFLAGS` controls the Unicode generator.
+`GEN_CFLAGS` are configurable. `HOSTCC` defaults to `CC` and builds the
+Unicode generator with `GEN_CFLAGS`. To cross-compile the full static library,
+use `make static` with `HOSTCC` set to a compiler for the build machine.
+For the embedded archive, use `EMBEDDED_CFLAGS` and `EMBEDDED_CPPFLAGS`
+to override its compile flags and bit-operation defaults.
 The robust-predicate module always adds `-ffp-contract=off`; its error bounds
 require separate floating-point operations. Do not enable fast-math for it.
 

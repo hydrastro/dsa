@@ -40,7 +40,10 @@ typedef double (*ds_real_func_t)(double x, void *user);
 double ds_horner(const double *coef, size_t degree, double x,
                  double *out_derivative);
 
-/* Root of f between a and b (f(a), f(b) of opposite signs). */
+/* Root solvers require finite inputs and callback values, and a
+ * nonnegative tolerance. DS_NOT_FOUND means no convergence within
+ * max_iter. On error the output is unchanged. Bisection accepts either
+ * endpoint order, an endpoint root or a change of sign. */
 ds_status_t ds_root_bisection(ds_real_func_t f, void *user, double a, double b,
                               double tolerance, unsigned int max_iter,
                               double *out_root);
@@ -58,20 +61,23 @@ double ds_cbrt_newton(double x);
 /* angle in radians (any value; reduced first). iterations <= 60. */
 void ds_cordic_sincos(double angle, unsigned int iterations, double *out_sin,
                       double *out_cos);
-/* atan2(y, x) and sqrt(x^2 + y^2). */
+/* atan2(y, x) and sqrt(x^2 + y^2). Both results are zero at the origin. */
 void ds_cordic_atan2(double y, double x, unsigned int iterations,
                      double *out_angle, double *out_radius);
 
+/* Gamma and log |Gamma| return HUGE_VAL at nonpositive integer poles. */
 double ds_gamma(double x);
 double ds_lgamma(double x);
 double ds_stirling(double n);
 double ds_log_factorial(unsigned long n);
 
 /* `count` hexadecimal digits of pi starting after the point at 0-based
- * position `position` (0 gives "243f6a88..."), as characters in out. */
+ * position `position` (0 gives "243f6a88..."), as characters in out.
+ * All requested positions must lie in 0..10000000. */
 ds_status_t ds_bbp_pi_hex(unsigned long position, size_t count, char *out);
 
-/* Most frequent value (smallest on ties); values are copied and sorted
+/* Most frequent finite value (smallest on ties). Nonfinite inputs are
+ * rejected. Values are copied and sorted
  * using the context. */
 ds_status_t ds_mode(const double *values, size_t n, double *out_mode,
                     size_t *out_frequency, ds_context_t *context);

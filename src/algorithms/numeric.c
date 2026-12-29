@@ -65,39 +65,59 @@ ds_status_t ds_lcm(unsigned long a, unsigned long b, unsigned long *out) {
   return DS_OK;
 }
 
-long ds_ext_gcd(long a, long b, long *out_x, long *out_y) {
-  long old_r = a;
-  long r = b;
-  long old_s = 1;
-  long s = 0;
-  long old_t = 0;
-  long t = 1;
-  long q;
-  long tmp;
-  while (r != 0) {
-    q = old_r / r;
-    tmp = old_r - q * r;
-    old_r = r;
-    r = tmp;
-    tmp = old_s - q * s;
-    old_s = s;
-    s = tmp;
-    tmp = old_t - q * t;
-    old_t = t;
-    t = tmp;
+/* Use unsigned magnitudes, even for LONG_MIN. Consecutive rows have
+ * alternating signs, so each new magnitude is a sum. Stop at the last
+ * nonzero remainder: only the discarded row could need |LONG_MIN| as
+ * a coefficient. No signed division or signed negation of LONG_MIN. */
+ds_status_t ds_ext_gcd_ex(long a, long b, unsigned long *out_gcd,
+                          long *out_x, long *out_y) {
+  unsigned long u = a < 0 ? 0UL - (unsigned long)a : (unsigned long)a;
+  unsigned long v = b < 0 ? 0UL - (unsigned long)b : (unsigned long)b;
+  unsigned long x = 1, y = 0, nx = 0, ny = 1;
+  bool negative = false;
+  if (out_gcd == NULL) {
+    return DS_ERR_NULL;
   }
-  if (old_r < 0) {
-    old_r = -old_r;
-    old_s = -old_s;
-    old_t = -old_t;
+  while (v != 0) {
+    unsigned long r = u % v;
+    unsigned long q = u / v;
+    unsigned long px = x;
+    unsigned long py = y;
+    u = v;
+    v = r;
+    x = nx;
+    y = ny;
+    negative = !negative;
+    if (r != 0) {
+      nx = px + q * x;
+      ny = py + q * y;
+    }
   }
   if (out_x != NULL) {
-    *out_x = old_s;
+    *out_x = negative != (a < 0) ? -(long)x : (long)x;
   }
   if (out_y != NULL) {
-    *out_y = old_t;
+    *out_y = negative == (b < 0) ? -(long)y : (long)y;
   }
-  return old_r;
+  *out_gcd = u;
+  return DS_OK;
+}
+
+long ds_ext_gcd(long a, long b, long *out_x, long *out_y) {
+  unsigned long g;
+  long x;
+  long y;
+  (void)ds_ext_gcd_ex(a, b, &g, &x, &y);
+  if (g > (unsigned long)LONG_MAX) {
+    return -1;
+  }
+  if (out_x != NULL) {
+    *out_x = x;
+  }
+  if (out_y != NULL) {
+    *out_y = y;
+  }
+  return (long)g;
 }
 
 unsigned long ds_mulmod(unsigned long a, unsigned long b, unsigned long m) {
@@ -267,13 +287,17 @@ size_t ds_sieve(unsigned char *is_prime, size_t n) {
   if (n > 1) {
     is_prime[1] = 0;
   }
-  for (i = 4; i < n; i += 2) {
-    is_prime[i] = 0;
+  for (i = 2; i <= (n - 1) / 2; i++) {
+    is_prime[2 * i] = 0;
   }
   for (i = 3; i <= n / i; i += 2) {
     if (is_prime[i]) {
-      for (j = i * i; j < n; j += 2 * i) {
+      size_t step = 2 * i;
+      for (j = i * i; j < n; j += step) {
         is_prime[j] = 0;
+        if (n - j <= step) {
+          break;
+        }
       }
     }
   }
@@ -309,12 +333,23 @@ void ds_welford_init(ds_welford_t *w) {
   w->m2 = 0.0;
 }
 
-void ds_welford_add(ds_welford_t *w, double x) {
+ds_status_t ds_welford_add_ex(ds_welford_t *w, double x) {
   double delta;
+  if (w == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (w->count == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
+  }
   w->count++;
   delta = x - w->mean;
   w->mean += delta / (double)w->count;
   w->m2 += delta * (x - w->mean);
+  return DS_OK;
+}
+
+void ds_welford_add(ds_welford_t *w, double x) {
+  (void)ds_welford_add_ex(w, x);
 }
 
 double ds_welford_mean(const ds_welford_t *w) { return w->mean; }

@@ -1,9 +1,12 @@
 #include <dsa/structures/str.h>
 #include <limits.h>
 #include <stdarg.h>
-#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifndef DS_VA_COPY
+#error "This module needs a safe way to copy va_list. Define DS_VA_COPY."
+#endif
 
 int ds__ensure_exact(ds_str_t *s, size_t need_cap) {
   char *nbuf;
@@ -14,7 +17,7 @@ int ds__ensure_exact(ds_str_t *s, size_t need_cap) {
   if (s->cap >= need_cap) {
     return 0;
   }
-  if (need_cap > SIZE_MAX - 1u) {
+  if (need_cap > ((size_t)-1) - 1u) {
     return -1;
   }
   bytes = need_cap + 1u;
@@ -45,7 +48,7 @@ int ds__ensure_exact(ds_str_t *s, size_t need_cap) {
 size_t ds__grow_cap(size_t cur, size_t need) {
   size_t cap = cur ? cur : 16u;
   while (cap < need) {
-    if (cap > SIZE_MAX / 2u) {
+    if (cap > ((size_t)-1) / 2u) {
       cap = need;
       break;
     }
@@ -64,7 +67,7 @@ int ds__ensure(ds_str_t *s, size_t need_cap) {
     return 0;
   }
   need_cap = ds__grow_cap(s->cap, need_cap);
-  if (need_cap > SIZE_MAX - 1u) {
+  if (need_cap > ((size_t)-1) - 1u) {
     return -1;
   }
   bytes = need_cap + 1u;
@@ -203,7 +206,7 @@ int ds_str_shrink_to_fit(ds_str_t *s) {
   if (s->cap == s->len) {
     return 0;
   }
-  if (s->len == SIZE_MAX) {
+  if (s->len == ((size_t)-1)) {
     return -1;
   }
   bytes = s->len + 1u;
@@ -234,7 +237,7 @@ static int str_grow_keep(ds_str_t *s, size_t need_cap, char **old) {
     return 0;
   }
   need_cap = ds__grow_cap(s->cap, need_cap);
-  if (need_cap > SIZE_MAX - 1u) {
+  if (need_cap > ((size_t)-1) - 1u) {
     return -1;
   }
   nbuf = (char *)ds_context_alloc(s->context, need_cap + 1u);
@@ -282,10 +285,10 @@ int ds_str_append(ds_str_t *s, const void *data, size_t n) {
   if (n == 0u) {
     return 0;
   }
-  need_len = s->len + n;
-  if (need_len < s->len) {
+  if (n >= (size_t)-1 - s->len) {
     return -1;
   }
+  need_len = s->len + n;
   if (str_grow_keep(s, need_len, &old) != 0) {
     return -1;
   }
@@ -302,7 +305,7 @@ int ds_str_append_cstr(ds_str_t *s, const char *cstr) {
 }
 
 int ds_str_pushc(ds_str_t *s, int c) {
-  unsigned char ch = (unsigned char)(c & 0xFF);
+  unsigned char ch = (unsigned char)c;
   return ds_str_append(s, &ch, 1u);
 }
 
@@ -320,7 +323,7 @@ int ds_str_insert(ds_str_t *s, size_t pos, const void *data, size_t n) {
   if (n == 0u) {
     return 0;
   }
-  if (len + n < len) {
+  if (n >= (size_t)-1 - len) {
     return -1;
   }
   if (str_grow_keep(s, len + n, &old) != 0) {
@@ -441,59 +444,88 @@ int ds_str_cmp(ds_str_t *a, ds_str_t *b) {
 
 int ds_str_eq(ds_str_t *a, ds_str_t *b) { return ds_str_cmp(a, b) == 0; }
 
-long ds_str_find(ds_str_t *s, const void *needle, size_t n, size_t start) {
+ds_status_t ds_str_find_ex(const ds_str_t *s, const void *needle, size_t n,
+                           size_t start, size_t *out) {
   const unsigned char *h;
   const unsigned char *nd = (const unsigned char *)needle;
-  size_t i, len;
-  const void *p;
-  long ret = -1;
-  if (!s || !needle || n == 0u) {
-    return -1;
+  size_t i;
+  if (s == NULL || needle == NULL || out == NULL) {
+    return DS_ERR_NULL;
   }
-  len = s->len;
-  if (start > len) {
-    return -1;
+  if (n == 0) {
+    return DS_ERR_INVALID;
+  }
+  if (start > s->len || n > s->len - start) {
+    return DS_NOT_FOUND;
   }
   h = (const unsigned char *)s->buf;
-  if (start + n > len) { /* no room; also an empty string's NULL buffer */
-    return -1;
+#if UCHAR_MAX <= INT_MAX
+  if (n == 1) {
+    /* Bound pointer subtraction even on a narrow ptrdiff_t. */
+    while (start < s->len) {
+      size_t chunk = s->len - start;
+      const unsigned char *p;
+      if (chunk > 32767U) {
+        chunk = 32767U;
+      }
+      p = (const unsigned char *)memchr(h + start, *nd, chunk);
+      if (p != NULL) {
+        *out = start + (size_t)(p - (h + start));
+        return DS_OK;
+      }
+      start += chunk;
+    }
+    return DS_NOT_FOUND;
   }
-  if (n == 1u) {
-    p = memchr(h + start, *nd, len - start);
-    ret = p ? (long)((const unsigned char *)p - h) : -1;
-    return ret;
-  }
-  for (i = start; i + n <= len; ++i) {
-    if (memcmp(h + i, nd, n) == 0) {
-      ret = (long)i;
-      break;
+#endif
+  for (i = start; i <= s->len - n; ++i) {
+    if (h[i] == *nd && memcmp(h + i, nd, n) == 0) {
+      *out = i;
+      return DS_OK;
     }
   }
-  return ret;
+  return DS_NOT_FOUND;
+}
+
+ds_status_t ds_str_rfind_ex(const ds_str_t *s, const void *needle, size_t n,
+                            size_t end, size_t *out) {
+  size_t i;
+  if (s == NULL || needle == NULL || out == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (n == 0) {
+    return DS_ERR_INVALID;
+  }
+  if (end > s->len) {
+    end = s->len;
+  }
+  if (end < n) {
+    return DS_NOT_FOUND;
+  }
+  for (i = end - n + 1; i > 0;) {
+    --i;
+    if (memcmp(s->buf + i, needle, n) == 0) {
+      *out = i;
+      return DS_OK;
+    }
+  }
+  return DS_NOT_FOUND;
+}
+
+long ds_str_find(ds_str_t *s, const void *needle, size_t n, size_t start) {
+  size_t i;
+  if (ds_str_find_ex(s, needle, n, start, &i) != DS_OK || i > LONG_MAX) {
+    return -1;
+  }
+  return (long)i;
 }
 
 long ds_str_rfind(ds_str_t *s, const void *needle, size_t n, size_t start) {
-  const unsigned char *h, *nd = (const unsigned char *)needle;
-  size_t i, len;
-  long ret = -1;
-  if (!s || !needle || n == 0u) {
+  size_t i;
+  if (ds_str_rfind_ex(s, needle, n, start, &i) != DS_OK || i > LONG_MAX) {
     return -1;
   }
-  len = s->len;
-  if (start > len) {
-    start = len;
-  }
-  if (start < n) {
-    return -1;
-  }
-  h = (const unsigned char *)s->buf;
-  for (i = start - n + 1; i-- > 0;) {
-    if (memcmp(h + i, nd, n) == 0) {
-      ret = (long)i;
-      break;
-    }
-  }
-  return ret;
+  return (long)i;
 }
 
 void ds_str_to_upper(ds_str_t *s) {
@@ -604,7 +636,8 @@ int ds_str_append_vfmt(ds_str_t *s, const char *fmt, va_list ap) {
   DS_VA_COPY(ap2, ap);
   need = vsnprintf(NULL, 0, fmt, ap2);
   va_end(ap2);
-  if (need < 0) {
+  if (need < 0 || (int)(size_t)need != need ||
+      (size_t)need >= (size_t)-1 - s->len) {
     return -1;
   }
 
@@ -680,6 +713,11 @@ int ds_str_pop(ds_str_t *s, int *out_ch) {
     return -1;
   }
   c = (unsigned char)s->buf[s->len - 1u];
+#if UCHAR_MAX > INT_MAX
+  if (out_ch != NULL && c > INT_MAX) {
+    return -1;
+  }
+#endif
   s->len -= 1u;
   s->buf[s->len] = '\0';
   if (out_ch) {
@@ -705,21 +743,6 @@ ds_str_t *ds_str_slice(ds_str_t *s, size_t pos, size_t n) {
   if (ds_str_assign(out, take != 0 ? s->buf + start : NULL, take) != 0) {
     ds_str_destroy(out);
     return NULL;
-  }
-  len = s->len;
-  if (start > len) {
-    start = len;
-  }
-  if (take > len - start) {
-    take = len - start;
-  }
-  if (take) {
-    memcpy(out->buf, s->buf + start, take);
-  }
-
-  out->len = take;
-  if (out->buf != NULL) {
-    out->buf[take] = '\0';
   }
   return out;
 }
@@ -843,8 +866,7 @@ ds_status_t ds_str_pop_ex(ds_str_t *s, int *out) {
   if (s->len == 0) {
     return DS_EMPTY;
   }
-  (void)ds_str_pop(s, out);
-  return DS_OK;
+  return ds_str_pop(s, out) == 0 ? DS_OK : DS_ERR_RANGE;
 }
 ds_status_t ds_str_clone_with(const ds_str_t *s, bool keep_capacity,
                               ds_context_t *context, ds_str_t **out) {
