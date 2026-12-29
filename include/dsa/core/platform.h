@@ -13,11 +13,20 @@
 /* Value bits, independent of padding. Two shifts are valid even when
  * unsigned long has only the minimum 32 value bits required by C89. */
 #define DS_ULONG_IS_32 (ULONG_MAX == 0xFFFFFFFFUL)
+#define DS_ULONG_AT_LEAST_64 (((ULONG_MAX >> 16) >> 16) >= 0xFFFFFFFFUL)
 #define DS_ULONG_IS_64 (((ULONG_MAX >> 16) >> 16) == 0xFFFFFFFFUL)
 
 /* Storage includes padding. Use this constant expression for array
  * bounds, and the value widths below for shifts and packed data. */
 #define DS_STORAGE_BITS(type) (sizeof(type) * CHAR_BIT)
+
+/* Number of C bytes for a packed bitmap. Works at SIZE_MAX and in
+ * constant expressions. The argument must have no side effects. */
+#define DS_BYTES_FOR_BITS(n) ((n) / CHAR_BIT + ((n) % CHAR_BIT != 0))
+
+/* Each decimal digit beyond the first accounts for more than three
+ * bits. This bound excludes a sign and the terminating NUL. */
+#define DS_DECIMAL_DIGITS(type) (DS_STORAGE_BITS(type) / 3 + 1)
 
 #ifdef __cplusplus
 extern "C" {

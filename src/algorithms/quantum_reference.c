@@ -1,3 +1,4 @@
+#include <dsa/core/platform.h>
 #include <dsa/algorithms/numeric.h>
 #include <dsa/algorithms/quantum_reference.h>
 #include <dsa/core/checked.h>
@@ -33,10 +34,10 @@ static void qr_config(ds_qref_config_t *c, const ds_qref_config_t *input,
 static ds_status_t qr_count(unsigned int bits, const ds_qref_config_t *c,
                             size_t *out) {
   size_t count;
-  if (bits >= sizeof(size_t) * CHAR_BIT) {
+  if (bits >= DS_SIZE_BITS) {
     return DS_ERR_RANGE;
   }
-  if (bits >= sizeof(unsigned long) * CHAR_BIT) {
+  if (bits >= DS_ULONG_BITS) {
     return DS_ERR_RANGE;
   }
   count = (size_t)1 << bits;
@@ -57,7 +58,7 @@ static unsigned long qr_bounded(ds_rng_t *rng, unsigned long bound) {
     unsigned long chunk = 0;
     unsigned int bit, left = 0;
     x = 0;
-    for (bit = 0; bit < sizeof(unsigned long) * CHAR_BIT; bit++) {
+    for (bit = 0; bit < DS_ULONG_BITS; bit++) {
       if (left == 0) {
         chunk = ds_rng_next(rng);
         left = 32;
@@ -315,7 +316,7 @@ ds_status_t ds_qref_simon(unsigned int bits, ds_qref_oracle_fn oracle,
   ds_qref_config_t c;
   ds_rng_t local;
   ds_complex_t *state = NULL;
-  size_t basis[sizeof(size_t) * CHAR_BIT];
+  size_t basis[DS_STORAGE_BITS(size_t)];
   size_t n, i, shot, rank = 0, pairs = 0, *table = NULL;
   unsigned char *counts = NULL;
   ds_status_t st;
@@ -576,7 +577,7 @@ ds_status_t ds_qref_shor_order(unsigned long base, unsigned long modulus,
 }
 static unsigned long qr_power_factor(unsigned long n) {
   unsigned int exponent;
-  for (exponent = 2; exponent < sizeof(unsigned long) * CHAR_BIT; exponent++) {
+  for (exponent = 2; exponent < DS_ULONG_BITS; exponent++) {
     unsigned long low = 2, high = n / 2;
     while (low <= high) {
       unsigned long mid = low + (high - low) / 2, product = 1;

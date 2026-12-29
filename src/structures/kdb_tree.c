@@ -1,3 +1,4 @@
+#include "core/coordinates.h"
 #include <dsa/structures/kdb_tree.h>
 #include <math.h>
 #include <stdlib.h>
@@ -649,7 +650,7 @@ ds_status_t ds_kdb_tree_remove(ds_kdb_tree_t *t, const double *point,
   }
   for (i = 0; i < KP(t, v).count; i++) {
     if (KP(t, v).ref[i] == value &&
-        memcmp(KP(t, v).data + i * d, point, d * sizeof(double)) == 0) {
+        ds_coordinates_equal(KP(t, v).data + i * d, point, d)) {
       size_t last = --KP(t, v).count;
       if (i != last) {
         memcpy(KP(t, v).data + i * d, KP(t, v).data + last * d,
@@ -1300,7 +1301,7 @@ static void obj_destroy(ds_kdb_objects_t *o, ds_context_t *ctx) {
 static bool obj_is(const ds_kdb_objects_t *o, size_t id, size_t d,
                    const double *box, size_t value) {
   return o->value[id] == value &&
-         memcmp(o->box + id * 2 * d, box, 2 * d * sizeof(double)) == 0;
+         ds_coordinates_equal(o->box + id * 2 * d, box, 2 * d);
 }
 
 /* Node arrays shared by the two box trees. */
@@ -2254,7 +2255,7 @@ bool ds_skd_tree_valid(const ds_skd_tree_t *t) {
       lim[top * 2 * d + t->axis[v]] = t->cut[v];
       top++;
     }
-    if (ok && memcmp(bb, t->bounds + v * 2 * d, 2 * d * sizeof(double)) != 0) {
+    if (ok && !ds_coordinates_equal(bb, t->bounds + v * 2 * d, 2 * d)) {
       ok = false;
     }
   }

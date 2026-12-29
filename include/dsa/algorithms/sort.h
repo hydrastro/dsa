@@ -6,13 +6,13 @@
  *
  *   function               stable  time (worst)   extra space
  *   ds_insertion_sort      yes     O(n^2)         O(1)
- *   ds_shell_sort          no      ~O(n^1.3)      O(1), no recursion
+ *   ds_shell_sort          no      O(n^2)         O(1), no recursion
  *   ds_heap_sort           no      O(n log n)     O(1), no recursion
  *   ds_intro_sort          no      O(n log n)     O(log n) stack
  *   ds_merge_sort          yes     O(n log n)     n elements of scratch
  *   ds_inplace_stable_sort yes     O(n log^2 n)   O(log n) stack, no scratch
- *   ds_radix_sort_keyed    yes     O(n * w)       n elements of scratch
- *   ds_radix_sort_ulong    yes     O(n * w)       n unsigned longs of scratch
+ *   ds_radix_sort_keyed    yes     O(n (w+1))       n elements of scratch
+ *   ds_radix_sort_ulong    yes     O(n (w+1))       n unsigned longs of scratch
  *
  * Selection:
  *   ds_nth_element    put the element that would be at `nth` after sorting
@@ -25,8 +25,8 @@
  * median-of-three, a heapsort fallback that bounds the worst case, and
  * insertion sort for small ranges). For a stable sort use ds_merge_sort with
  * a scratch buffer, or ds_inplace_stable_sort where no memory is available.
- * The radix sorts order by an unsigned long key in w = sizeof(unsigned long)
- * byte passes, skipping passes where every key shares the same byte.
+ * The radix sorts use eight-bit digits of unsigned long keys. One scan
+ * identifies the w digits that differ. Constant digits need no more work.
  *
  * None of these functions allocate.
  */

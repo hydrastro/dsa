@@ -1,9 +1,11 @@
+#include <dsa/core/checked.h>
+#include <dsa/core/platform.h>
 #include <dsa/core/stage.h>
 #include <dsa/structures/extendible_hash.h>
 #include <limits.h>
 #include <string.h>
 
-#define EH_MAX_DEPTH ((unsigned int)(CHAR_BIT * sizeof(unsigned long) - 1))
+#define EH_MAX_DEPTH (DS_ULONG_BITS - 1U)
 
 typedef union eh_max {
   long l;
@@ -23,7 +25,7 @@ typedef struct ds_extendible_hash_bucket {
 } eh_bucket_t;
 
 static unsigned long eh_mix(unsigned long h) {
-#if ULONG_MAX > 0xFFFFFFFFUL
+#if DS_ULONG_AT_LEAST_64
   h ^= h >> 33;
   h *= 0xFF51AFD7ED558CCDUL;
   h ^= h >> 33;
@@ -254,8 +256,14 @@ ds_extendible_hash_init(ds_extendible_hash_t *map,
   }
   map->config = *config;
   map->key_offset = eh_round(sizeof(unsigned long));
-  map->value_offset = eh_round(map->key_offset + config->key_size);
-  map->record_size = eh_round(map->value_offset + config->value_size);
+  if (!ds_size_add(map->key_offset, config->key_size, &map->value_offset) ||
+      !ds_size_align(map->value_offset, EH_ALIGN, &map->value_offset) ||
+      !ds_size_add(map->value_offset, config->value_size, &map->record_size) ||
+      !ds_size_align(map->record_size, EH_ALIGN, &map->record_size) ||
+      config->bucket_capacity >
+          ((size_t)-1 - eh_round(sizeof(eh_bucket_t))) / map->record_size) {
+    return DS_ERR_OVERFLOW;
+  }
   map->global_depth = 0;
   map->full_depth = 1;
   map->size = 0;

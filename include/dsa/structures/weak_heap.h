@@ -26,6 +26,7 @@
 
 #include <dsa/core/common.h>
 #include <dsa/core/context.h>
+#include <dsa/core/platform.h>
 #include <dsa/core/status.h>
 #include <dsa/structures/vec.h>
 #include <stdbool.h>
@@ -35,7 +36,7 @@
 extern "C" {
 #endif
 
-#define DS_WEAK_HEAP_BITS_SIZE(capacity) (((capacity) + 7) / 8)
+#define DS_WEAK_HEAP_BITS_SIZE(capacity) DS_BYTES_FOR_BITS(capacity)
 
 typedef int (*ds_weak_heap_compare_func_t)(const void *a, const void *b,
                                            void *user);

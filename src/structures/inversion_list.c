@@ -591,13 +591,14 @@ bool ds_inversion_list_intersects(const ds_inversion_list_t *a,
 }
 
 static unsigned il_bit(const unsigned char *bits, unsigned long i) {
-  return (unsigned)((bits[i / 8] >> (i % 8)) & 1u);
+  return (unsigned)((bits[i / CHAR_BIT] >> (i % CHAR_BIT)) & 1u);
 }
 
 ds_status_t ds_inversion_list_from_bits(ds_inversion_list_t *list,
                                         const unsigned char *bits,
                                         unsigned long bit_count) {
   unsigned long i;
+  unsigned long bytes = DS_BYTES_FOR_BITS(bit_count);
   size_t n = 0;
   unsigned prev = 0;
   unsigned cur;
@@ -605,14 +606,23 @@ ds_status_t ds_inversion_list_from_bits(ds_inversion_list_t *list,
   if (list == NULL || (bits == NULL && bit_count > 0)) {
     return DS_ERR_NULL;
   }
+  if ((unsigned long)(size_t)bytes != bytes) {
+    return DS_ERR_OVERFLOW;
+  }
   for (i = 0; i < bit_count; i++) {
     cur = il_bit(bits, i);
     if (cur != prev) {
+      if (n == (size_t)-1) {
+        return DS_ERR_OVERFLOW;
+      }
       n++;
       prev = cur;
     }
   }
   if (prev) {
+    if (n == (size_t)-1) {
+      return DS_ERR_OVERFLOW;
+    }
     n++;
   }
   st = ds_inversion_list_reserve(list, n);
@@ -642,10 +652,11 @@ void ds_inversion_list_to_bits(const ds_inversion_list_t *list,
   unsigned long lo;
   unsigned long hi;
   unsigned long i;
-  if (bits == NULL || bit_count == 0) {
+  unsigned long bytes = DS_BYTES_FOR_BITS(bit_count);
+  if (bits == NULL || bit_count == 0 || (unsigned long)(size_t)bytes != bytes) {
     return;
   }
-  memset(bits, 0, (size_t)((bit_count - 1) / 8 + 1));
+  memset(bits, 0, (size_t)bytes);
   if (list == NULL) {
     return;
   }
@@ -659,7 +670,7 @@ void ds_inversion_list_to_bits(const ds_inversion_list_t *list,
       hi = bit_count - 1;
     }
     for (i = lo;; i++) {
-      bits[i / 8] = (unsigned char)(bits[i / 8] | (1u << (i % 8)));
+      bits[i / CHAR_BIT] |= (unsigned char)(1u << (i % CHAR_BIT));
       if (i == hi) {
         break;
       }

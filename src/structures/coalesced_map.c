@@ -1,3 +1,4 @@
+#include <dsa/core/platform.h>
 #include <dsa/core/stage.h>
 #include <dsa/structures/coalesced_map.h>
 #include <limits.h>
@@ -19,7 +20,7 @@ struct cm_align_probe {
 #define CM_ALIGN (offsetof(struct cm_align_probe, u))
 
 static unsigned long cm_mix(unsigned long h) {
-#if ULONG_MAX > 0xFFFFFFFFUL
+#if DS_ULONG_AT_LEAST_64
   h ^= h >> 33;
   h *= 0xFF51AFD7ED558CCDUL;
   h ^= h >> 33;

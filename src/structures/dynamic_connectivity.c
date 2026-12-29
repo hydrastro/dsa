@@ -59,8 +59,12 @@ static unsigned long dc_hash(const void *key, void *user) {
 }
 
 static bool dc_equal(const void *x, const void *y, void *user) {
+  dc_key_t left;
+  dc_key_t right;
   (void)user;
-  return memcmp(x, y, sizeof(dc_key_t)) == 0;
+  memcpy(&left, x, sizeof(left));
+  memcpy(&right, y, sizeof(right));
+  return left.a == right.a && left.b == right.b;
 }
 
 static void dc_ends(dc_key_t *k, size_t u, size_t v) {

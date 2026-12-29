@@ -1,3 +1,4 @@
+#include <dsa/core/platform.h>
 #include <dsa/core/checked.h>
 #include <dsa/core/stage.h>
 #include <dsa/structures/fusion_tree.h>
@@ -10,7 +11,7 @@
  */
 #define FZ_K DS_FUSION_K
 #define FZ_MIN DS_FUSION_MIN
-#define FZ_W (sizeof(unsigned long) * CHAR_BIT)
+#define FZ_W DS_ULONG_BITS
 
 typedef struct fz_step {
   ds_fusion_node_t *node;
@@ -140,8 +141,12 @@ static void fz_rebuild(ds_fusion_node_t *x) {
     if (k < n && x->bit[k] == b) {
       continue;
     }
-    memmove(&x->bit[k + 1], &x->bit[k], n - k);
+    memmove(&x->bit[k + 1], &x->bit[k], (n - k) * sizeof(*x->bit));
+#if DS_ULONG_IS_32 || DS_ULONG_IS_64
     x->bit[k] = (unsigned char)b;
+#else
+    x->bit[k] = (unsigned int)b;
+#endif
     n++;
   }
   x->bits = (unsigned char)n;
@@ -996,9 +1001,13 @@ static bool fz_check_node(const ds_fusion_node_t *x) {
   }
   fz_rebuild(&copy);
   if (copy.bits != x->bits || copy.packed != x->packed ||
-      memcmp(copy.bit, x->bit, x->bits) != 0 ||
       memcmp(copy.sketch, x->sketch, x->count) != 0) {
     return false;
+  }
+  for (i = 0; i < x->bits; i++) {
+    if (copy.bit[i] != x->bit[i]) {
+      return false;
+    }
   }
   for (i = 0; i < x->count; i++) {
     unsigned long probe[3];

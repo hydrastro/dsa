@@ -1,3 +1,5 @@
+#include <dsa/core/platform.h>
+#include "core/array_span.h"
 #include <dsa/algorithms/kway_merge.h>
 #include <dsa/algorithms/sort.h>
 #include <dsa/algorithms/sort_heap.h>
@@ -6,7 +8,8 @@
 #define AT(base, i, es) ((unsigned char *)(base) + (size_t)(i) * (es))
 #define CAT(base, i, es) ((const unsigned char *)(base) + (size_t)(i) * (es))
 #define SH_NONE ((size_t)-1)
-#define SH_LEO_MAX 100
+/* Leonardo numbers at least double every two orders. */
+#define SH_LEO_MAX (2 * DS_STORAGE_BITS(size_t) + 2)
 
 typedef struct sh_ctx {
   unsigned char *a;
@@ -34,8 +37,8 @@ static void sh_swap(const sh_ctx_t *c, size_t i, size_t j) {
 typedef struct sh_smooth {
   sh_ctx_t c;
   size_t leo[SH_LEO_MAX];
-  size_t orders[SH_LEO_MAX * 2];
-  size_t roots[SH_LEO_MAX * 2];
+  size_t orders[SH_LEO_MAX];
+  size_t roots[SH_LEO_MAX];
   size_t heaps;
 } sh_smooth_t;
 
@@ -94,7 +97,8 @@ void ds_smoothsort(void *base, size_t count, size_t elem_size,
   size_t i;
   size_t k;
   size_t h;
-  if (base == NULL || compare == NULL || elem_size == 0 || count < 2) {
+  if (base == NULL || compare == NULL || count < 2 ||
+      !ds_span_fits(count, elem_size)) {
     return;
   }
   s.c.a = (unsigned char *)base;
@@ -104,8 +108,8 @@ void ds_smoothsort(void *base, size_t count, size_t elem_size,
   s.leo[0] = 1;
   s.leo[1] = 1;
   for (k = 2; k < SH_LEO_MAX; k++) {
-    if (s.leo[k - 1] > ((size_t)-1) - s.leo[k - 2] - 1) {
-      s.leo[k] = (size_t)-1;
+    if (s.leo[k - 1] >= ((size_t)-1) - s.leo[k - 2]) {
+      break;
     } else {
       s.leo[k] = s.leo[k - 1] + s.leo[k - 2] + 1;
     }
@@ -217,6 +221,10 @@ ds_status_t ds_adaptive_heap_sort(void *base, size_t count, size_t elem_size,
   if (count < 2) {
     return DS_OK;
   }
+  if (!ds_span_fits(count, elem_size) ||
+      count > (size_t)-1 / sizeof(size_t) / 3) {
+    return DS_ERR_OVERFLOW;
+  }
   left = (size_t *)sh_alloc(context, 3 * count, sizeof(size_t));
   out = (unsigned char *)sh_alloc(context, count, elem_size);
   if (left == NULL || out == NULL) {
@@ -298,6 +306,10 @@ ds_status_t ds_dominance_tree_sort(void *base, size_t count, size_t elem_size,
   }
   if (count < 2) {
     return DS_OK;
+  }
+  if (!ds_span_fits(count, elem_size) ||
+      count > (size_t)-1 / sizeof(size_t) / 3) {
+    return DS_ERR_OVERFLOW;
   }
   child = (size_t *)sh_alloc(context, 3 * count, sizeof(size_t));
   out = (unsigned char *)sh_alloc(context, count, elem_size);
@@ -432,6 +444,11 @@ ds_status_t ds_tree_sort(void *base, size_t count, size_t elem_size,
   if (count < 2) {
     return DS_OK;
   }
+  if (!ds_span_fits(count, elem_size) ||
+      count > (size_t)-1 / sizeof(size_t) / 3 ||
+      (balanced && !ds_span_fits(count, sizeof(unsigned long)))) {
+    return DS_ERR_OVERFLOW;
+  }
   left = (size_t *)sh_alloc(context, 3 * count, sizeof(size_t));
   out = (unsigned char *)sh_alloc(context, count, elem_size);
   if (balanced) {
@@ -535,7 +552,8 @@ void ds_jsort(void *base, size_t count, size_t elem_size,
   size_t i;
   size_t r;
   size_t ch;
-  if (base == NULL || compare == NULL || elem_size == 0 || count < 2) {
+  if (base == NULL || compare == NULL || count < 2 ||
+      !ds_span_fits(count, elem_size)) {
     return;
   }
   c.a = (unsigned char *)base;
@@ -545,11 +563,8 @@ void ds_jsort(void *base, size_t count, size_t elem_size,
   /* min-heap from the front: small items rise towards index 0 */
   for (i = count / 2; i-- > 0;) {
     r = i;
-    for (;;) {
+    while (r < count / 2) {
       ch = 2 * r + 1;
-      if (ch >= count) {
-        break;
-      }
       if (ch + 1 < count && sh_cmp(&c, ch + 1, ch) < 0) {
         ch++;
       }
@@ -563,11 +578,8 @@ void ds_jsort(void *base, size_t count, size_t elem_size,
   /* max-heap mirrored from the back: large items sink towards the end */
   for (i = count / 2; i-- > 0;) {
     r = i;
-    for (;;) {
+    while (r < count / 2) {
       ch = 2 * r + 1;
-      if (ch >= count) {
-        break;
-      }
       if (ch + 1 < count &&
           sh_cmp(&c, count - 1 - (ch + 1), count - 1 - ch) > 0) {
         ch++;

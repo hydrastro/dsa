@@ -73,8 +73,12 @@ static unsigned long dm_hash(const void *key, void *user) {
 }
 
 static bool dm_equal(const void *x, const void *y, void *user) {
+  dm_key_t left;
+  dm_key_t right;
   (void)user;
-  return memcmp(x, y, sizeof(dm_key_t)) == 0;
+  memcpy(&left, x, sizeof(left));
+  memcpy(&right, y, sizeof(right));
+  return left.a == right.a && left.b == right.b;
 }
 
 static void dm_list_key(dm_key_t *k, size_t x, unsigned level, unsigned kind) {

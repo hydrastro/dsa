@@ -1,3 +1,4 @@
+#include "core/octets.h"
 #include <dsa/algorithms/ed25519.h>
 #include <dsa/algorithms/ld_signature.h>
 #include <stdlib.h>
@@ -65,7 +66,12 @@ static ds_status_t ld_hash_dataset(const ds_rdf_dataset_t *d,
   if (st != DS_OK) {
     return st;
   }
-  state = ds_context_alloc(d->context, digest->state_size + 1);
+  if (!DS_OCTETS_FIT(r.nquads, r.length)) {
+    ds_rdfc_result_destroy(&r);
+    return DS_ERR_RANGE;
+  }
+  state = ds_context_alloc(d->context,
+                           digest->state_size == 0 ? 1 : digest->state_size);
   if (state == NULL) {
     ds_rdfc_result_destroy(&r);
     return DS_ERR_ALLOC;
@@ -73,9 +79,12 @@ static ds_status_t ld_hash_dataset(const ds_rdf_dataset_t *d,
   digest->init(state);
   digest->update(state, r.nquads, r.length);
   digest->final(state, out);
+  if (!DS_OCTETS_FIT(out, digest->size)) {
+    st = DS_ERR_CALLBACK;
+  }
   ds_context_free(d->context, state);
   ds_rdfc_result_destroy(&r);
-  return DS_OK;
+  return st;
 }
 
 ds_status_t ds_lds_hash_data(const ds_rdf_dataset_t *document,
@@ -91,7 +100,8 @@ ds_status_t ds_lds_hash_data(const ds_rdf_dataset_t *document,
   if (digest == NULL) {
     digest = ds_digest_sha256();
   }
-  if (digest->size == 0 || digest->size > DS_DIGEST_MAX_SIZE) {
+  if (digest->size == 0 || digest->size > DS_DIGEST_MAX_SIZE ||
+      digest->init == NULL || digest->update == NULL || digest->final == NULL) {
     return DS_ERR_INVALID;
   }
   st = ld_hash_dataset(proof, digest, c14n, out);
@@ -107,9 +117,13 @@ ds_status_t ds_lds_hash_data(const ds_rdf_dataset_t *document,
 ds_status_t ds_lds_sign_data(const unsigned char *data, size_t len,
                              const ds_lds_suite_t *suite, unsigned char *sig,
                              size_t *sig_len) {
+  ds_status_t st;
   if (suite == NULL || sig == NULL || sig_len == NULL ||
       (data == NULL && len > 0)) {
     return DS_ERR_NULL;
+  }
+  if (!DS_OCTETS_FIT(data, len)) {
+    return DS_ERR_RANGE;
   }
   if (suite->sign != NULL) {
     return suite->sign(data, len, sig, sig_len, suite->user);
@@ -117,7 +131,10 @@ ds_status_t ds_lds_sign_data(const unsigned char *data, size_t len,
   if (*sig_len < DS_SHA256_SIZE) {
     return DS_ERR_RANGE;
   }
-  ds_hmac_sha256(suite->key, suite->key_len, data, len, sig);
+  st = ds_hmac_sha256(suite->key, suite->key_len, data, len, sig);
+  if (st != DS_OK) {
+    return st;
+  }
   *sig_len = DS_SHA256_SIZE;
   return DS_OK;
 }
@@ -128,8 +145,12 @@ ds_status_t ds_lds_verify_data(const unsigned char *data, size_t len,
   unsigned char mac[DS_SHA256_SIZE];
   unsigned diff = 0;
   size_t i;
+  ds_status_t st;
   if (suite == NULL || sig == NULL || (data == NULL && len > 0)) {
     return DS_ERR_NULL;
+  }
+  if (!DS_OCTETS_FIT(data, len) || !DS_OCTETS_FIT(sig, sig_len)) {
+    return DS_ERR_RANGE;
   }
   if (suite->verify != NULL) {
     return suite->verify(data, len, sig, sig_len, suite->user) ? DS_OK
@@ -138,7 +159,10 @@ ds_status_t ds_lds_verify_data(const unsigned char *data, size_t len,
   if (sig_len != DS_SHA256_SIZE) {
     return DS_NOT_FOUND;
   }
-  ds_hmac_sha256(suite->key, suite->key_len, data, len, mac);
+  st = ds_hmac_sha256(suite->key, suite->key_len, data, len, mac);
+  if (st != DS_OK) {
+    return st;
+  }
   for (i = 0; i < DS_SHA256_SIZE; i++) {
     diff |= (unsigned)(mac[i] ^ sig[i]);
   }
@@ -160,6 +184,9 @@ static ds_status_t ld_options_hash(const ds_lds_option_t *options, size_t n,
   if (n > 0 && options == NULL) {
     return DS_ERR_NULL;
   }
+  if (n >= (size_t)-1 / sizeof(char *)) {
+    return DS_ERR_OVERFLOW;
+  }
   l = (char **)ds_context_calloc(ctx, n + 1, sizeof(char *));
   if (l == NULL) {
     return DS_ERR_ALLOC;
@@ -173,6 +200,10 @@ static ds_status_t ld_options_hash(const ds_lds_option_t *options, size_t n,
     }
     nl = strlen(options[i].name);
     vl = strlen(options[i].value);
+    if (nl > (size_t)-1 - 2 || vl > (size_t)-1 - 2 - nl) {
+      st = DS_ERR_OVERFLOW;
+      break;
+    }
     l[i] = (char *)ds_context_alloc(ctx, nl + vl + 2);
     if (l[i] == NULL) {
       st = DS_ERR_ALLOC;
@@ -186,10 +217,15 @@ static ds_status_t ld_options_hash(const ds_lds_option_t *options, size_t n,
     qsort(l, n, sizeof(char *), ld_cmp_str);
     ds_sha256_init(&h);
     for (i = 0; i < n; i++) {
-      ds_sha256_update(&h, l[i], strlen(l[i]));
+      st = ds_sha256_update(&h, l[i], strlen(l[i]));
+      if (st != DS_OK) {
+        break;
+      }
       ds_sha256_update(&h, "\n", 1);
     }
-    ds_sha256_final(&h, out);
+    if (st == DS_OK) {
+      ds_sha256_final(&h, out);
+    }
   }
   for (i = 0; i < n; i++) {
     ds_context_free(ctx, l[i]);
@@ -215,9 +251,9 @@ ds_status_t ds_lds_tbs(const char *const *quads, size_t n,
   if (st != DS_OK) {
     return st;
   }
-  ds_sha256(c14n, len, out + DS_SHA256_SIZE);
+  st = ds_sha256(c14n, len, out + DS_SHA256_SIZE);
   ds_context_free(context, c14n);
-  return DS_OK;
+  return st;
 }
 
 ds_status_t ds_lds_sign(const char *const *quads, size_t n,
@@ -312,6 +348,9 @@ ds_status_t ds_lds_multibase_encode(const unsigned char *data, size_t len,
   if (len > ((size_t)-1 - 3) / 138) {
     return DS_ERR_OVERFLOW;
   }
+  if (!DS_OCTETS_FIT(data, len)) {
+    return DS_ERR_RANGE;
+  }
   while (zeros < len && data[zeros] == 0) {
     zeros++;
   }
@@ -359,6 +398,9 @@ ds_status_t ds_lds_multibase_decode(const char *text, size_t len,
   if (text == NULL || out_len == NULL || (out == NULL && *out_len > 0)) {
     return DS_ERR_NULL;
   }
+  if (!DS_OCTETS_FIT(text, len)) {
+    return DS_ERR_RANGE;
+  }
   if (len == 0 || text[0] != 'z') {
     return DS_ERR_INVALID;
   }
@@ -366,7 +408,9 @@ ds_status_t ds_lds_multibase_decode(const char *text, size_t len,
     zeros++;
   }
   /* bytes of the rest: at most digits * log(58) / log(256) + 1 */
-  room = zeros + (len - 1 - zeros) * 733 / 1000 + 1;
+  room = len - 1 - zeros;
+  room = zeros + (room / 1000) * 733 +
+         (size_t)((room % 1000) * 733UL / 1000) + 1;
   for (i = 1 + zeros; i < len; i++) {
     const char *p = text[i] != '\0' ? strchr(ld_b58, text[i]) : NULL;
     unsigned long carry;

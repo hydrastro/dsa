@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200112L
+#include <dsa/core/platform.h>
 #include <dsa/algorithms/hash.h>
 #include <dsa/core/i18n.h>
 #include <stdio.h>
@@ -433,7 +434,7 @@ ds_status_t ds_i18n_write_cstr(ds_i18n_writer_t *w, const char *text) {
 
 static ds_status_t i18n_arg(ds_i18n_writer_t *w,
                             const ds_diagnostic_arg_t *arg) {
-  char number[3 * sizeof(size_t) + 3 * sizeof(long) + 64];
+  char number[DS_DECIMAL_DIGITS(size_t) + DS_DECIMAL_DIGITS(long) + 64];
   int n;
   switch (arg->type) {
   case DS_ARG_CSTR:

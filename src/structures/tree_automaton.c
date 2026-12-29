@@ -1,9 +1,10 @@
+#include "core/set_words.h"
 #include <dsa/structures/tree_automaton.h>
 #include <limits.h>
 #include <string.h>
 
 #define TA_NONE ((size_t)-1)
-#define TA_BITS (sizeof(unsigned long) * CHAR_BIT)
+#define TA_BITS DS_ULONG_BITS
 
 static size_t ta_words(size_t n) { return n / TA_BITS + 1; }
 
@@ -93,7 +94,7 @@ static size_t ta_index_find(const size_t *slot, size_t slots,
     const size_t *ev;
     key(owner, slot[at], &eh, &ev, &ek);
     if (eh == head && ek == k &&
-        (k == 0 || memcmp(ev, v, k * sizeof(size_t)) == 0)) {
+        (k == 0 || ds_indices_equal(ev, v, k))) {
       return slot[at];
     }
     at = (at + 1) & (slots - 1);
@@ -507,8 +508,7 @@ static ds_status_t ta_sets_find(ta_sets_t *s, const unsigned long *set,
   }
   at = ta_hash(set, s->w) & (s->slots - 1);
   while (s->slot[at] != TA_NONE) {
-    if (memcmp(s->bits + s->slot[at] * s->w, set,
-               s->w * sizeof(unsigned long)) == 0) {
+    if (ds_words_equal(s->bits + s->slot[at] * s->w, set, s->w)) {
       *out = s->slot[at];
       *fresh = false;
       return DS_OK;
@@ -689,7 +689,7 @@ done:
 
 static ds_status_t ta_same_alphabet(const ds_fta_t *a, const ds_fta_t *b) {
   if (a->symbols != b->symbols ||
-      memcmp(a->rank, b->rank, a->symbols * sizeof(size_t)) != 0) {
+      !ds_indices_equal(a->rank, b->rank, a->symbols)) {
     return DS_ERR_INVALID;
   }
   return DS_OK;

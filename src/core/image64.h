@@ -1,7 +1,7 @@
 #ifndef DS_INTERNAL_IMAGE64_H
 #define DS_INTERNAL_IMAGE64_H
 
-#include "image.h"
+#include "image32.h"
 #include <stdbool.h>
 
 /* Split the 32-bit shifts for machines with 32-bit unsigned long. */

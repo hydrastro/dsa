@@ -1,3 +1,4 @@
+#include "core/coordinates.h"
 #include <dsa/structures/p_tree.h>
 #include <math.h>
 #include <stdlib.h>
@@ -462,7 +463,7 @@ ds_status_t ds_p_tree_remove(ds_p_tree_t *t, const double *box, size_t value) {
     for (i = 0; i < t->count[v]; i++) {
       if (t->leaf[v]) {
         if (*pt_ref(t, v, i) == value &&
-            memcmp(pt_box(t, v, i), box, 2 * t->dim * sizeof(double)) == 0) {
+            ds_coordinates_equal(pt_box(t, v, i), box, 2 * t->dim)) {
           leaf = v;
           slot = i;
           break;
@@ -606,7 +607,7 @@ static bool pt_check(const ds_p_tree_t *t, size_t v, size_t level,
     for (i = 0; i < t->count[v]; i++) {
       double s[2 * DS_P_TREE_MAX_DIRS];
       pt_box_slab(t, pt_box(t, v, i), s);
-      if (memcmp(s, pt_slab(t, v, i), 2 * t->k * sizeof(double)) != 0) {
+      if (!ds_coordinates_equal(s, pt_slab(t, v, i), 2 * t->k)) {
         return false;
       }
     }
@@ -620,7 +621,7 @@ static bool pt_check(const ds_p_tree_t *t, size_t v, size_t level,
       return false;
     }
     pt_cover(t, c, s);
-    if (memcmp(s, pt_slab(t, v, i), 2 * t->k * sizeof(double)) != 0 ||
+    if (!ds_coordinates_equal(s, pt_slab(t, v, i), 2 * t->k) ||
         !pt_check(t, c, level - 1, count)) {
       return false;
     }

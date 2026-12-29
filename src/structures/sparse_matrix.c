@@ -1,3 +1,5 @@
+#include <dsa/core/checked.h>
+#include <dsa/core/platform.h>
 #include <dsa/structures/sparse_matrix.h>
 #include <stdlib.h>
 #include <string.h>
@@ -645,14 +647,16 @@ void *ds_ragged_matrix_at(const ds_ragged_matrix_t *r, size_t i, size_t j) {
 /* ---- huge sparse array ---------------------------------------------------
  */
 
-#define HA_BITMAP (DS_HUGE_PAGE / 8)
+/* Keep the first element aligned even when a bitmap ends mid-word. */
+#define HA_BYTES DS_BYTES_FOR_BITS(DS_HUGE_PAGE)
+#define HA_BITMAP (((HA_BYTES + DS_MAX_ALIGN - 1) / DS_MAX_ALIGN) * DS_MAX_ALIGN)
 
 ds_status_t ds_huge_array_init(ds_huge_array_t *h, size_t elem_size,
                                ds_context_t *context) {
   if (h == NULL) {
     return DS_ERR_NULL;
   }
-  if (elem_size == 0 || elem_size > ((size_t)-1) / DS_HUGE_PAGE - HA_BITMAP) {
+  if (elem_size == 0 || elem_size > ((size_t)-1 - HA_BITMAP) / DS_HUGE_PAGE) {
     return DS_ERR_INVALID;
   }
   memset(h, 0, sizeof(*h));
@@ -679,7 +683,7 @@ void ds_huge_array_destroy(ds_huge_array_t *h) {
 }
 
 static size_t ha_slot(const ds_huge_array_t *h, size_t key) {
-  size_t i = key ^ (key >> 16);
+  size_t i = key ^ ((key >> 8) >> 8);
   i = (i * (size_t)0x45d9f3bUL) & (h->slots - 1);
   while (h->page_key[i] != 0 && h->page_key[i] != key) {
     i = (i + 1) & (h->slots - 1);
@@ -750,8 +754,8 @@ ds_status_t ds_huge_array_set(ds_huge_array_t *h, size_t index,
     h->pages++;
   }
   pg = h->page[s];
-  if (!(pg[off / 8] & (1u << (off % 8)))) {
-    pg[off / 8] = (unsigned char)(pg[off / 8] | (1u << (off % 8)));
+  if (!(pg[off / CHAR_BIT] & (1u << (off % CHAR_BIT)))) {
+    pg[off / CHAR_BIT] |= (unsigned char)(1u << (off % CHAR_BIT));
     h->count++;
   }
   memcpy(pg + HA_BITMAP + off * h->elem_size, elem, h->elem_size);
@@ -771,7 +775,7 @@ void *ds_huge_array_get(const ds_huge_array_t *h, size_t index) {
   }
   off = index % DS_HUGE_PAGE;
   pg = h->page[s];
-  if (!(pg[off / 8] & (1u << (off % 8)))) {
+  if (!(pg[off / CHAR_BIT] & (1u << (off % CHAR_BIT)))) {
     return NULL;
   }
   return pg + HA_BITMAP + off * h->elem_size;
@@ -793,10 +797,10 @@ ds_status_t ds_huge_array_unset(ds_huge_array_t *h, size_t index) {
   }
   off = index % DS_HUGE_PAGE;
   pg = h->page[s];
-  if (!(pg[off / 8] & (1u << (off % 8)))) {
+  if (!(pg[off / CHAR_BIT] & (1u << (off % CHAR_BIT)))) {
     return DS_NOT_FOUND;
   }
-  pg[off / 8] = (unsigned char)(pg[off / 8] & ~(1u << (off % 8)));
+  pg[off / CHAR_BIT] &= (unsigned char)~(1u << (off % CHAR_BIT));
   h->count--;
   return DS_OK;
 }

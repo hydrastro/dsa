@@ -45,13 +45,19 @@ static bool ic_utf8(const char *text) {
   return true;
 }
 
+/* A wrapped limit of zero would disable a bound on a narrow target. */
+static size_t ic_limit(unsigned long limit) {
+  size_t n = (size_t)limit;
+  return (unsigned long)n == limit ? n : (size_t)-1;
+}
+
 void ds_i18n_catalog_limits_init(ds_i18n_catalog_limits_t *limits) {
   if (limits == NULL) {
     return;
   }
-  limits->max_bytes = 16UL * 1024UL * 1024UL;
-  limits->max_entries = 100000UL;
-  limits->max_field_bytes = 1024UL * 1024UL;
+  limits->max_bytes = ic_limit(16UL * 1024UL * 1024UL);
+  limits->max_entries = ic_limit(100000UL);
+  limits->max_field_bytes = ic_limit(1024UL * 1024UL);
 }
 
 static ds_status_t ic_field(ic_parser_t *p, const char *field) {

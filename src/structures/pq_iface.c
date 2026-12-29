@@ -1,3 +1,4 @@
+#include <dsa/core/platform.h>
 #include <dsa/core/checked.h>
 #include <dsa/structures/binomial_heap.h>
 #include <dsa/structures/fibonacci_heap.h>
@@ -382,15 +383,15 @@ static unsigned char *pqw_slot(const pqw_t *h, size_t i) {
 }
 
 static unsigned pqw_bit(const pqw_t *h, size_t i) {
-  return (unsigned)(h->bits[i >> 3] >> (i & 7)) & 1u;
+  return (unsigned)(h->bits[i / CHAR_BIT] >> (i % CHAR_BIT)) & 1u;
 }
 
 static void pqw_flip(pqw_t *h, size_t i) {
-  h->bits[i >> 3] = (unsigned char)(h->bits[i >> 3] ^ (1u << (i & 7)));
+  h->bits[i / CHAR_BIT] ^= (unsigned char)(1u << (i % CHAR_BIT));
 }
 
 static void pqw_clear(pqw_t *h, size_t i) {
-  h->bits[i >> 3] = (unsigned char)(h->bits[i >> 3] & ~(1u << (i & 7)));
+  h->bits[i / CHAR_BIT] &= (unsigned char)~(1u << (i % CHAR_BIT));
 }
 
 static void pqw_put(pqw_t *h, size_t i, const unsigned char *slot) {
@@ -446,7 +447,7 @@ static void pqw_sift_down(pqw_t *h) {
   if (h->n < 2) {
     return;
   }
-  while (2 * x + pqw_bit(h, x) < h->n) {
+  while (x <= (h->n - 1) / 2 && 2 * x + pqw_bit(h, x) < h->n) {
     x = 2 * x + pqw_bit(h, x);
   }
   for (; x > 0; x >>= 1) {
@@ -470,7 +471,11 @@ static void pqw_drop_root(pqw_t *h) {
 static void pqw_append(pqw_t *h, const unsigned char *slot) {
   size_t i = h->n++;
   pqw_put(h, i, slot);
-  pqw_clear(h, i);
+  if (i % CHAR_BIT == 0) {
+    h->bits[i / CHAR_BIT] = 0;
+  } else {
+    pqw_clear(h, i);
+  }
   if (i > 0 && (i & 1u) == 0) {
     pqw_clear(h, i >> 1); /* a new only child goes left */
   }
@@ -483,7 +488,7 @@ static ds_status_t pqw_grow(pqw_t *h, size_t need) {
   if (st == DS_OK && need > h->bit_capacity) {
     size_t cap = h->capacity; /* bits follow the slots */
     unsigned char *a = (unsigned char *)ds_context_realloc(
-        h->b.context, h->bits, cap / 8 + 1);
+        h->b.context, h->bits, DS_BYTES_FOR_BITS(cap));
     if (a == NULL) {
       return DS_ERR_ALLOC;
     }

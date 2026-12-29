@@ -1,3 +1,6 @@
+#include <dsa/core/platform.h>
+#include <dsa/core/checked.h>
+#include "core/array_span.h"
 #include <dsa/algorithms/select.h>
 #include <dsa/algorithms/sort_dist.h>
 #include <string.h>
@@ -48,13 +51,11 @@ static void sd_key_range(const void *base, size_t count, size_t es,
 static size_t sd_interp(unsigned long k, unsigned long mn, unsigned long mx,
                         size_t m) {
   double f;
-  size_t b;
   if (mx <= mn || m <= 1) {
     return 0;
   }
   f = (double)(k - mn) * (double)m / ((double)(mx - mn) + 1.0);
-  b = f > 0.0 ? (size_t)f : 0;
-  return b >= m ? m - 1 : b;
+  return f >= (double)m ? m - 1 : (size_t)f;
 }
 
 /* Stable distribution of base into buckets through scratch. counts has
@@ -133,8 +134,14 @@ ds_status_t ds_bucket_sort(void *base, size_t count, size_t elem_size,
   if (elem_size == 0 || buckets == 0) {
     return DS_ERR_INVALID;
   }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
+  }
   if (count < 2) {
-    return DS_OK;
+    return count == 1 && bucket(base, user) >= buckets ? DS_ERR_RANGE : DS_OK;
+  }
+  if (buckets >= (size_t)-1 / sizeof(size_t)) {
+    return DS_ERR_OVERFLOW;
   }
   if (scratch == NULL || counts == NULL) {
     return DS_ERR_NULL;
@@ -161,7 +168,8 @@ typedef struct sd_range_ctx {
 
 static size_t sd_range_bucket(const void *elem, void *ctx) {
   const sd_range_ctx_t *r = (const sd_range_ctx_t *)ctx;
-  return (size_t)((r->key(elem, r->user) - r->min) / r->width);
+  return r->m == 1 ? 0 : (size_t)((r->key(elem, r->user) - r->min) /
+                                 r->width);
 }
 
 static size_t sd_interp_bucket(const void *elem, void *ctx) {
@@ -182,8 +190,14 @@ ds_status_t ds_range_sort(void *base, size_t count, size_t elem_size,
   if (elem_size == 0 || buckets == 0) {
     return DS_ERR_INVALID;
   }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
+  }
   if (count < 2) {
     return DS_OK;
+  }
+  if (buckets >= (size_t)-1 / sizeof(size_t)) {
+    return DS_ERR_OVERFLOW;
   }
   if (scratch == NULL || counts == NULL) {
     return DS_ERR_NULL;
@@ -191,7 +205,9 @@ ds_status_t ds_range_sort(void *base, size_t count, size_t elem_size,
   r.key = key;
   r.user = user;
   sd_key_range(base, count, elem_size, key, user, &r.min, &mx);
-  r.width = (mx - r.min) / (unsigned long)buckets + 1UL;
+  /* A single bucket includes the whole domain, even [0, ULONG_MAX]. */
+  r.width = buckets == 1 ? 1UL
+                         : (unsigned long)((mx - r.min) / buckets) + 1UL;
   r.m = buckets;
   st = sd_distribute(base, count, elem_size, sd_range_bucket, &r, buckets,
                      scratch, counts);
@@ -213,8 +229,14 @@ ds_status_t ds_pigeonhole_sort(void *base, size_t count, size_t elem_size,
   if (elem_size == 0 || range == 0) {
     return DS_ERR_INVALID;
   }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
+  }
   if (count < 2) {
     return count == 1 && key(base, user) >= range ? DS_ERR_RANGE : DS_OK;
+  }
+  if (range >= (size_t)-1 / sizeof(size_t)) {
+    return DS_ERR_OVERFLOW;
   }
   if (scratch == NULL || counts == NULL) {
     return DS_ERR_NULL;
@@ -235,8 +257,15 @@ ds_status_t ds_rapid_sort_ulong(unsigned long *values, size_t count,
   if (count > 0 && (values == NULL || counts == NULL)) {
     return DS_ERR_NULL;
   }
+  if (count == 0) {
+    return DS_OK;
+  }
   if (range == 0) {
-    return count == 0 ? DS_OK : DS_ERR_RANGE;
+    return DS_ERR_RANGE;
+  }
+  if (!ds_span_fits(range, sizeof(size_t)) ||
+      !ds_span_fits(count, sizeof(*values))) {
+    return DS_ERR_OVERFLOW;
   }
   for (i = 0; i < count; i++) {
     if (values[i] < min_value || values[i] - min_value >= range) {
@@ -260,6 +289,12 @@ static unsigned long sd_index_as_key(const void *elem, void *ctx) {
   return (unsigned long)a->key(elem, a->user);
 }
 
+static int sd_index_compare(const void *x, const void *y, void *ctx) {
+  size_t a = sd_index_bucket(x, ctx);
+  size_t b = sd_index_bucket(y, ctx);
+  return (a > b) - (a < b);
+}
+
 ds_status_t ds_restricted_universe_sort(void *base, size_t count,
                                         size_t elem_size,
                                         ds_index_key_func_t key, void *user,
@@ -276,6 +311,9 @@ ds_status_t ds_restricted_universe_sort(void *base, size_t count,
   if (elem_size == 0 || universe == 0) {
     return DS_ERR_INVALID;
   }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
+  }
   for (i = 0; i < count; i++) {
     if (key(CAT(base, i, elem_size), user) >= universe) {
       return DS_ERR_RANGE;
@@ -290,7 +328,8 @@ ds_status_t ds_restricted_universe_sort(void *base, size_t count,
   }
   ad.key = key;
   ad.user = user;
-  if (universe <= 4 * count + 256) {
+  if (universe < (size_t)-1 / sizeof(size_t) &&
+      (universe <= 256 || (universe - 257) / 4 < count)) {
     counts = (size_t *)sd_alloc(context, universe + 1, sizeof(size_t));
     if (counts == NULL) {
       ds_context_free(context, scratch);
@@ -299,6 +338,9 @@ ds_status_t ds_restricted_universe_sort(void *base, size_t count,
     st = sd_distribute(base, count, elem_size, sd_index_bucket, &ad, universe,
                        scratch, counts);
     ds_context_free(context, counts);
+  } else if ((size_t)(unsigned long)(universe - 1) != universe - 1) {
+    ds_merge_sort(base, count, elem_size, sd_index_compare, &ad, scratch);
+    st = DS_OK;
   } else {
     ds_radix_sort_keyed(base, count, elem_size, sd_index_as_key, &ad, scratch);
     st = DS_OK;
@@ -319,8 +361,14 @@ ds_status_t ds_histogram_sort(void *base, size_t count, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
+  }
   if (count < 2) {
     return DS_OK;
+  }
+  if (count >= (size_t)-1 / sizeof(size_t)) {
+    return DS_ERR_OVERFLOW;
   }
   if (scratch == NULL || counts == NULL) {
     return DS_ERR_NULL;
@@ -368,11 +416,18 @@ ds_status_t ds_address_calculation_sort(void *base, size_t count,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
+  }
   if (count < 2) {
     return DS_OK;
   }
   if (buckets == 0) {
     buckets = count;
+  }
+  if (!ds_span_fits(buckets, sizeof(size_t)) ||
+      !ds_span_fits(count, sizeof(size_t))) {
+    return DS_ERR_OVERFLOW;
   }
   head = (size_t *)sd_alloc(context, buckets, sizeof(size_t));
   next = (size_t *)sd_alloc(context, count, sizeof(size_t));
@@ -437,6 +492,9 @@ ds_status_t ds_flash_sort(void *base, size_t count, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
+  }
   if (count < 2) {
     return DS_OK;
   }
@@ -445,6 +503,9 @@ ds_status_t ds_flash_sort(void *base, size_t count, size_t elem_size,
     m = classes != 0 ? classes : count / 100 * 43 + (count % 100) * 43 / 100;
     if (m < 2) {
       m = 2;
+    }
+    if (!ds_span_fits(m, sizeof(size_t))) {
+      return DS_ERR_OVERFLOW;
     }
     l = (size_t *)sd_alloc(context, m, sizeof(size_t));
     flash = (unsigned char *)sd_alloc(context, 2, elem_size);
@@ -514,14 +575,18 @@ ds_status_t ds_linear_probing_sort(void *base, size_t count, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
+  }
   if (count < 2) {
     return DS_OK;
   }
-  if (count > (((size_t)-1) - 16) / 2) {
+  /* Even all but one element can land at the last home. */
+  if (!ds_size_add(count, count / 4, &homes) ||
+      !ds_size_add(homes, count, &slots) || !ds_span_fits(slots, elem_size)) {
     return DS_ERR_OVERFLOW;
   }
-  homes = count + count / 4 + 1;
-  slots = 2 * count + 16; /* the slots past `homes` are the overflow area */
+  homes++;
   table = (unsigned char *)sd_alloc(context, slots, elem_size);
   used = (unsigned char *)ds_context_calloc(context, slots, 1);
   if (table == NULL || used == NULL) {
@@ -606,8 +671,14 @@ ds_distributive_partitioning_sort(void *base, size_t count, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
+  }
   if (count < 2) {
     return DS_OK;
+  }
+  if (count > (size_t)-1 / sizeof(size_t) / 2 - 2) {
+    return DS_ERR_OVERFLOW;
   }
   scratch = (unsigned char *)sd_alloc(context, count, elem_size);
   counts = (size_t *)sd_alloc(context, count + 1, sizeof(size_t));
@@ -644,8 +715,13 @@ ds_distributive_partitioning_sort(void *base, size_t count, size_t elem_size,
     d.med = key(CAT(scratch, (len - 1) / 2, elem_size), user);
     d.m = len;
     d.half = len / 2;
-    sd_distribute(AT(a, lo, elem_size), len, elem_size, sd_dps_bucket, &d, len,
-                  scratch, counts);
+    if (sd_distribute(AT(a, lo, elem_size), len, elem_size, sd_dps_bucket,
+                      &d, len, scratch, counts) != DS_OK) {
+      ds_context_free(context, scratch);
+      ds_context_free(context, counts);
+      ds_context_free(context, stack);
+      return DS_ERR_RANGE;
+    }
     for (b = 0; b < len; b++) {
       s = b == 0 ? 0 : counts[b - 1];
       if (counts[b] - s > 1) {
@@ -720,44 +796,83 @@ static void sd_stack_pop(sd_stack_t *s, size_t *a, size_t *b, size_t *c) {
 static size_t sd_bucket_of(ds_byte_at_func_t byte_at, const void *elem,
                            size_t depth, void *user) {
   int v = byte_at(elem, depth, user);
-  return v < 0 ? 0 : (size_t)v + 1;
+  return v < -1 || v > 255 ? SD_NONE : (size_t)(v + 1);
 }
 
-/* Compare two keys from `depth` on. */
-static int sd_bytes_cmp(ds_byte_at_func_t byte_at, const void *x,
-                        const void *y, size_t depth, void *user) {
-  int bx;
-  int by;
-  for (;; depth++) {
-    bx = byte_at(x, depth, user);
-    by = byte_at(y, depth, user);
-    if (bx < 0) {
-      bx = -1;
-    }
-    if (by < 0) {
-      by = -1;
-    }
-    if (bx != by) {
-      return bx < by ? -1 : 1;
-    }
-    if (bx < 0) {
-      return 0;
-    }
-  }
-}
-
-/* Stable insertion sort by bytes from depth. */
-static void sd_bytes_insertion(unsigned char *a, size_t lo, size_t len,
-                               size_t es, ds_byte_at_func_t byte_at,
-                               size_t depth, void *user) {
+/* Strictly greater keys move right, keeping equal items in input order. */
+static ds_status_t sd_bytes_insertion(unsigned char *a, size_t lo, size_t len,
+                                      size_t es, ds_byte_at_func_t byte_at,
+                                      size_t depth, void *user) {
   size_t i;
   size_t j;
   for (i = lo + 1; i < lo + len; i++) {
-    for (j = i; j > lo && sd_bytes_cmp(byte_at, CAT(a, j - 1, es),
-                                       CAT(a, j, es), depth, user) > 0;
-         j--) {
+    for (j = i; j > lo; j--) {
+      size_t d = depth;
+      size_t x;
+      size_t y;
+      for (;;) {
+        x = sd_bucket_of(byte_at, CAT(a, j - 1, es), d, user);
+        if (x == SD_NONE) {
+          return DS_ERR_RANGE;
+        }
+        y = sd_bucket_of(byte_at, CAT(a, j, es), d, user);
+        if (y == SD_NONE) {
+          return DS_ERR_RANGE;
+        }
+        if (x != y || x == 0) {
+          break;
+        }
+        if (d == SD_NONE) {
+          return DS_ERR_OVERFLOW;
+        }
+        d++;
+      }
+      if (x <= y) {
+        break;
+      }
       ds_elem_swap(AT(a, j - 1, es), AT(a, j, es), es);
     }
+  }
+  return DS_OK;
+}
+
+/* Build a histogram at the first differing digit. A shared prefix
+ * needs no copying or stack operations. DS_EMPTY means identical keys. */
+static ds_status_t sd_histogram(const unsigned char *a, size_t lo, size_t len,
+                                size_t es, ds_byte_at_func_t byte_at,
+                                size_t *depth, void *user, size_t *counts) {
+  size_t i;
+  for (;;) {
+    size_t first = sd_bucket_of(byte_at, CAT(a, lo, es), *depth, user);
+    if (first == SD_NONE) {
+      return DS_ERR_RANGE;
+    }
+    for (i = 1; i < len; i++) {
+      size_t b = sd_bucket_of(byte_at, CAT(a, lo + i, es), *depth, user);
+      if (b == SD_NONE) {
+        return DS_ERR_RANGE;
+      }
+      if (b != first) {
+        memset(counts, 0, SD_RADIX * sizeof(*counts));
+        counts[first] = i;
+        counts[b]++;
+        for (i++; i < len; i++) {
+          b = sd_bucket_of(byte_at, CAT(a, lo + i, es), *depth, user);
+          if (b == SD_NONE) {
+            return DS_ERR_RANGE;
+          }
+          counts[b]++;
+        }
+        return DS_OK;
+      }
+    }
+    if (first == 0) {
+      return DS_EMPTY;
+    }
+    if (*depth == SD_NONE) {
+      return DS_ERR_OVERFLOW;
+    }
+    (*depth)++;
   }
 }
 
@@ -765,7 +880,7 @@ ds_status_t ds_msd_radix_sort(void *base, size_t count, size_t elem_size,
                               ds_byte_at_func_t byte_at, void *user,
                               void *scratch, ds_context_t *context) {
   sd_stack_t stk;
-  size_t counts[SD_RADIX + 1];
+  size_t counts[SD_RADIX];
   unsigned char *a = (unsigned char *)base;
   size_t lo;
   size_t len;
@@ -781,6 +896,9 @@ ds_status_t ds_msd_radix_sort(void *base, size_t count, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
+  }
   if (count < 2) {
     return DS_OK;
   }
@@ -792,21 +910,32 @@ ds_status_t ds_msd_radix_sort(void *base, size_t count, size_t elem_size,
   while (stk.len > 0) {
     sd_stack_pop(&stk, &lo, &len, &depth);
     if (len <= SD_SMALL) {
-      sd_bytes_insertion(a, lo, len, elem_size, byte_at, depth, user);
+      st = sd_bytes_insertion(a, lo, len, elem_size, byte_at, depth, user);
+      if (st != DS_OK) {
+        break;
+      }
       continue;
     }
-    memset(counts, 0, sizeof(counts));
-    for (i = lo; i < lo + len; i++) {
-      counts[sd_bucket_of(byte_at, CAT(a, i, elem_size), depth, user)]++;
+    st = sd_histogram(a, lo, len, elem_size, byte_at, &depth, user, counts);
+    if (st == DS_EMPTY) {
+      st = DS_OK;
+      continue;
+    }
+    if (st != DS_OK) {
+      break;
     }
     sum = 0;
-    for (b = 0; b <= SD_RADIX; b++) {
+    for (b = 0; b < SD_RADIX; b++) {
       c = counts[b];
       counts[b] = sum;
       sum += c;
     }
     for (i = lo; i < lo + len; i++) {
       b = sd_bucket_of(byte_at, CAT(a, i, elem_size), depth, user);
+      if (b == SD_NONE || counts[b] >= len) {
+        sd_stack_free(&stk);
+        return DS_ERR_RANGE;
+      }
       memcpy(AT(scratch, counts[b], elem_size), CAT(a, i, elem_size),
              elem_size);
       counts[b]++;
@@ -817,7 +946,9 @@ ds_status_t ds_msd_radix_sort(void *base, size_t count, size_t elem_size,
     for (b = SD_RADIX; b-- > 1;) {
       size_t s = counts[b - 1];
       if (counts[b] - s > 1) {
-        st = sd_stack_push(&stk, lo + s, counts[b] - s, depth + 1);
+        st = depth == SD_NONE
+                 ? DS_ERR_OVERFLOW
+                 : sd_stack_push(&stk, lo + s, counts[b] - s, depth + 1);
         if (st != DS_OK) {
           sd_stack_free(&stk);
           return st;
@@ -839,15 +970,17 @@ ds_status_t ds_american_flag_sort(void *base, size_t count, size_t elem_size,
   size_t lo;
   size_t len;
   size_t depth;
-  size_t i;
   size_t b;
   size_t v;
-  ds_status_t st;
+  ds_status_t st = DS_OK;
   if (base == NULL || byte_at == NULL) {
     return DS_ERR_NULL;
   }
   if (elem_size == 0) {
     return DS_ERR_INVALID;
+  }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
   }
   if (count < 2) {
     return DS_OK;
@@ -857,12 +990,19 @@ ds_status_t ds_american_flag_sort(void *base, size_t count, size_t elem_size,
   while (stk.len > 0) {
     sd_stack_pop(&stk, &lo, &len, &depth);
     if (len <= SD_SMALL) {
-      sd_bytes_insertion(a, lo, len, elem_size, byte_at, depth, user);
+      st = sd_bytes_insertion(a, lo, len, elem_size, byte_at, depth, user);
+      if (st != DS_OK) {
+        break;
+      }
       continue;
     }
-    memset(start, 0, sizeof(start));
-    for (i = lo; i < lo + len; i++) {
-      start[sd_bucket_of(byte_at, CAT(a, i, elem_size), depth, user) + 1]++;
+    st = sd_histogram(a, lo, len, elem_size, byte_at, &depth, user, start + 1);
+    if (st == DS_EMPTY) {
+      st = DS_OK;
+      continue;
+    }
+    if (st != DS_OK) {
+      break;
     }
     start[0] = lo;
     for (b = 1; b <= SD_RADIX; b++) {
@@ -875,6 +1015,10 @@ ds_status_t ds_american_flag_sort(void *base, size_t count, size_t elem_size,
     for (b = 0; b < SD_RADIX; b++) {
       while (next[b] < start[b + 1]) {
         v = sd_bucket_of(byte_at, CAT(a, next[b], elem_size), depth, user);
+        if (v == SD_NONE || next[v] >= start[v + 1]) {
+          sd_stack_free(&stk);
+          return DS_ERR_RANGE;
+        }
         if (v == b) {
           next[b]++;
         } else {
@@ -886,7 +1030,10 @@ ds_status_t ds_american_flag_sort(void *base, size_t count, size_t elem_size,
     }
     for (b = SD_RADIX; b-- > 1;) {
       if (start[b + 1] - start[b] > 1) {
-        st = sd_stack_push(&stk, start[b], start[b + 1] - start[b], depth + 1);
+        st = depth == SD_NONE
+                 ? DS_ERR_OVERFLOW
+                 : sd_stack_push(&stk, start[b], start[b + 1] - start[b],
+                                 depth + 1);
         if (st != DS_OK) {
           sd_stack_free(&stk);
           return st;
@@ -895,7 +1042,7 @@ ds_status_t ds_american_flag_sort(void *base, size_t count, size_t elem_size,
     }
   }
   sd_stack_free(&stk);
-  return DS_OK;
+  return st;
 }
 
 ds_status_t ds_multikey_quicksort(void *base, size_t count, size_t elem_size,
@@ -921,6 +1068,9 @@ ds_status_t ds_multikey_quicksort(void *base, size_t count, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
+  }
   if (count < 2) {
     return DS_OK;
   }
@@ -929,13 +1079,20 @@ ds_status_t ds_multikey_quicksort(void *base, size_t count, size_t elem_size,
   while (stk.len > 0 && st == DS_OK) {
     sd_stack_pop(&stk, &lo, &len, &depth);
     if (len <= SD_SMALL / 2) {
-      sd_bytes_insertion(a, lo, len, elem_size, byte_at, depth, user);
+      st = sd_bytes_insertion(a, lo, len, elem_size, byte_at, depth, user);
+      if (st != DS_OK) {
+        break;
+      }
       continue;
     }
     /* pivot byte: median of first, middle and last */
     b0 = sd_bucket_of(byte_at, CAT(a, lo, elem_size), depth, user);
     b1 = sd_bucket_of(byte_at, CAT(a, lo + len / 2, elem_size), depth, user);
     b2 = sd_bucket_of(byte_at, CAT(a, lo + len - 1, elem_size), depth, user);
+    if (b0 == SD_NONE || b1 == SD_NONE || b2 == SD_NONE) {
+      st = DS_ERR_RANGE;
+      break;
+    }
     if ((b0 <= b1 && b1 <= b2) || (b2 <= b1 && b1 <= b0)) {
       pv = b1;
     } else if ((b1 <= b0 && b0 <= b2) || (b2 <= b0 && b0 <= b1)) {
@@ -948,6 +1105,10 @@ ds_status_t ds_multikey_quicksort(void *base, size_t count, size_t elem_size,
     i = lo;
     while (i < gt) {
       v = sd_bucket_of(byte_at, CAT(a, i, elem_size), depth, user);
+      if (v == SD_NONE) {
+        sd_stack_free(&stk);
+        return DS_ERR_RANGE;
+      }
       if (v < pv) {
         ds_elem_swap(AT(a, lt, elem_size), AT(a, i, elem_size), elem_size);
         lt++;
@@ -963,7 +1124,8 @@ ds_status_t ds_multikey_quicksort(void *base, size_t count, size_t elem_size,
       st = sd_stack_push(&stk, gt, lo + len - gt, depth);
     }
     if (st == DS_OK && pv != 0 && gt - lt > 1) {
-      st = sd_stack_push(&stk, lt, gt - lt, depth + 1);
+      st = depth == SD_NONE ? DS_ERR_OVERFLOW
+                            : sd_stack_push(&stk, lt, gt - lt, depth + 1);
     }
     if (st == DS_OK && lt - lo > 1) {
       st = sd_stack_push(&stk, lo, lt - lo, depth);
@@ -971,6 +1133,67 @@ ds_status_t ds_multikey_quicksort(void *base, size_t count, size_t elem_size,
   }
   sd_stack_free(&stk);
   return st;
+}
+
+/* Most-significant octet first preserves unsigned symbol order. The
+ * leading partial digit is zero-extended. End-of-key is a separate bin. */
+typedef struct sd_symbols {
+  ds_symbol_at_func_t at;
+  void *user;
+  unsigned int groups;
+  unsigned long max;
+  ds_status_t status;
+} sd_symbols_t;
+
+static int sd_symbol_digit(const void *elem, size_t d, void *user) {
+  sd_symbols_t *s = (sd_symbols_t *)user;
+  unsigned long symbol;
+  unsigned int shift;
+  ds_status_t st;
+  if (s->status != DS_OK) {
+    return -2;
+  }
+  st = s->at(elem, d / s->groups, &symbol, s->user);
+  if (st == DS_NOT_FOUND) {
+    return -1;
+  }
+  if (st != DS_OK || symbol > s->max) {
+    s->status = st == DS_OK ? DS_ERR_RANGE : st;
+    return -2;
+  }
+  shift = (s->groups - 1U - (unsigned int)(d % s->groups)) * 8U;
+  return (int)((symbol >> shift) & 255UL);
+}
+
+ds_status_t ds_symbol_radix_sort(void *base, size_t count, size_t elem_size,
+                                 ds_symbol_at_func_t symbol_at, void *user,
+                                 unsigned int symbol_bits, void *scratch,
+                                 ds_context_t *context) {
+  sd_symbols_t symbols;
+  ds_status_t st;
+  unsigned int width = DS_ULONG_BITS;
+  if (symbol_at == NULL || base == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (symbol_bits > width) {
+    return DS_ERR_RANGE;
+  }
+  if (symbol_bits == 0) {
+    symbol_bits = width;
+  }
+  symbols.at = symbol_at;
+  symbols.user = user;
+  symbols.groups = 1U + (symbol_bits - 1U) / 8U;
+  symbols.max = ULONG_MAX >> (width - symbol_bits);
+  symbols.status = DS_OK;
+  if (scratch != NULL) {
+    st = ds_msd_radix_sort(base, count, elem_size, sd_symbol_digit, &symbols,
+                           scratch, context);
+  } else {
+    st = ds_american_flag_sort(base, count, elem_size, sd_symbol_digit,
+                               &symbols, context);
+  }
+  return symbols.status == DS_OK ? st : symbols.status;
 }
 
 /* Blind trie: internal nodes keep only their branching depth; children
@@ -1040,6 +1263,7 @@ ds_status_t ds_blind_sort(void *base, size_t count, size_t elem_size,
   size_t top;
   size_t o;
   size_t e;
+  ds_status_t st = DS_OK;
   int bx;
   int by;
   if (base == NULL || byte_at == NULL) {
@@ -1048,8 +1272,14 @@ ds_status_t ds_blind_sort(void *base, size_t count, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
+  }
   if (count < 2) {
     return DS_OK;
+  }
+  if (count > (size_t)-1 / sizeof(sd_bnode_t) / 2) {
+    return DS_ERR_OVERFLOW;
   }
   nodes = (sd_bnode_t *)sd_alloc(context, 2 * count, sizeof(sd_bnode_t));
   chain = (size_t *)sd_alloc(context, count, sizeof(size_t));
@@ -1077,9 +1307,13 @@ ds_status_t ds_blind_sort(void *base, size_t count, size_t elem_size,
     /* blind descent to some leaf */
     node = root;
     while (nodes[node].depth != SD_NONE) {
-      c = sd_blind_find_child(nodes, node,
-                              sd_bucket_of(byte_at, CAT(a, i, elem_size),
-                                           nodes[node].depth, user));
+      size_t label = sd_bucket_of(byte_at, CAT(a, i, elem_size),
+                                  nodes[node].depth, user);
+      if (label == SD_NONE) {
+        st = DS_ERR_RANGE;
+        goto cleanup;
+      }
+      c = sd_blind_find_child(nodes, node, label);
       node = c != SD_NONE ? c : nodes[node].child;
     }
     /* first differing depth against that leaf's key */
@@ -1087,14 +1321,16 @@ ds_status_t ds_blind_sort(void *base, size_t count, size_t elem_size,
     for (d = 0;; d++) {
       bx = byte_at(CAT(a, i, elem_size), d, user);
       by = byte_at(CAT(a, e, elem_size), d, user);
-      if (bx < 0) {
-        bx = -1;
-      }
-      if (by < 0) {
-        by = -1;
+      if (bx < -1 || bx > 255 || by < -1 || by > 255) {
+        st = DS_ERR_RANGE;
+        goto cleanup;
       }
       if (bx != by || bx < 0) {
         break;
+      }
+      if (d == SD_NONE - 1) {
+        st = DS_ERR_OVERFLOW;
+        goto cleanup;
       }
     }
     if (bx == by) {
@@ -1108,10 +1344,14 @@ ds_status_t ds_blind_sort(void *base, size_t count, size_t elem_size,
     parent = SD_NONE;
     node = root;
     while (nodes[node].depth != SD_NONE && nodes[node].depth < d) {
+      size_t label = sd_bucket_of(byte_at, CAT(a, i, elem_size),
+                                  nodes[node].depth, user);
       parent = node;
-      node = sd_blind_find_child(nodes, node,
-                                 sd_bucket_of(byte_at, CAT(a, i, elem_size),
-                                              nodes[node].depth, user));
+      node = sd_blind_find_child(nodes, node, label);
+      if (node == SD_NONE) {
+        st = label == SD_NONE ? DS_ERR_RANGE : DS_ERR_CALLBACK;
+        goto cleanup;
+      }
     }
     nodes[leaf].label = (size_t)(bx + 1);
     if (nodes[node].depth == d) {
@@ -1154,11 +1394,12 @@ ds_status_t ds_blind_sort(void *base, size_t count, size_t elem_size,
     }
   }
   memcpy(base, scratch, count * elem_size);
+cleanup:
   ds_context_free(context, nodes);
   ds_context_free(context, chain);
   ds_context_free(context, stack);
   ds_context_free(context, scratch);
-  return DS_OK;
+  return st;
 }
 
 /* ---- postman's sort ------------------------------------------------- */
@@ -1197,12 +1438,19 @@ ds_status_t ds_postman_sort(void *base, size_t count, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
+  if (!ds_span_fits(count, elem_size) ||
+      !ds_span_fits(field_count, sizeof(*fields))) {
+    return DS_ERR_OVERFLOW;
+  }
   for (f = 0; f < field_count; f++) {
     if (fields[f].key == NULL) {
       return DS_ERR_NULL;
     }
     if (fields[f].range == 0) {
       return DS_ERR_INVALID;
+    }
+    if (fields[f].range >= (size_t)-1 / sizeof(size_t)) {
+      return DS_ERR_OVERFLOW;
     }
     for (i = 0; i < count; i++) {
       if (fields[f].key(CAT(a, i, elem_size), user) >= fields[f].range) {
@@ -1229,9 +1477,9 @@ ds_status_t ds_postman_sort(void *base, size_t count, size_t elem_size,
     sd_stack_pop(&stk, &lo, &len, &level);
     fc.key = fields[level].key;
     fc.user = user;
-    sd_distribute(AT(a, lo, elem_size), len, elem_size, sd_field_bucket, &fc,
-                  fields[level].range, scratch, counts);
-    if (level + 1 == field_count) {
+    st = sd_distribute(AT(a, lo, elem_size), len, elem_size, sd_field_bucket,
+                       &fc, fields[level].range, scratch, counts);
+    if (st != DS_OK || level + 1 == field_count) {
       continue;
     }
     for (b = fields[level].range; b-- > 0 && st == DS_OK;) {
@@ -1287,6 +1535,9 @@ static ds_status_t sd_shuffle(unsigned char *a, size_t n, size_t es,
   if (st != DS_OK) {
     return st;
   }
+  if (!ds_span_fits(s + 2, sizeof(size_t))) {
+    return DS_ERR_OVERFLOW;
+  }
   counts = (size_t *)sd_alloc(context, s + 2, sizeof(size_t));
   if (counts == NULL) {
     return DS_ERR_ALLOC;
@@ -1300,8 +1551,9 @@ static ds_status_t sd_shuffle(unsigned char *a, size_t n, size_t es,
   for (b = 0; b <= s; b++) {
     c = counts[b];
     counts[b] = sum;
-    sum += c + 1;
+    sum += c;
     if (b < s) {
+      sum++;
       memcpy(AT(scratch, sum - 1, es), CAT(a, b, es), es);
     }
   }
@@ -1320,7 +1572,9 @@ static ds_status_t sd_shuffle(unsigned char *a, size_t n, size_t es,
       st = sd_shuffle(AT(a, start, es), counts[b] - start, es, compare, user,
                       scratch, context);
     }
-    start = counts[b] + 1;
+    if (b < s) {
+      start = counts[b] + 1;
+    }
   }
   ds_context_free(context, counts);
   return st;
@@ -1336,6 +1590,9 @@ ds_status_t ds_shuffle_sort(void *base, size_t count, size_t elem_size,
   }
   if (elem_size == 0) {
     return DS_ERR_INVALID;
+  }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
   }
   if (count < 2) {
     return DS_OK;
@@ -1358,9 +1615,7 @@ ds_status_t ds_j_sort(void *base, size_t count, size_t elem_size,
                       ds_compare_func_t compare, void *user,
                       ds_context_t *context) {
   union {
-    long l;
-    double d;
-    void *p;
+    ds_max_align_t alignment;
     unsigned char bytes[SD_J_STACK_BYTES];
   } local;
   void *scratch;
@@ -1371,13 +1626,16 @@ ds_status_t ds_j_sort(void *base, size_t count, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
+  }
   if (count >= SD_J_SMALL) {
     return ds_shuffle_sort(base, count, elem_size, compare, user, context);
   }
   if (count < 2) {
     return DS_OK;
   }
-  if (count * elem_size <= sizeof(local)) {
+  if (count * elem_size <= sizeof(local.bytes)) {
     return ds_strand_sort(base, count, elem_size, compare, user, local.bytes);
   }
   scratch = sd_alloc(context, count, elem_size);
@@ -1413,8 +1671,13 @@ static size_t sd_pile_len(const sd_pile_t *p) { return p->nf + p->nb; }
 static ds_status_t sd_push(ds_context_t *ctx, size_t **a, size_t *n,
                            size_t *cap, size_t v) {
   if (*n == *cap) {
-    size_t nc = *cap < 4 ? 8 : *cap * 2;
-    void *q = ds_context_realloc(ctx, *a, nc * sizeof(size_t));
+    size_t nc;
+    void *q;
+    if (*cap > (size_t)-1 / sizeof(size_t) / 2) {
+      return DS_ERR_OVERFLOW;
+    }
+    nc = *cap < 4 ? 8 : *cap * 2;
+    q = ds_context_realloc(ctx, *a, nc * sizeof(size_t));
     if (q == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -1423,6 +1686,12 @@ static ds_status_t sd_push(ds_context_t *ctx, size_t **a, size_t *n,
   }
   (*a)[(*n)++] = v;
   return DS_OK;
+}
+
+static bool sd_before(const unsigned char *copy, size_t es, size_t a, size_t b,
+                      ds_compare_func_t compare, void *user) {
+  int c = compare(CAT(copy, a, es), CAT(copy, b, es), user);
+  return c < 0 || (c == 0 && a < b);
 }
 
 ds_status_t ds_unshuffle_sort(void *base, size_t count, size_t elem_size,
@@ -1443,7 +1712,13 @@ ds_status_t ds_unshuffle_sort(void *base, size_t count, size_t elem_size,
   if (base == NULL || compare == NULL) {
     return count < 2 ? DS_OK : DS_ERR_NULL;
   }
-  if (count < 2 || elem_size == 0) {
+  if (elem_size == 0) {
+    return DS_ERR_INVALID;
+  }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (count < 2) {
     if (out_piles != NULL) {
       *out_piles = count;
     }
@@ -1477,8 +1752,14 @@ ds_status_t ds_unshuffle_sort(void *base, size_t count, size_t elem_size,
     }
     if (!placed && st == DS_OK) {
       if (np == pcap) {
-        size_t nc = pcap < 4 ? 8 : pcap * 2;
-        void *q = ds_context_realloc(context, piles, nc * sizeof(sd_pile_t));
+        size_t nc;
+        void *q;
+        if (pcap > (size_t)-1 / sizeof(sd_pile_t) / 2) {
+          st = DS_ERR_OVERFLOW;
+          break;
+        }
+        nc = pcap < 4 ? 8 : pcap * 2;
+        q = ds_context_realloc(context, piles, nc * sizeof(sd_pile_t));
         if (q == NULL) {
           st = DS_ERR_ALLOC;
           break;
@@ -1491,8 +1772,7 @@ ds_status_t ds_unshuffle_sort(void *base, size_t count, size_t elem_size,
       np++;
     }
   }
-  /* merge: a binary heap of piles keyed by their next element (ties by
-   * pile number) */
+  /* Break ties by the original index, even across piles. */
   if (st == DS_OK) {
     heap = (size_t *)ds_context_alloc(context, np * sizeof(size_t));
     if (heap == NULL) {
@@ -1501,10 +1781,10 @@ ds_status_t ds_unshuffle_sort(void *base, size_t count, size_t elem_size,
   }
   if (st == DS_OK) {
     size_t out = 0;
-#define SD_KEY(p) CAT(copy, sd_pile_at(&piles[p], piles[p].pos), elem_size)
-#define SD_LESS(a, b)                                                         \
-  (compare(SD_KEY(a), SD_KEY(b), user) < 0 ||                                 \
-   (compare(SD_KEY(a), SD_KEY(b), user) == 0 && (a) < (b)))
+#define SD_POS(p) sd_pile_at(&piles[p], piles[p].pos)
+#define SD_KEY(p) CAT(copy, SD_POS(p), elem_size)
+#define SD_LESS(a, b) \
+  sd_before(copy, elem_size, SD_POS(a), SD_POS(b), compare, user)
     for (k = 0; k < np; k++) {
       size_t j = hn++;
       heap[j] = k;
@@ -1523,7 +1803,7 @@ ds_status_t ds_unshuffle_sort(void *base, size_t count, size_t elem_size,
       if (piles[p].pos == sd_pile_len(&piles[p])) {
         heap[0] = heap[--hn];
       }
-      for (;;) {
+      while (j < hn / 2) {
         size_t l = 2 * j + 1;
         size_t r = l + 1;
         size_t m = j;
@@ -1544,6 +1824,7 @@ ds_status_t ds_unshuffle_sort(void *base, size_t count, size_t elem_size,
         j = m;
       }
     }
+#undef SD_POS
 #undef SD_KEY
 #undef SD_LESS
   }

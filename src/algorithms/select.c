@@ -1,3 +1,4 @@
+#include "core/array_span.h"
 #include "core/random_index.h"
 #include <dsa/algorithms/select.h>
 #include <dsa/algorithms/sort.h>
@@ -12,15 +13,15 @@ typedef struct sel_ctx {
   size_t es;
   ds_compare_func_t compare;
   void *user;
-  ptrdiff_t p; /* current position of the pivot element */
+  size_t p; /* current position of the pivot element */
 } sel_ctx_t;
 
-static int sel_cmp(const sel_ctx_t *c, ptrdiff_t i, ptrdiff_t j) {
+static int sel_cmp(const sel_ctx_t *c, size_t i, size_t j) {
   return c->compare(AT(c->a, i, c->es), AT(c->a, j, c->es), c->user);
 }
 
 /* Swap two positions, following the pivot. */
-static void sel_swap(sel_ctx_t *c, ptrdiff_t i, ptrdiff_t j) {
+static void sel_swap(sel_ctx_t *c, size_t i, size_t j) {
   if (i == j) {
     return;
   }
@@ -41,9 +42,9 @@ static void sel_init(sel_ctx_t *c, void *base, size_t es,
   c->p = 0;
 }
 
-static void sel_insertion(sel_ctx_t *c, ptrdiff_t lo, ptrdiff_t hi) {
-  ptrdiff_t i;
-  ptrdiff_t j;
+static void sel_insertion(sel_ctx_t *c, size_t lo, size_t hi) {
+  size_t i;
+  size_t j;
   for (i = lo + 1; i <= hi; i++) {
     for (j = i; j > lo && sel_cmp(c, j - 1, j) > 0; j--) {
       sel_swap(c, j - 1, j);
@@ -51,88 +52,63 @@ static void sel_insertion(sel_ctx_t *c, ptrdiff_t lo, ptrdiff_t hi) {
   }
 }
 
-void ds_select_find(void *base, size_t count, size_t elem_size, size_t k,
-                    ds_compare_func_t compare, void *user) {
+static void sel_find(void *base, size_t count, size_t elem_size, size_t k,
+                     ds_compare_func_t compare, void *user, bool modified) {
   sel_ctx_t c;
-  ptrdiff_t l = 0;
-  ptrdiff_t r;
-  ptrdiff_t i;
-  ptrdiff_t j;
-  ptrdiff_t kk = (ptrdiff_t)k;
-  if (base == NULL || compare == NULL || k >= count) {
+  size_t l = 0;
+  size_t r;
+  size_t i;
+  size_t j;
+  if (base == NULL || compare == NULL || k >= count ||
+      !ds_span_fits(count, elem_size)) {
     return;
   }
   sel_init(&c, base, elem_size, compare, user);
-  r = (ptrdiff_t)count - 1;
+  r = count - 1;
   while (l < r) {
-    c.p = kk;
+    c.p = k;
     i = l;
-    j = r;
-    do {
-      while (sel_cmp(&c, i, c.p) < 0) {
+    j = r + 1; /* exclusive, including when the right scan reaches zero */
+    /* MODIFIND stops as soon as the scans have crossed k. */
+    while (i < j && (!modified || (i <= k && k < j))) {
+      while (i < j && sel_cmp(&c, i, c.p) < 0) {
         i++;
       }
-      while (sel_cmp(&c, c.p, j) < 0) {
+      while (i < j && sel_cmp(&c, c.p, j - 1) < 0) {
         j--;
       }
-      if (i <= j) {
+      if (i < j) {
+        j--;
         sel_swap(&c, i, j);
         i++;
-        j--;
       }
-    } while (i <= j);
-    if (j < kk) {
-      l = i;
     }
-    if (kk < i) {
-      r = j;
+    if (k < j) {
+      r = j - 1;
+    } else if (k >= i) {
+      l = i;
+    } else {
+      return;
     }
   }
+}
+
+void ds_select_find(void *base, size_t count, size_t elem_size, size_t k,
+                    ds_compare_func_t compare, void *user) {
+  sel_find(base, count, elem_size, k, compare, user, false);
 }
 
 void ds_select_modifind(void *base, size_t count, size_t elem_size, size_t k,
                         ds_compare_func_t compare, void *user) {
-  sel_ctx_t c;
-  ptrdiff_t l = 0;
-  ptrdiff_t r;
-  ptrdiff_t i;
-  ptrdiff_t j;
-  ptrdiff_t kk = (ptrdiff_t)k;
-  if (base == NULL || compare == NULL || k >= count) {
-    return;
-  }
-  sel_init(&c, base, elem_size, compare, user);
-  r = (ptrdiff_t)count - 1;
-  while (l < r) {
-    c.p = kk;
-    i = l;
-    j = r;
-    while (j >= kk && i <= kk) {
-      while (sel_cmp(&c, i, c.p) < 0) {
-        i++;
-      }
-      while (sel_cmp(&c, c.p, j) < 0) {
-        j--;
-      }
-      sel_swap(&c, i, j);
-      i++;
-      j--;
-    }
-    if (j < kk) {
-      l = i;
-    }
-    if (kk < i) {
-      r = j;
-    }
-  }
+  sel_find(base, count, elem_size, k, compare, user, true);
 }
 
-static void sel_floyd_rivest(sel_ctx_t *c, ptrdiff_t l, ptrdiff_t r,
-                             ptrdiff_t k) {
-  ptrdiff_t i;
-  ptrdiff_t j;
-  ptrdiff_t nl;
-  ptrdiff_t nr;
+static void sel_floyd_rivest(sel_ctx_t *c, size_t l, size_t r,
+                             size_t k) {
+  size_t i;
+  size_t j;
+  size_t nl;
+  size_t nr;
   double n;
   double ii;
   double z;
@@ -150,17 +126,20 @@ static void sel_floyd_rivest(sel_ctx_t *c, ptrdiff_t l, ptrdiff_t r,
       if (ii < n / 2.0) {
         sd = -sd;
       }
-      fl = floor((double)k - ii * s / n + sd);
-      fr = floor((double)k + (n - ii) * s / n + sd);
-      nl = fl > (double)l ? (ptrdiff_t)fl : l;
-      nr = fr < (double)r ? (ptrdiff_t)fr : r;
+      /* Work in local offsets, even for a sample near the array end. */
+      fl = floor((double)(k - l) - ii * s / n + sd);
+      fr = floor((double)(k - l) + (n - ii) * s / n + sd);
+      nl = fl > 0.0 && fl < n ? l + (size_t)fl : l;
+      nr = fr >= 0.0 && fr < (double)(r - l) ? l + (size_t)fr : r;
       if (nl > k) {
         nl = k;
       }
       if (nr < k) {
         nr = k;
       }
-      sel_floyd_rivest(c, nl, nr, k);
+      if (nl > l || nr < r) {
+        sel_floyd_rivest(c, nl, nr, k);
+      }
     }
     c->p = k;
     i = l;
@@ -186,10 +165,12 @@ static void sel_floyd_rivest(sel_ctx_t *c, ptrdiff_t l, ptrdiff_t r,
       j++;
       sel_swap(c, j, r);
     }
-    if (j <= k) {
-      l = j + 1;
+    if (j == k) {
+      return;
     }
-    if (k <= j) {
+    if (j < k) {
+      l = j + 1;
+    } else {
       r = j - 1;
     }
   }
@@ -198,20 +179,21 @@ static void sel_floyd_rivest(sel_ctx_t *c, ptrdiff_t l, ptrdiff_t r,
 void ds_select_floyd_rivest(void *base, size_t count, size_t elem_size,
                             size_t k, ds_compare_func_t compare, void *user) {
   sel_ctx_t c;
-  if (base == NULL || compare == NULL || k >= count) {
+  if (base == NULL || compare == NULL || k >= count ||
+      !ds_span_fits(count, elem_size)) {
     return;
   }
   sel_init(&c, base, elem_size, compare, user);
-  sel_floyd_rivest(&c, 0, (ptrdiff_t)count - 1, (ptrdiff_t)k);
+  sel_floyd_rivest(&c, 0, count - 1, k);
 }
 
 /* Three-way partition of [l, r] around the element at p: afterwards
  * [l, lt) < pivot, [lt, gt] == pivot, (gt, r] > pivot. */
-static void sel_partition3(sel_ctx_t *c, ptrdiff_t l, ptrdiff_t r, ptrdiff_t p,
-                           ptrdiff_t *out_lt, ptrdiff_t *out_gt) {
-  ptrdiff_t lt = l;
-  ptrdiff_t gt = r;
-  ptrdiff_t i = l + 1;
+static void sel_partition3(sel_ctx_t *c, size_t l, size_t r, size_t p,
+                           size_t *out_lt, size_t *out_gt) {
+  size_t lt = l;
+  size_t gt = r;
+  size_t i = l + 1;
   int cr;
   c->p = p;
   sel_swap(c, l, p);
@@ -232,20 +214,20 @@ static void sel_partition3(sel_ctx_t *c, ptrdiff_t l, ptrdiff_t r, ptrdiff_t p,
   *out_gt = gt;
 }
 
-static void sel_mom(sel_ctx_t *c, ptrdiff_t l, ptrdiff_t r, ptrdiff_t k) {
-  ptrdiff_t g;
-  ptrdiff_t e;
-  ptrdiff_t m;
-  ptrdiff_t lt;
-  ptrdiff_t gt;
+static void sel_mom(sel_ctx_t *c, size_t l, size_t r, size_t k) {
+  size_t g;
+  size_t e;
+  size_t m;
+  size_t lt;
+  size_t gt;
   for (;;) {
     if (r - l < 5) {
       sel_insertion(c, l, r);
       return;
     }
     m = 0;
-    for (g = l; g <= r; g += 5) {
-      e = g + 4 < r ? g + 4 : r;
+    for (g = l; g <= r; g = e + 1) {
+      e = r - g > 4 ? g + 4 : r;
       sel_insertion(c, g, e);
       sel_swap(c, l + m, g + (e - g) / 2);
       m++;
@@ -266,11 +248,12 @@ void ds_select_median_of_medians(void *base, size_t count, size_t elem_size,
                                  size_t k, ds_compare_func_t compare,
                                  void *user) {
   sel_ctx_t c;
-  if (base == NULL || compare == NULL || k >= count) {
+  if (base == NULL || compare == NULL || k >= count ||
+      !ds_span_fits(count, elem_size)) {
     return;
   }
   sel_init(&c, base, elem_size, compare, user);
-  sel_mom(&c, 0, (ptrdiff_t)count - 1, (ptrdiff_t)k);
+  sel_mom(&c, 0, count - 1, k);
 }
 
 static unsigned long sel_default_random(void *state) {
@@ -286,14 +269,14 @@ void ds_select_randomized(void *base, size_t count, size_t elem_size, size_t k,
                           ds_compare_func_t compare, void *user,
                           ds_random_func_t random, void *random_state) {
   sel_ctx_t c;
-  ptrdiff_t l = 0;
-  ptrdiff_t r;
-  ptrdiff_t kk = (ptrdiff_t)k;
-  ptrdiff_t lt;
-  ptrdiff_t gt;
-  ptrdiff_t p;
+  size_t l = 0;
+  size_t r;
+  size_t lt;
+  size_t gt;
+  size_t p;
   unsigned long own = 2463534242UL;
-  if (base == NULL || compare == NULL || k >= count) {
+  if (base == NULL || compare == NULL || k >= count ||
+      !ds_span_fits(count, elem_size)) {
     return;
   }
   if (random == NULL) {
@@ -301,13 +284,13 @@ void ds_select_randomized(void *base, size_t count, size_t elem_size, size_t k,
     random_state = &own;
   }
   sel_init(&c, base, elem_size, compare, user);
-  r = (ptrdiff_t)count - 1;
+  r = count - 1;
   while (l < r) {
-    p = l + (ptrdiff_t)ds_uniform_index(random, random_state, (size_t)(r - l + 1));
+    p = l + ds_uniform_index(random, random_state, r - l + 1);
     sel_partition3(&c, l, r, p, &lt, &gt);
-    if (kk < lt) {
+    if (k < lt) {
       r = lt - 1;
-    } else if (kk > gt) {
+    } else if (k > gt) {
       l = gt + 1;
     } else {
       return;
@@ -328,6 +311,9 @@ ds_status_t ds_select(void *base, size_t count, size_t elem_size, size_t k,
   }
   if (k >= count) {
     return DS_ERR_RANGE;
+  }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
   }
   switch (alg) {
   case DS_SELECT_INTRO:
@@ -358,7 +344,8 @@ ds_status_t ds_select(void *base, size_t count, size_t elem_size, size_t k,
 size_t ds_select_median(void *base, size_t count, size_t elem_size,
                         ds_compare_func_t compare, void *user) {
   size_t k;
-  if (count == 0) {
+  if (base == NULL || compare == NULL || count == 0 ||
+      !ds_span_fits(count, elem_size)) {
     return 0;
   }
   k = (count - 1) / 2;
@@ -382,12 +369,21 @@ ds_status_t ds_select_mode_sorted(const void *base, size_t count,
   if (count == 0) {
     return DS_EMPTY;
   }
-  for (i = 1; i <= count; i++) {
+  if (elem_size == 0) {
+    return DS_ERR_INVALID;
+  }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
+  }
+  for (i = 1;; i++) {
     if (i == count ||
         compare(a + run_start * elem_size, a + i * elem_size, user) != 0) {
       if (i - run_start > best_len) {
         best_len = i - run_start;
         best = run_start;
+      }
+      if (i == count) {
+        break;
       }
       run_start = i;
     }
@@ -400,7 +396,8 @@ ds_status_t ds_select_mode_sorted(const void *base, size_t count,
 ds_status_t ds_select_mode(void *base, size_t count, size_t elem_size,
                            ds_compare_func_t compare, void *user,
                            size_t *out_index, size_t *out_frequency) {
-  if (base == NULL || compare == NULL) {
+  if (base == NULL || compare == NULL || out_index == NULL ||
+      out_frequency == NULL) {
     return DS_ERR_NULL;
   }
   ds_intro_sort(base, count, elem_size, compare, user);

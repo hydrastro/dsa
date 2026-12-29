@@ -137,7 +137,7 @@ typedef struct ds_ext_sort_config {
   size_t elem_size;
   ds_compare_func_t compare;
   void *user;   /* passed to compare */
-  void *memory; /* run formation area */
+  void *memory; /* aligned for the element type */
   size_t memory_size;
   ds_ext_runs_t runs; /* ignored by oscillating sort */
   ds_ext_merge_t merge;
@@ -156,7 +156,9 @@ typedef struct ds_ext_sort_stats {
   size_t elements_written; /* to tapes */
 } ds_ext_sort_stats_t;
 
-/* The tapes must start empty. stats may be NULL. */
+/* The tapes must start empty. stats may be NULL. Replacement selection
+ * with capacity n needs (n + 1) * elem_size + n C bytes. Oscillating
+ * sort accepts fewer than count elements and rejects extra input. */
 ds_status_t ds_ext_sort(const ds_ext_sort_config_t *config,
                         ds_ext_source_func_t source, void *source_user,
                         ds_ext_sink_func_t sink, void *sink_user,
@@ -180,7 +182,7 @@ typedef struct ds_ext_array_ops {
 } ds_ext_array_ops_t;
 
 /* Sorts elements [0, count) of the external array in place. memory holds
- * the middle buffer (at least 3 elements). Pending ranges live on a stack
+ * at least four elements, including a read slot. Pending ranges live on a stack
  * from the context. Not stable. */
 ds_status_t ds_ext_quicksort(const ds_ext_array_ops_t *ops, void *state,
                              size_t count, size_t elem_size,

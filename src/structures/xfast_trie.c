@@ -1,8 +1,9 @@
+#include <dsa/core/platform.h>
 #include <dsa/structures/xfast_trie.h>
 #include <limits.h>
 #include <string.h>
 
-#define XF_MAXBITS (sizeof(unsigned long) * CHAR_BIT)
+#define XF_MAXBITS DS_ULONG_BITS
 
 typedef struct xf_node {
   unsigned long min;
@@ -197,8 +198,8 @@ ds_status_t ds_xfast_insert(ds_xfast_t *t, unsigned long key,
   bool hs;
   unsigned long pred = 0;
   unsigned long succ = 0;
-  xf_node_t old[XF_MAXBITS];
-  unsigned char created[XF_MAXBITS];
+  xf_node_t old[DS_STORAGE_BITS(unsigned long)];
+  unsigned char created[DS_STORAGE_BITS(unsigned long)];
   unsigned l;
   ds_status_t st = DS_OK;
   if (t == NULL || (t->value_size > 0 && value == NULL)) {

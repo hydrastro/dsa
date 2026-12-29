@@ -1,3 +1,4 @@
+#include "core/coordinates.h"
 #include <dsa/structures/rtree.h>
 #include <math.h>
 #include <stdlib.h>
@@ -732,7 +733,7 @@ ds_status_t ds_rtree_remove(ds_rtree_t *t, const double *box, size_t value) {
     for (i = 0; i < t->count[v]; i++) {
       if (t->leaf[v]) {
         if (*rt_ref(t, v, i) == value &&
-            memcmp(rt_box(t, v, i), box, 2 * d * sizeof(double)) == 0) {
+            ds_coordinates_equal(rt_box(t, v, i), box, 2 * d)) {
           leaf = v;
           slot = i;
           break;
@@ -1011,7 +1012,7 @@ static bool rt_check(const ds_rtree_t *t, size_t v, size_t level,
       return false;
     }
     rt_cover(t, ch, c);
-    if (memcmp(c, rt_box(t, v, i), 2 * t->dim * sizeof(double)) != 0) {
+    if (!ds_coordinates_equal(c, rt_box(t, v, i), 2 * t->dim)) {
       return false;
     }
     if (!rt_check(t, ch, level - 1, count)) {

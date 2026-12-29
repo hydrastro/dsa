@@ -227,16 +227,22 @@ static void ett_push_path(ds_ett_t *t, node_t *x) {
 }
 
 static unsigned long ett_hash(const void *key, void *user) {
-  const ett_key_t *k = (const ett_key_t *)key;
-  unsigned long h = (unsigned long)k->a * 2654435761UL;
+  ett_key_t k;
+  unsigned long h;
   (void)user;
-  h ^= (unsigned long)k->b + 0x9E3779B9UL + (h << 6) + (h >> 2);
+  memcpy(&k, key, sizeof(k));
+  h = (unsigned long)k.a * 2654435761UL;
+  h ^= (unsigned long)k.b + 0x9E3779B9UL + (h << 6) + (h >> 2);
   return h;
 }
 
 static bool ett_equal(const void *a, const void *b, void *user) {
+  ett_key_t left;
+  ett_key_t right;
   (void)user;
-  return memcmp(a, b, sizeof(ett_key_t)) == 0;
+  memcpy(&left, a, sizeof(left));
+  memcpy(&right, b, sizeof(right));
+  return left.a == right.a && left.b == right.b;
 }
 
 static void ett_make_key(ett_key_t *k, size_t u, size_t v) {

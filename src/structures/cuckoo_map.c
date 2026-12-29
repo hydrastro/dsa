@@ -1,3 +1,4 @@
+#include <dsa/core/platform.h>
 #include <dsa/core/stage.h>
 #include <dsa/structures/cuckoo_map.h>
 #include <limits.h>
@@ -26,7 +27,7 @@ typedef struct ck_node {
 } ck_node_t;
 
 static unsigned long ck_mix(unsigned long h) {
-#if ULONG_MAX > 0xFFFFFFFFUL
+#if DS_ULONG_AT_LEAST_64
   h ^= h >> 33;
   h *= 0xFF51AFD7ED558CCDUL;
   h ^= h >> 33;

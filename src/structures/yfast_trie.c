@@ -1,8 +1,9 @@
+#include <dsa/core/platform.h>
 #include <dsa/structures/yfast_trie.h>
 #include <limits.h>
 #include <string.h>
 
-#define YF_MAXBITS (sizeof(unsigned long) * CHAR_BIT)
+#define YF_MAXBITS DS_ULONG_BITS
 
 /* Grow only when there are no free IDs, so the new free list starts
  * empty. If either allocation fails, both original arrays stay valid. */

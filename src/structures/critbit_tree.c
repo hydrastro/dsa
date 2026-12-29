@@ -5,7 +5,7 @@ struct ds_critbit_node {
   bool leaf;
   /* internal nodes */
   size_t byte;
-  unsigned char otherbits; /* all bits set except the critical one */
+  unsigned char bit; /* mask of the most significant differing bit */
   struct ds_critbit_node *child[2];
   /* leaves */
   char *key;
@@ -19,8 +19,7 @@ static unsigned char cb_byte(const char *key, size_t len, size_t i) {
 
 static int cb_direction(const ds_critbit_node_t *n, const char *key,
                         size_t len) {
-  unsigned int c = cb_byte(key, len, n->byte);
-  return (int)((1U + (n->otherbits | c)) >> 8);
+  return (cb_byte(key, len, n->byte) & n->bit) != 0;
 }
 
 static ds_critbit_node_t *cb_best_leaf(ds_critbit_node_t *n, const char *key,
@@ -71,7 +70,7 @@ static ds_critbit_node_t *cb_new_leaf(ds_critbit_tree_t *tree, const char *key,
   n->value = value;
   n->leaf = true;
   n->byte = 0;
-  n->otherbits = 0;
+  n->bit = 0;
   n->child[0] = NULL;
   n->child[1] = NULL;
   return n;
@@ -100,7 +99,7 @@ static ds_status_t cb_store(ds_critbit_tree_t *tree, const char *key,
   ds_critbit_node_t *node;
   ds_critbit_node_t **where;
   size_t newbyte;
-  unsigned int newotherbits;
+  unsigned int newbit;
   int newdirection;
   if (tree == NULL || key == NULL) {
     return DS_ERR_NULL;
@@ -130,14 +129,15 @@ static ds_status_t cb_store(ds_critbit_tree_t *tree, const char *key,
     }
     return DS_EXISTS;
   }
-  newotherbits = (unsigned int)(cb_byte(p->key, p->key_len, newbyte) ^
-                                cb_byte(key, len, newbyte));
-  while ((newotherbits & (newotherbits - 1)) != 0) {
-    newotherbits &= newotherbits - 1;
+  newbit = (unsigned int)(cb_byte(p->key, p->key_len, newbyte) ^
+                          cb_byte(key, len, newbyte));
+  while ((newbit & (newbit - 1)) != 0) {
+    newbit &= newbit - 1;
   }
-  newotherbits ^= 255U;
-  newdirection =
-      (int)((1U + (newotherbits | cb_byte(p->key, p->key_len, newbyte))) >> 8);
+  newdirection = (newbit & cb_byte(p->key, p->key_len, newbyte)) != 0;
+  if (tree->size == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
+  }
   leaf = cb_new_leaf(tree, key, len, value);
   if (leaf == NULL) {
     return DS_ERR_ALLOC;
@@ -150,7 +150,7 @@ static ds_status_t cb_store(ds_critbit_tree_t *tree, const char *key,
   }
   node->leaf = false;
   node->byte = newbyte;
-  node->otherbits = (unsigned char)newotherbits;
+  node->bit = (unsigned char)newbit;
   node->key = NULL;
   node->key_len = 0;
   node->value = NULL;
@@ -160,7 +160,7 @@ static ds_status_t cb_store(ds_critbit_tree_t *tree, const char *key,
   for (;;) {
     ds_critbit_node_t *q = *where;
     if (q->leaf || q->byte > newbyte ||
-        (q->byte == newbyte && q->otherbits > newotherbits)) {
+        (q->byte == newbyte && q->bit < newbit)) {
       break;
     }
     where = &q->child[cb_direction(q, key, len)];

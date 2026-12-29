@@ -31,8 +31,9 @@
  * moved; ds_optimal_merge_arrays() executes it.
  *
  * Working memory comes from the ds_context_t, or from a caller buffer
- * (config.buffer, at least ds_kway_merge_buffer_size() bytes) so the
- * stream merge can run without allocating.
+ * aligned for size_t and the element type (at least
+ * ds_kway_merge_buffer_size() bytes). Input arrays and the destination
+ * of a multiway merge must be disjoint.
  */
 
 #include <dsa/algorithms/elem.h>
@@ -142,7 +143,9 @@ ds_status_t ds_optimal_merge_plan(const size_t *lengths, size_t runs,
                                   size_t ways, size_t *out_parent,
                                   size_t *out_merges, double *out_cost,
                                   ds_context_t *context);
-/* Merge the arrays into out following the optimal pattern. */
+/* Stable in the original array order, even when the plan groups
+ * nonadjacent inputs. Intermediate runs store a pointer and a source
+ * index per item. Only the final merge copies the elements. */
 ds_status_t ds_optimal_merge_arrays(const void *const *arrays,
                                     const size_t *counts, size_t runs,
                                     size_t ways, size_t elem_size,

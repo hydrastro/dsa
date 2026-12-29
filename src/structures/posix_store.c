@@ -35,22 +35,41 @@ static ds_status_t px_error(ds_context_t *context, const char *id, int code) {
   return DS_ERR_IO;
 }
 
-/* the largest off_t, 2^(bits - 1) - 1, built without overflow */
+/* Prefer the value limit supplied by the platform. Checked doubling
+ * also works when the signed offset includes padding bits. */
+#ifdef __has_builtin
+#if __has_builtin(__builtin_add_overflow)
+#define PX_CHECKED_ADD 1
+#endif
+#endif
+
 static off_t px_off_max(void) {
+#if defined(DS_POSIX_OFF_MAX)
+  return DS_POSIX_OFF_MAX;
+#elif defined(OFF_MAX)
+  return OFF_MAX;
+#elif defined(PX_CHECKED_ADD)
+  off_t m = 1;
+  off_t next;
+  while (!__builtin_add_overflow(m, m, &next)) {
+    m = next;
+  }
+  return (off_t)(m - 1 + m);
+#else
+  /* The POSIX port assumes no padding here. A port with padding
+   * supplies DS_POSIX_OFF_MAX when building this translation unit. */
   off_t m = 1;
   size_t i;
   for (i = 0; i + 2 < sizeof(off_t) * CHAR_BIT; i++) {
     m = (off_t)(m * 2);
   }
   return (off_t)(m - 1 + m);
+#endif
 }
 
 static unsigned long px_page_limit(size_t ps) {
   off_t q = (off_t)(px_off_max() / (off_t)ps);
-  if (sizeof(off_t) > sizeof(unsigned long) && q > (off_t)(unsigned long)-1) {
-    return (unsigned long)-1;
-  }
-  return (unsigned long)q;
+  return (off_t)(unsigned long)q == q ? (unsigned long)q : ULONG_MAX;
 }
 
 static off_t px_offset(const px_store_t *p, unsigned long page) {
@@ -223,8 +242,7 @@ static ds_status_t px_adopt(ds_page_store_t *store, int fd, size_t ps,
     return DS_ERR_STATE;
   }
   pages = (off_t)(sb.st_size / (off_t)ps + (sb.st_size % (off_t)ps != 0));
-  if (sizeof(off_t) > sizeof(unsigned long) &&
-      pages > (off_t)(unsigned long)-1) {
+  if ((off_t)(unsigned long)pages != pages) {
     return DS_ERR_RANGE;
   }
   p = (px_store_t *)ds_context_calloc(context, 1, sizeof(px_store_t));

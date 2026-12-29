@@ -1,3 +1,4 @@
+#include "core/image64.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/paged_btree.h>
 #include <limits.h>
@@ -13,47 +14,19 @@
 #define PB_MAGIC_V3 "DSBPT3\0\0"
 #define PB_MAGIC_INIT "DSBPI1\0\0"
 
-static void pb_put64(unsigned char *p, unsigned long v) {
-  int i;
-  for (i = 0; i < 8; i++) {
-    p[i] = (unsigned char)(i < (int)sizeof(unsigned long)
-                               ? (v >> (8 * i)) & 0xFFUL
-                               : 0);
-  }
-}
-
+/* The page has already been checked on fetch, or built here. */
 static unsigned long pb_get64(const unsigned char *p) {
   unsigned long v = 0;
-  int i;
-  for (i = (int)(sizeof(unsigned long) < 8 ? sizeof(unsigned long) : 8);
-       i-- > 0;) {
-    v = (v << 8) | p[i];
-  }
+  (void)image_get64(p, &v);
   return v;
 }
 
-/* an 8-byte field that must fit this host's unsigned long */
-static bool pb_get64_fits(const unsigned char *p, unsigned long *out) {
-  size_t i;
-  for (i = sizeof(unsigned long); i < 8; i++) {
-    if (p[i] != 0) {
-      return false;
-    }
-  }
-  *out = pb_get64(p);
-  return true;
-}
-
 static size_t pb_count(const unsigned char *page) {
-  return (size_t)page[4] | ((size_t)page[5] << 8) | ((size_t)page[6] << 16) |
-         ((size_t)page[7] << 24);
+  return (size_t)image_get32(page + 4);
 }
 
 static void pb_set_count(unsigned char *page, size_t n) {
-  page[4] = (unsigned char)(n & 0xFFU);
-  page[5] = (unsigned char)((n >> 8) & 0xFFU);
-  page[6] = (unsigned char)((n >> 16) & 0xFFU);
-  page[7] = (unsigned char)((n >> 24) & 0xFFU);
+  image_put32(page + 4, (unsigned long)n);
 }
 
 static size_t pb_lsz(const ds_pbtree_t *t) { return 8 + t->value_size; }
@@ -90,6 +63,35 @@ static void pb_done(ds_pbtree_t *t, unsigned long page, bool dirty) {
   (void)ds_pager_unpin(t->pager, page);
 }
 
+/* Keys and links are octets. Leaf payloads are opaque native bytes.
+ * A 64-bit, native-octet host can decode every possible field. */
+static bool pb_fields_fit(const ds_pbtree_t *t, const unsigned char *b,
+                          int kind) {
+#if DS_NATIVE_OCTETS && DS_ULONG_IS_64
+  (void)t;
+  (void)b;
+  (void)kind;
+#else
+  unsigned long field;
+  size_t i;
+  size_t n = pb_count(b);
+  size_t step = kind == PB_LEAF ? pb_lsz(t) : 8;
+  if (kind != PB_INNER && !image_get64(b + 8, &field)) {
+    return false;
+  }
+  if (kind == PB_INNER) {
+    n = 2 * n + 1; /* child zero, then key and child pairs */
+  }
+  for (i = 0; i < n; i++) {
+    const unsigned char *p = b + PB_HDR + i * step;
+    if (!DS_OCTETS_FIT(p, 8) || !image_get64(p, &field)) {
+      return false;
+    }
+  }
+#endif
+  return true;
+}
+
 /* a tree page of the expected kind whose count fits it; anything else is
  * a corrupted store (DS_ERR_INVALID, nothing pinned) */
 static ds_status_t pb_fetch(ds_pbtree_t *t, unsigned long page, int kind,
@@ -103,8 +105,9 @@ static ds_status_t pb_fetch(ds_pbtree_t *t, unsigned long page, int kind,
   if (st != DS_OK) {
     return st;
   }
-  if (b[0] != (unsigned char)kind ||
-      pb_count(b) > (kind == PB_LEAF ? t->leaf_cap : t->inner_cap)) {
+  if (!DS_OCTETS_FIT(b, PB_HDR) || b[0] != (unsigned char)kind ||
+      image_get32(b + 4) > (kind == PB_LEAF ? t->leaf_cap : t->inner_cap) ||
+      (kind == PB_FREE && pb_count(b) != 0) || !pb_fields_fit(t, b, kind)) {
     pb_done(t, page, false);
     return DS_ERR_INVALID;
   }
@@ -124,14 +127,14 @@ ds_status_t ds_pbtree_sync(ds_pbtree_t *tree) {
   }
   /* Version 3 records the free-list head; version 2 has no free list. */
   memcpy(m, tree->free_head != 0 ? PB_MAGIC_V3 : PB_MAGIC, 8);
-  pb_put64(m + 8, (unsigned long)tree->value_size);
-  pb_put64(m + 16, tree->root);
-  pb_put64(m + 24, tree->height);
-  pb_put64(m + 32, tree->count);
-  pb_put64(m + 40, tree->first_leaf);
-  pb_put64(m + 48, tree->max_key);
-  pb_put64(m + 56, (unsigned long)tree->pager->store->page_size);
-  pb_put64(m + 64, tree->free_head);
+  image_put64(m + 8, (unsigned long)tree->value_size);
+  image_put64(m + 16, tree->root);
+  image_put64(m + 24, tree->height);
+  image_put64(m + 32, tree->count);
+  image_put64(m + 40, tree->first_leaf);
+  image_put64(m + 48, tree->max_key);
+  image_put64(m + 56, (unsigned long)tree->pager->store->page_size);
+  image_put64(m + 64, tree->free_head);
   pb_done(tree, 0, true);
   return DS_OK;
 }
@@ -171,7 +174,10 @@ ds_status_t ds_pbtree_open(ds_pbtree_t *tree, ds_pager_t *pager,
   }
   memset(tree, 0, sizeof(*tree));
   ps = pager->store->page_size;
-  if (ps < 64 || DS_ABOVE_U32(ps)) {
+  if (DS_ULONG_BITS > 64U) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  if (ps < 72 || DS_ABOVE_U32(ps)) {
     return DS_ERR_INVALID;
   }
   if (value_size > ps - PB_HDR) {
@@ -192,9 +198,10 @@ ds_status_t ds_pbtree_open(ds_pbtree_t *tree, ds_pager_t *pager,
       return st;
     }
     m = (unsigned char *)d;
+    memset(m, 0, ps);
     memcpy(m, PB_MAGIC_INIT, 8);
-    pb_put64(m + 8, (unsigned long)value_size);
-    pb_put64(m + 56, (unsigned long)ps);
+    image_put64(m + 8, (unsigned long)value_size);
+    image_put64(m + 56, (unsigned long)ps);
     pb_done(tree, meta, true);
     return pb_finish_format(tree);
   }
@@ -202,10 +209,14 @@ ds_status_t ds_pbtree_open(ds_pbtree_t *tree, ds_pager_t *pager,
   if (st != DS_OK) {
     return st;
   }
+  if (!DS_OCTETS_FIT(m, 64)) {
+    pb_done(tree, 0, false);
+    return DS_ERR_INVALID;
+  }
   if (memcmp(m, PB_MAGIC_INIT, 8) == 0) {
     unsigned long vs;
     unsigned long psz;
-    bool valid = pb_get64_fits(m + 8, &vs) && pb_get64_fits(m + 56, &psz) &&
+    bool valid = image_get64(m + 8, &vs) && image_get64(m + 56, &psz) &&
                  vs == (unsigned long)value_size && psz == (unsigned long)ps;
     pb_done(tree, 0, false);
     return valid ? pb_finish_format(tree) : DS_ERR_INVALID;
@@ -217,7 +228,8 @@ ds_status_t ds_pbtree_open(ds_pbtree_t *tree, ds_pager_t *pager,
     unsigned long vs;
     unsigned long psz = 0;
     bool fits;
-    if ((!v1 && !v2) || !pb_get64_fits(m + 8, &vs) ||
+    if ((!v1 && !v2) || (v3 && !DS_OCTETS_FIT(m + 64, 8)) ||
+        !image_get64(m + 8, &vs) ||
         vs != (unsigned long)value_size) {
       pb_done(tree, 0, false);
       return DS_ERR_INVALID;
@@ -225,20 +237,20 @@ ds_status_t ds_pbtree_open(ds_pbtree_t *tree, ds_pager_t *pager,
     if (v1) {
       /* version 1 recorded the writer's unsigned long width; a wider
        * writer may have stored values this host cannot represent */
-      fits = m[48] <= sizeof(unsigned long);
+      fits = m[48] != 0 && m[48] <= DS_ULONG_BITS / DS_OCTET_BITS;
       tree->max_key = (unsigned long)-1; /* unknown */
       psz = (unsigned long)ps;
     } else {
       /* version 2 records the largest key ever stored and the page size,
        * so a narrower host opens any tree whose values fit it */
       fits =
-          pb_get64_fits(m + 48, &tree->max_key) && pb_get64_fits(m + 56, &psz);
+          image_get64(m + 48, &tree->max_key) && image_get64(m + 56, &psz);
     }
-    fits = fits && pb_get64_fits(m + 16, &tree->root) &&
-           pb_get64_fits(m + 24, &tree->height) &&
-           pb_get64_fits(m + 32, &tree->count) &&
-           pb_get64_fits(m + 40, &tree->first_leaf) &&
-           (!v3 || pb_get64_fits(m + 64, &tree->free_head));
+    fits = fits && image_get64(m + 16, &tree->root) &&
+           image_get64(m + 24, &tree->height) &&
+           image_get64(m + 32, &tree->count) &&
+           image_get64(m + 40, &tree->first_leaf) &&
+           (!v3 || image_get64(m + 64, &tree->free_head));
     pb_done(tree, 0, false);
     if (!fits) {
       return DS_ERR_UNSUPPORTED;
@@ -290,7 +302,7 @@ static void pb_give_page(ds_pbtree_t *t, unsigned long page,
                          unsigned char *buf) {
   memset(buf, 0, PB_HDR);
   buf[0] = PB_FREE;
-  pb_put64(buf + 8, t->free_head);
+  image_put64(buf + 8, t->free_head);
   t->free_head = page;
 }
 
@@ -351,8 +363,10 @@ static unsigned long pb_split_leaf(ds_pbtree_t *t, unsigned char *b,
                                    const void *value, unsigned char *tmp) {
   size_t n = pb_count(b), es = pb_lsz(t), half = (n + 1) / 2;
   memcpy(tmp, pb_lent(t, b, 0), pos * es);
-  pb_put64(tmp + pos * es, key);
-  memcpy(tmp + pos * es + 8, value, t->value_size);
+  image_put64(tmp + pos * es, key);
+  if (t->value_size != 0) {
+    memcpy(tmp + pos * es + 8, value, t->value_size);
+  }
   memcpy(tmp + (pos + 1) * es, pb_lent(t, b, pos), (n - pos) * es);
   memcpy(pb_lent(t, b, 0), tmp, half * es);
   pb_set_count(b, half);
@@ -361,7 +375,7 @@ static unsigned long pb_split_leaf(ds_pbtree_t *t, unsigned char *b,
   memcpy(pb_lent(t, nb, 0), tmp + half * es, (n + 1 - half) * es);
   pb_set_count(nb, n + 1 - half);
   memcpy(nb + 8, b + 8, 8); /* next link */
-  pb_put64(b + 8, np);
+  image_put64(b + 8, np);
   return pb_get64(tmp + half * es);
 }
 
@@ -375,14 +389,14 @@ static int pb_add_inner(ds_pbtree_t *t, unsigned char *b, unsigned char *nb,
   if (n < t->inner_cap) {
     unsigned char *at = b + PB_HDR + 8 + idx * 16;
     memmove(at + 16, at, (n - idx) * 16);
-    pb_put64(at, sep);
-    pb_put64(at + 8, child);
+    image_put64(at, sep);
+    image_put64(at + 8, child);
     pb_set_count(b, n + 1);
     return 0;
   }
   memcpy(tmp, b + PB_HDR + 8, idx * 16);
-  pb_put64(tmp + idx * 16, sep);
-  pb_put64(tmp + idx * 16 + 8, child);
+  image_put64(tmp + idx * 16, sep);
+  image_put64(tmp + idx * 16 + 8, child);
   memcpy(tmp + (idx + 1) * 16, b + PB_HDR + 8 + idx * 16, (n - idx) * 16);
   half = (n + 1) / 2; /* pair `half` moves up */
   memcpy(b + PB_HDR + 8, tmp, half * 16);
@@ -446,15 +460,23 @@ ds_status_t ds_pbtree_put(ds_pbtree_t *tree, unsigned long key,
     size_t n = pb_count(b), es = pb_lsz(tree);
     pos = pb_leaf_lower(tree, b, key);
     if (pos < n && pb_get64(pb_lent(tree, b, pos)) == key) {
-      memcpy(pb_lent(tree, b, pos) + 8, value, tree->value_size);
+      if (tree->value_size != 0) {
+        memcpy(pb_lent(tree, b, pos) + 8, value, tree->value_size);
+      }
       pb_done(tree, path[h - 1], true);
       return DS_EXISTS;
+    }
+    if (tree->count == ULONG_MAX) {
+      pb_done(tree, path[h - 1], false);
+      return DS_ERR_OVERFLOW;
     }
     if (n < tree->leaf_cap) {
       memmove(pb_lent(tree, b, pos + 1), pb_lent(tree, b, pos),
               (n - pos) * es);
-      pb_put64(pb_lent(tree, b, pos), key);
-      memcpy(pb_lent(tree, b, pos) + 8, value, tree->value_size);
+      image_put64(pb_lent(tree, b, pos), key);
+      if (tree->value_size != 0) {
+        memcpy(pb_lent(tree, b, pos) + 8, value, tree->value_size);
+      }
       pb_set_count(b, n + 1);
       pb_done(tree, path[h - 1], true);
       tree->count++;
@@ -470,6 +492,10 @@ ds_status_t ds_pbtree_put(ds_pbtree_t *tree, unsigned long key,
     k++;
   }
   grow = k == h; /* the root splits: a new root is needed */
+  if (grow && h == PB_MAXH - 1) {
+    st = DS_ERR_OVERFLOW;
+    goto unwind;
+  }
   for (i = 1; i <= k && i < h; i++) { /* ancestors that change */
     d = h - 1 - i;
     st = pb_fetch(tree, path[d], PB_INNER, &buf[d]);
@@ -514,9 +540,9 @@ ds_status_t ds_pbtree_put(ds_pbtree_t *tree, unsigned long key,
     unsigned char *r = fb[k];
     memset(r, 0, PB_HDR);
     r[0] = PB_INNER;
-    pb_put64(r + PB_HDR, tree->root);
-    pb_put64(r + PB_HDR + 8, up);
-    pb_put64(r + PB_HDR + 16, fresh[k - 1]);
+    image_put64(r + PB_HDR, tree->root);
+    image_put64(r + PB_HDR + 8, up);
+    image_put64(r + PB_HDR + 16, fresh[k - 1]);
     pb_set_count(r, 1);
     tree->root = fresh[k];
     tree->height++;
@@ -580,11 +606,11 @@ ds_status_t ds_pbtree_get(ds_pbtree_t *tree, unsigned long key, void *out) {
 
 /* inner page: overwrite child i */
 static void pb_set_child(unsigned char *page, size_t i, unsigned long c) {
-  pb_put64(i == 0 ? page + PB_HDR : page + PB_HDR + 8 + (i - 1) * 16 + 8, c);
+  image_put64(i == 0 ? page + PB_HDR : page + PB_HDR + 8 + (i - 1) * 16 + 8, c);
 }
 
 static void pb_set_ikey(unsigned char *page, size_t i, unsigned long k) {
-  pb_put64(page + PB_HDR + 8 + i * 16, k);
+  image_put64(page + PB_HDR + 8 + i * 16, k);
 }
 
 /* inner page: drop key i and child i + 1 */
@@ -645,6 +671,10 @@ ds_status_t ds_pbtree_remove(ds_pbtree_t *tree, unsigned long key) {
   if (pos == n || pb_get64(pb_lent(tree, buf[h - 1], pos)) != key) {
     pb_done(tree, path[h - 1], false);
     return DS_NOT_FOUND;
+  }
+  if (tree->count == 0) {
+    pb_done(tree, path[h - 1], false);
+    return DS_ERR_INVALID;
   }
   /* plan: from the leaf up, while the node underflows */
   for (d = 0; d < h; d++) {
@@ -747,16 +777,16 @@ ds_status_t ds_pbtree_remove(ds_pbtree_t *tree, unsigned long key) {
       if (left[d]) { /* rotate right through the parent */
         unsigned char *at = rp + PB_HDR + 8;
         memmove(at + 16, at, nr * 16);
-        pb_put64(at, s);
-        pb_put64(at + 8, pb_child(rp, 0));
+        image_put64(at, s);
+        image_put64(at + 8, pb_child(rp, 0));
         pb_set_child(rp, 0, pb_child(lp, nl));
         pb_set_ikey(pa, sep, pb_ikey(lp, nl - 1));
         pb_set_count(lp, nl - 1);
         pb_set_count(rp, nr + 1);
       } else { /* rotate left through the parent */
         unsigned char *at = lp + PB_HDR + 8 + nl * 16;
-        pb_put64(at, s);
-        pb_put64(at + 8, pb_child(rp, 0));
+        image_put64(at, s);
+        image_put64(at + 8, pb_child(rp, 0));
         pb_set_count(lp, nl + 1);
         pb_set_ikey(pa, sep, pb_ikey(rp, 0));
         pb_set_child(rp, 0, pb_child(rp, 1));
@@ -765,8 +795,8 @@ ds_status_t ds_pbtree_remove(ds_pbtree_t *tree, unsigned long key) {
     } else {
       unsigned long rpage = left[d] ? path[d] : sib[d];
       unsigned char *at = lp + PB_HDR + 8 + nl * 16;
-      pb_put64(at, pb_ikey(pa, sep));
-      pb_put64(at + 8, pb_child(rp, 0));
+      image_put64(at, pb_ikey(pa, sep));
+      image_put64(at + 8, pb_child(rp, 0));
       memcpy(at + 16, rp + PB_HDR + 8, nr * 16);
       pb_set_count(lp, nl + 1 + nr);
       pb_inner_drop(pa, sep);
@@ -900,15 +930,16 @@ typedef struct pb_vframe {
 } pb_vframe_t;
 
 static bool pb_bit_test_set(unsigned char *bits, unsigned long i) {
-  unsigned char m = (unsigned char)(1U << (i % 8));
-  bool was = (bits[i / 8] & m) != 0;
-  bits[i / 8] = (unsigned char)(bits[i / 8] | m);
+  unsigned char m = (unsigned char)(1U << (i % CHAR_BIT));
+  bool was = (bits[i / CHAR_BIT] & m) != 0;
+  bits[i / CHAR_BIT] = (unsigned char)(bits[i / CHAR_BIT] | m);
   return was;
 }
 
 ds_status_t ds_pbtree_verify(ds_pbtree_t *tree, ds_context_t *context) {
   pb_vframe_t stack[PB_MAXH];
   size_t sp = 0;
+  size_t seen_size;
   unsigned long pages;
   unsigned long expect_leaf;
   unsigned long total = 0;
@@ -922,8 +953,11 @@ ds_status_t ds_pbtree_verify(ds_pbtree_t *tree, ds_context_t *context) {
       tree->root >= pages) {
     return DS_ERR_INVALID;
   }
-  seen =
-      (unsigned char *)ds_context_calloc(context, (size_t)(pages / 8 + 1), 1);
+  if (!ds_size_add((size_t)(pages / CHAR_BIT), 1, &seen_size) ||
+      (unsigned long)(seen_size - 1) != pages / CHAR_BIT) {
+    return DS_ERR_OVERFLOW;
+  }
+  seen = (unsigned char *)ds_context_calloc(context, seen_size, 1);
   if (seen == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -965,7 +999,11 @@ ds_status_t ds_pbtree_verify(ds_pbtree_t *tree, ds_context_t *context) {
         st = DS_ERR_INVALID;
       }
       expect_leaf = pb_get64(b + 8);
-      total += (unsigned long)n;
+      if (n > ULONG_MAX - total) {
+        st = DS_ERR_INVALID;
+      } else {
+        total += (unsigned long)n;
+      }
       pb_done(tree, f->page, false);
       sp--;
       continue;

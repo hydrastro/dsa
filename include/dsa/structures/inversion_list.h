@@ -26,6 +26,7 @@
  * was). The struct is public so a list can live on the stack.
  */
 
+#include <dsa/core/platform.h>
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
 #include <stdbool.h>
@@ -138,8 +139,9 @@ ds_inversion_list_symmetric_difference(ds_inversion_list_t *out,
 /* In place: every value not in the set. */
 ds_status_t ds_inversion_list_complement(ds_inversion_list_t *list);
 
-/* Bits [0, bit_count) of `bits` (bit i = bits[i / 8] >> (i % 8) & 1) as
- * the set of positions holding 1; and back (bits past the set are 0). */
+/* The bitmap takes DS_BYTES_FOR_BITS(bit_count) native bytes.
+ * Bit i is the bit at offset i % CHAR_BIT from the low end of
+ * bits[i / CHAR_BIT]. Unused high bits of the final byte are cleared. */
 ds_status_t ds_inversion_list_from_bits(ds_inversion_list_t *list,
                                         const unsigned char *bits,
                                         unsigned long bit_count);

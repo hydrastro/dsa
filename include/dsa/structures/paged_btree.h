@@ -21,8 +21,11 @@
  *
  * File format (version 3 while the free list is non-empty, otherwise
  * version 2, as older code wrote it; versions 1 and 2 are still read).
- * All integers are 8-byte little-endian fields, whatever the host's
- * unsigned long width.
+ * A page slot is one C byte. Each integer occupies eight little-endian
+ * octet slots, except for page entry counts which use four. A leaf
+ * payload holds value_size native bytes. A store on a wider host must
+ * unpack external octets and choose a portable encoding for its values
+ * when exchanging pages across byte widths.
  *
  *   page 0       magic "DSBPT2" or "DSBPT3", value size, root, height,
  *                entry count, first leaf, largest key ever stored, page
@@ -34,7 +37,7 @@
  *                key[i - 1] <= k < key[i]
  *   free page    byte 0 = 3, the next free page at 8 (0 at the end)
  *
- * Portability: a host whose unsigned long is narrower than 64 bits opens
+ * The format supports up to 64 unsigned long value bits. A narrower host opens
  * a tree only when the metadata values and the largest stored key fit it
  * (DS_ERR_UNSUPPORTED otherwise), so every key it reads is representable.
  * Version 1 trees recorded only the writer's width and are rejected by

@@ -1,3 +1,4 @@
+#include "core/image64.h"
 #include <dsa/structures/history.h>
 #include <dsa/structures/ordered_iface.h>
 #include <limits.h>
@@ -1217,44 +1218,22 @@ static size_t history_branch_operation_count(ds_history_branch_t *branch) {
 bool ds_history_write_ulong(ds_history_write_func_t write, void *io_user,
                             unsigned long value) {
   unsigned char bytes[8];
-  size_t i;
-
-  if (write == NULL) {
+  if (write == NULL || ((((value >> 16) >> 16) >> 16) >> 16) != 0) {
     return false;
   }
-  for (i = 0U; i < 8U; i++) {
-    bytes[i] = (unsigned char)(value & 0xffUL);
-    value >>= 8;
-  }
+  image_put64(bytes, value);
   return write(bytes, sizeof(bytes), io_user);
 }
 
 bool ds_history_read_ulong(ds_history_read_func_t read, void *io_user,
                            unsigned long *out_value) {
   unsigned char bytes[8];
-  unsigned long value;
-  size_t i;
-  size_t ulong_bytes;
-
-  if (read == NULL || out_value == NULL) {
+  if (read == NULL || out_value == NULL ||
+      !read(bytes, sizeof(bytes), io_user) ||
+      !DS_OCTETS_FIT(bytes, sizeof(bytes))) {
     return false;
   }
-  if (!read(bytes, sizeof(bytes), io_user)) {
-    return false;
-  }
-  value = 0UL;
-  ulong_bytes = sizeof(unsigned long);
-  for (i = 0U; i < 8U; i++) {
-    if (i >= ulong_bytes) {
-      if (bytes[i] != 0U) {
-        return false;
-      }
-    } else {
-      value |= ((unsigned long)bytes[i]) << (i * 8U);
-    }
-  }
-  *out_value = value;
-  return true;
+  return image_get64(bytes, out_value);
 }
 
 bool ds_history_write_int(ds_history_write_func_t write, void *io_user,
@@ -1285,7 +1264,7 @@ bool ds_history_read_int(ds_history_read_func_t read, void *io_user,
   }
   magnitude = encoded / 2UL;
   if ((encoded & 1UL) != 0UL) {
-    if (magnitude > (unsigned long)LONG_MAX) {
+    if (magnitude > (unsigned long)(-(INT_MIN + 1))) {
       return false;
     }
     signed_value = -((long)magnitude) - 1L;
@@ -1295,34 +1274,41 @@ bool ds_history_read_int(ds_history_read_func_t read, void *io_user,
     }
     signed_value = (long)magnitude;
   }
-#if LONG_MAX > INT_MAX
-  if (signed_value < (long)INT_MIN || signed_value > (long)INT_MAX) {
-    return false;
-  }
-#endif
   *out_value = (int)signed_value;
   return true;
 }
 
 bool ds_history_write_size(ds_history_write_func_t write, void *io_user,
                            size_t value) {
-  if ((size_t)(unsigned long)value != value) {
-    return false; /* wider than unsigned long (LLP64) */
+  unsigned char bytes[8];
+  size_t i;
+  if (write == NULL) {
+    return false;
   }
-  return ds_history_write_ulong(write, io_user, (unsigned long)value);
+  for (i = 0; i < 8; i++) {
+    bytes[i] = (unsigned char)(value & 255U);
+    value >>= 8;
+  }
+  return value == 0 && write(bytes, sizeof(bytes), io_user);
 }
 
 bool ds_history_read_size(ds_history_read_func_t read, void *io_user,
                           size_t *out_value) {
-  unsigned long value;
-
-  if (out_value == NULL) {
+  unsigned char bytes[8];
+  size_t value = 0;
+  size_t i;
+  if (read == NULL || out_value == NULL ||
+      !read(bytes, sizeof(bytes), io_user) ||
+      !DS_OCTETS_FIT(bytes, sizeof(bytes))) {
     return false;
   }
-  if (!ds_history_read_ulong(read, io_user, &value)) {
-    return false;
+  for (i = 8; i > 0; i--) {
+    if (value > ((size_t)-1 >> 8)) {
+      return false;
+    }
+    value = (size_t)((value << 8) | bytes[i - 1]);
   }
-  *out_value = (size_t)value;
+  *out_value = value;
   return true;
 }
 

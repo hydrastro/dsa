@@ -1,73 +1,27 @@
+#include <dsa/core/platform.h>
 #include <dsa/structures/hash_table.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
-/* roughly doubling primes; the entries above 2^32 - 1 exist only where
- * unsigned long is wider (they are not representable constants in C89
- * otherwise, and size_t could not hold them on 32-bit targets) */
-static const size_t prime_capacities[] = {5UL,
-                                          11UL,
-                                          23UL,
-                                          47UL,
-                                          97UL,
-                                          197UL,
-                                          397UL,
-                                          797UL,
-                                          1597UL,
-                                          3203UL,
-                                          6421UL,
-                                          12853UL,
-                                          25717UL,
-                                          51437UL,
-                                          102877UL,
-                                          205759UL,
-                                          411527UL,
-                                          823117UL,
-                                          1646237UL,
-                                          3292489UL,
-                                          6584983UL,
-                                          13169977UL,
-                                          26339969UL,
-                                          52679969UL,
-                                          105359939UL,
-                                          210719881UL,
-                                          421439783UL,
-                                          842879579UL,
-                                          1685759167UL,
-                                          3371518343UL,
-#if ULONG_MAX > 4294967295UL
-                                          6743036717UL,
-                                          13486073473UL,
-                                          26972146961UL,
-                                          53944293929UL,
-                                          107888587883UL,
-                                          215777175787UL,
-                                          431554351609UL,
-                                          863108703229UL,
-                                          1726217406467UL,
-                                          3452434812973UL,
-                                          6904869625999UL,
-                                          13809739252051UL,
-                                          27619478504183UL,
-                                          55238957008387UL,
-                                          110477914016779UL,
-                                          220955828033581UL,
-                                          441911656067171UL,
-                                          883823312134381UL,
-                                          1767646624268779UL,
-                                          3535293248537579UL,
-                                          7070586497075177UL,
-                                          14141172994150357UL,
-                                          28282345988300791UL,
-                                          56564691976601587UL,
-                                          113129383953203213UL,
-                                          226258767906406483UL,
-                                          452517535812813007UL,
-                                          905035071625626043UL,
-                                          1810070143251252131UL,
-                                          3620140286502504283UL,
-                                          7240280573005008577UL
+/* The table may contain primes beyond SIZE_MAX on a narrow host.
+ * Check representability before choosing one. */
+static const unsigned long prime_capacities[] = {
+    5UL, 11UL, 23UL, 47UL, 97UL, 197UL, 397UL, 797UL, 1597UL, 3203UL, 6421UL,
+    12853UL, 25717UL, 51437UL, 102877UL, 205759UL, 411527UL, 823117UL,
+    1646237UL, 3292489UL, 6584983UL, 13169977UL, 26339969UL, 52679969UL,
+    105359939UL, 210719881UL, 421439783UL, 842879579UL, 1685759167UL,
+    3371518343UL,
+#if DS_ULONG_AT_LEAST_64
+    6743036717UL, 13486073473UL, 26972146961UL, 53944293929UL, 107888587883UL,
+    215777175787UL, 431554351609UL, 863108703229UL, 1726217406467UL,
+    3452434812973UL, 6904869625999UL, 13809739252051UL, 27619478504183UL,
+    55238957008387UL, 110477914016779UL, 220955828033581UL, 441911656067171UL,
+    883823312134381UL, 1767646624268779UL, 3535293248537579UL,
+    7070586497075177UL, 14141172994150357UL, 28282345988300791UL,
+    56564691976601587UL, 113129383953203213UL, 226258767906406483UL,
+    452517535812813007UL, 905035071625626043UL, 1810070143251252131UL,
+    3620140286502504283UL, 7240280573005008577UL
 #endif
 };
 
@@ -76,10 +30,14 @@ static size_t hash_table_prime_capacity_at_least(size_t capacity) {
   for (i = 0; i < sizeof(prime_capacities) / sizeof(prime_capacities[0]);
        i++) {
     if (prime_capacities[i] >= capacity) {
-      return prime_capacities[i];
+      size_t prime = (size_t)prime_capacities[i];
+      if ((unsigned long)prime != prime_capacities[i]) {
+        break;
+      }
+      return prime;
     }
   }
-  return capacity * 2;
+  return capacity;
 }
 
 static bool hash_table_uses_probing(ds_hash_table_mode_t mode) {
@@ -514,10 +472,14 @@ size_t ds_hash_next_prime_capacity(size_t current_capacity) {
   for (i = 0; i < sizeof(prime_capacities) / sizeof(prime_capacities[0]);
        i++) {
     if (prime_capacities[i] > current_capacity) {
-      return prime_capacities[i];
+      size_t prime = (size_t)prime_capacities[i];
+      if ((unsigned long)prime != prime_capacities[i]) {
+        break;
+      }
+      return prime;
     }
   }
-  return current_capacity * 2;
+  return current_capacity > (size_t)-1 / 2 ? (size_t)-1 : current_capacity * 2;
 }
 
 const ds_hash_bucket_store_t *ds_hash_table_linked_list_bucket_store(void) {

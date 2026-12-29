@@ -1,3 +1,4 @@
+#include <dsa/core/platform.h>
 #include <dsa/core/stage.h>
 #include <dsa/structures/rbst.h>
 #include <limits.h>
@@ -32,12 +33,12 @@ static unsigned long rb_bits(ds_rbst_t *t) {
 
 /* Rejection removes modulo bias; every size_t bit participates. */
 static size_t rb_rand(ds_rbst_t *t, size_t n) {
-  size_t x, i, threshold = ((size_t)0 - n) % n;
+  size_t x, i, threshold = (size_t)(0U - n) % n;
   do {
     unsigned long bits = 0;
     unsigned int left = 0;
     x = 0;
-    for (i = 0; i < sizeof(size_t) * CHAR_BIT; i++) {
+    for (i = 0; i < DS_SIZE_BITS; i++) {
       if (left == 0) {
         bits = rb_bits(t);
         left = 31;

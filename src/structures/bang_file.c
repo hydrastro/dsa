@@ -1,3 +1,4 @@
+#include "core/coordinates.h"
 #include <dsa/structures/bang_file.h>
 #include <math.h>
 #include <stdlib.h>
@@ -148,7 +149,7 @@ static size_t bf_find(const double *items, const size_t *vals, size_t count,
   size_t i;
   for (i = 0; i < count; i++) {
     if (vals[i] == value &&
-        memcmp(items + i * width, item, width * sizeof(double)) == 0) {
+        ds_coordinates_equal(items + i * width, item, width)) {
       return i;
     }
   }

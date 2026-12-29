@@ -1,9 +1,10 @@
+#include "core/set_words.h"
 #include <dsa/structures/automaton.h>
 #include <limits.h>
 #include <string.h>
 
 #define AU_NONE DS_AUTOMATON_NONE
-#define AU_BITS (sizeof(unsigned long) * CHAR_BIT)
+#define AU_BITS DS_ULONG_BITS
 
 static void *au_realloc(ds_context_t *ctx, void *p, size_t count,
                         size_t size) {
@@ -471,8 +472,7 @@ static ds_status_t sc_get(sc_intern_t *sc, const ds_nfa_t *nfa, ds_dfa_t *out,
   unsigned long *grown;
   ds_status_t st;
   while (sc->table[h] != AU_NONE &&
-         memcmp(sc->sets + sc->table[h] * sc->words, s,
-                sc->words * sizeof(unsigned long)) != 0) {
+         !ds_words_equal(sc->sets + sc->table[h] * sc->words, s, sc->words)) {
     h = (h + 1) & (sc->tsize - 1);
   }
   if (sc->table[h] != AU_NONE) {
@@ -916,8 +916,8 @@ ds_status_t ds_dfa_equivalent(const ds_dfa_t *a, const ds_dfa_t *b,
   *out_equal = ma.states == mb.states;
   for (i = 0; *out_equal && i < ma.states; i++) {
     if (ma.accepting[i] != mb.accepting[i] ||
-        memcmp(ma.delta + i * ma.alphabet, mb.delta + i * mb.alphabet,
-               ma.alphabet * sizeof(size_t)) != 0) {
+        !ds_indices_equal(ma.delta + i * ma.alphabet,
+                          mb.delta + i * mb.alphabet, ma.alphabet)) {
       *out_equal = false;
     }
   }

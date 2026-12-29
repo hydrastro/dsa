@@ -7,7 +7,7 @@
  * works:
  *   ds_key_func_t        unsigned long key (sort.h)
  *   ds_index_key_func_t  small integer key / bucket number (sort_classic.h)
- *   ds_byte_at_func_t    byte string: byte `depth` of the key, or -1 past
+ *   ds_byte_at_func_t    octet (0..255) at index `depth`, or -1 past
  *                        its end (for every depth >= its length), which
  *                        sorts before every byte
  *
@@ -35,7 +35,9 @@
  *   ds_distributive_partitioning_sort  Dobosiewicz: n buckets by
  *                         interpolation between min, median and max,
  *                         applied again to every bucket
- * Byte-string keys:
+ * String keys:
+ *   ds_symbol_radix_sort  lexicographic sort of unsigned long symbols,
+ *                         including full native bytes and zero values
  *   ds_msd_radix_sort     top-down (MSD) radix sort, stable, scratch
  *   ds_american_flag_sort in-place MSD radix sort (cycle permutation)
  *   ds_multikey_quicksort three-way radix quicksort (Bentley-Sedgewick)
@@ -134,9 +136,31 @@ ds_distributive_partitioning_sort(void *base, size_t count, size_t elem_size,
                                   ds_key_func_t key, ds_compare_func_t compare,
                                   void *user, ds_context_t *context);
 
+/* Return DS_OK and set *out for a symbol, DS_NOT_FOUND at or beyond
+ * the end of the key, or another status to stop the sort. End precedes
+ * zero. The same key and position must always yield the same result. */
+typedef ds_status_t (*ds_symbol_at_func_t)(const void *elem, size_t depth,
+                                           unsigned long *out, void *user);
+
+/* symbol_bits is the number of significant bits, or 0 for the full
+ * unsigned long range. Use CHAR_BIT for native unsigned char keys.
+ * With count elements of scratch the sort is stable. NULL selects
+ * in-place American flag sort. Both use a fixed radix of 256.
+ * The callback may be called repeatedly for a symbol. DS_ERR_RANGE
+ * reports an unsupported width or a symbol that exceeds it. Other
+ * callback failures propagate. The input may be permuted on error. */
+ds_status_t ds_symbol_radix_sort(void *base, size_t count, size_t elem_size,
+                                 ds_symbol_at_func_t symbol_at, void *user,
+                                 unsigned int symbol_bits, void *scratch,
+                                 ds_context_t *context);
+
+/* The following four functions read octets. Encountering a callback
+ * result outside -1..255 returns DS_ERR_RANGE. They inspect only the
+ * prefixes needed to order the keys. On error the array remains a
+ * permutation and may be partially sorted. */
 /* The byte-string sorts keep their pending segments on a stack that
- * grows with key length; it starts on the C stack and only takes memory
- * from the context for very long shared prefixes. */
+ * starts on the C stack and grows through the context when there are
+ * many pending buckets. Blind sort allocates its trie separately. */
 /* Stable; scratch: count elements. */
 ds_status_t ds_msd_radix_sort(void *base, size_t count, size_t elem_size,
                               ds_byte_at_func_t byte_at, void *user,

@@ -4,8 +4,8 @@
 /*
  * Fusion trees (Fredman and Willard, 1993): an ordered map from machine
  * words (unsigned long) to fixed-size values, kept as a B-tree whose nodes
- * hold up to K keys (K = 8 when unsigned long has 64 bits, 5 when it has
- * 32: K fields of K bits fill a word) and are searched without comparing
+ * hold up to K keys (8 when unsigned long has at least 64 value bits,
+ * 5 otherwise). K fields of K bits fit a word. Search avoids comparing
  * the query against each key.
  *
  * A node keeps the r <= K - 1 bit positions where its sorted keys branch
@@ -35,6 +35,7 @@
  */
 
 #include <dsa/core/context.h>
+#include <dsa/core/platform.h>
 #include <dsa/core/status.h>
 #include <limits.h>
 #include <stdbool.h>
@@ -44,7 +45,7 @@
 extern "C" {
 #endif
 
-#if ULONG_MAX > 4294967295ul
+#if DS_ULONG_AT_LEAST_64
 #define DS_FUSION_K 8
 #else
 #define DS_FUSION_K 5
@@ -60,7 +61,11 @@ typedef struct ds_fusion_node {
   size_t size;                    /* keys in the subtree */
   unsigned char count;            /* keys in the node */
   unsigned char bits;             /* distinguishing bit positions */
+#if DS_ULONG_IS_32 || DS_ULONG_IS_64
   unsigned char bit[DS_FUSION_K]; /* most significant first */
+#else
+  unsigned int bit[DS_FUSION_K];
+#endif
   unsigned char sketch[DS_FUSION_K + 1]; /* of each key */
 } ds_fusion_node_t;
 

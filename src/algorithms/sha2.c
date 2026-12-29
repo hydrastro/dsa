@@ -1,3 +1,4 @@
+#include "core/octets.h"
 #include <dsa/algorithms/sha2.h>
 #include <string.h>
 
@@ -94,10 +95,13 @@ void ds_sha256_init(ds_sha256_t *s) {
   s->bytes_lo = s->bytes_hi = 0;
 }
 
-void ds_sha256_update(ds_sha256_t *s, const void *data, size_t len) {
+ds_status_t ds_sha256_update(ds_sha256_t *s, const void *data, size_t len) {
   const unsigned char *p = (const unsigned char *)data;
   if (s == NULL || (len > 0 && data == NULL)) {
-    return;
+    return DS_ERR_NULL;
+  }
+  if (!DS_OCTETS_FIT(data, len)) {
+    return DS_ERR_RANGE;
   }
   while (len > 0) {
     size_t take = 64 - s->buf_len < len ? 64 - s->buf_len : len;
@@ -115,6 +119,7 @@ void ds_sha256_update(ds_sha256_t *s, const void *data, size_t len) {
       s->buf_len = 0;
     }
   }
+  return DS_OK;
 }
 
 void ds_sha256_final(ds_sha256_t *s, unsigned char *out) {
@@ -151,22 +156,34 @@ void ds_sha256_final(ds_sha256_t *s, unsigned char *out) {
   }
 }
 
-void ds_sha256(const void *data, size_t len, unsigned char *out) {
+ds_status_t ds_sha256(const void *data, size_t len, unsigned char *out) {
   ds_sha256_t s;
+  ds_status_t st;
+  if (out == NULL) {
+    return DS_ERR_NULL;
+  }
   ds_sha256_init(&s);
-  ds_sha256_update(&s, data, len);
-  ds_sha256_final(&s, out);
+  st = ds_sha256_update(&s, data, len);
+  if (st == DS_OK) {
+    ds_sha256_final(&s, out);
+  }
+  return st;
 }
 
-void ds_hmac_sha256(const void *key, size_t key_len, const void *data,
-                    size_t len, unsigned char *out) {
+ds_status_t ds_hmac_sha256(const void *key, size_t key_len, const void *data,
+                           size_t len, unsigned char *out) {
   unsigned char k[64];
   unsigned char inner[DS_SHA256_SIZE];
   unsigned char pad[64];
   ds_sha256_t s;
   size_t i;
-  if (out == NULL) {
-    return;
+  ds_status_t st;
+  if (out == NULL || (key_len != 0 && key == NULL) ||
+      (len != 0 && data == NULL)) {
+    return DS_ERR_NULL;
+  }
+  if (!DS_OCTETS_FIT(key, key_len)) {
+    return DS_ERR_RANGE;
   }
   memset(k, 0, sizeof(k));
   if (key_len > 64) {
@@ -179,7 +196,10 @@ void ds_hmac_sha256(const void *key, size_t key_len, const void *data,
   }
   ds_sha256_init(&s);
   ds_sha256_update(&s, pad, 64);
-  ds_sha256_update(&s, data, len);
+  st = ds_sha256_update(&s, data, len);
+  if (st != DS_OK) {
+    return st;
+  }
   ds_sha256_final(&s, inner);
   for (i = 0; i < 64; i++) {
     pad[i] = (unsigned char)(k[i] ^ 0x5c);
@@ -188,6 +208,7 @@ void ds_hmac_sha256(const void *key, size_t key_len, const void *data,
   ds_sha256_update(&s, pad, 64);
   ds_sha256_update(&s, inner, sizeof(inner));
   ds_sha256_final(&s, out);
+  return DS_OK;
 }
 
 static const unsigned long sh_k512[160] = {
@@ -361,10 +382,13 @@ void ds_sha512_init(ds_sha512_t *s) {
   sh512_start(s, sh_h512, DS_SHA512_SIZE);
 }
 
-void ds_sha512_update(ds_sha512_t *s, const void *data, size_t len) {
+ds_status_t ds_sha512_update(ds_sha512_t *s, const void *data, size_t len) {
   const unsigned char *p = (const unsigned char *)data;
   if (s == NULL || (len > 0 && data == NULL)) {
-    return;
+    return DS_ERR_NULL;
+  }
+  if (!DS_OCTETS_FIT(data, len)) {
+    return DS_ERR_RANGE;
   }
   while (len > 0) {
     size_t take = 128 - s->buf_len < len ? 128 - s->buf_len : len;
@@ -382,6 +406,7 @@ void ds_sha512_update(ds_sha512_t *s, const void *data, size_t len) {
       s->buf_len = 0;
     }
   }
+  return DS_OK;
 }
 
 void ds_sha512_final(ds_sha512_t *s, unsigned char *out) {
@@ -416,30 +441,50 @@ void ds_sha512_final(ds_sha512_t *s, unsigned char *out) {
   }
 }
 
-void ds_sha384(const void *data, size_t len, unsigned char *out) {
+ds_status_t ds_sha384(const void *data, size_t len, unsigned char *out) {
   ds_sha512_t s;
+  ds_status_t st;
+  if (out == NULL) {
+    return DS_ERR_NULL;
+  }
   ds_sha384_init(&s);
-  ds_sha512_update(&s, data, len);
-  ds_sha512_final(&s, out);
+  st = ds_sha512_update(&s, data, len);
+  if (st == DS_OK) {
+    ds_sha512_final(&s, out);
+  }
+  return st;
 }
 
-void ds_sha512(const void *data, size_t len, unsigned char *out) {
+ds_status_t ds_sha512(const void *data, size_t len, unsigned char *out) {
   ds_sha512_t s;
+  ds_status_t st;
+  if (out == NULL) {
+    return DS_ERR_NULL;
+  }
   ds_sha512_init(&s);
-  ds_sha512_update(&s, data, len);
-  ds_sha512_final(&s, out);
+  st = ds_sha512_update(&s, data, len);
+  if (st == DS_OK) {
+    ds_sha512_final(&s, out);
+  }
+  return st;
 }
 
-static void sh_hmac512(const unsigned long *iv, size_t size, const void *key,
-                       size_t key_len, const void *data, size_t len,
-                       unsigned char *out) {
+static ds_status_t sh_hmac512(const unsigned long *iv, size_t size,
+                               const void *key, size_t key_len,
+                               const void *data, size_t len,
+                               unsigned char *out) {
   unsigned char k[128];
   unsigned char inner[DS_SHA512_SIZE];
   unsigned char pad[128];
   ds_sha512_t s;
   size_t i;
-  if (out == NULL) {
-    return;
+  ds_status_t st;
+  if (out == NULL || (key_len != 0 && key == NULL) ||
+      (len != 0 && data == NULL)) {
+    return DS_ERR_NULL;
+  }
+  if (!DS_OCTETS_FIT(key, key_len)) {
+    return DS_ERR_RANGE;
   }
   memset(k, 0, sizeof(k));
   if (key_len > 128) {
@@ -454,7 +499,10 @@ static void sh_hmac512(const unsigned long *iv, size_t size, const void *key,
   }
   sh512_start(&s, iv, size);
   ds_sha512_update(&s, pad, 128);
-  ds_sha512_update(&s, data, len);
+  st = ds_sha512_update(&s, data, len);
+  if (st != DS_OK) {
+    return st;
+  }
   ds_sha512_final(&s, inner);
   for (i = 0; i < 128; i++) {
     pad[i] = (unsigned char)(k[i] ^ 0x5c);
@@ -463,16 +511,17 @@ static void sh_hmac512(const unsigned long *iv, size_t size, const void *key,
   ds_sha512_update(&s, pad, 128);
   ds_sha512_update(&s, inner, size);
   ds_sha512_final(&s, out);
+  return DS_OK;
 }
 
-void ds_hmac_sha384(const void *key, size_t key_len, const void *data,
-                    size_t len, unsigned char *out) {
-  sh_hmac512(sh_h384, DS_SHA384_SIZE, key, key_len, data, len, out);
+ds_status_t ds_hmac_sha384(const void *key, size_t key_len, const void *data,
+                           size_t len, unsigned char *out) {
+  return sh_hmac512(sh_h384, DS_SHA384_SIZE, key, key_len, data, len, out);
 }
 
-void ds_hmac_sha512(const void *key, size_t key_len, const void *data,
-                    size_t len, unsigned char *out) {
-  sh_hmac512(sh_h512, DS_SHA512_SIZE, key, key_len, data, len, out);
+ds_status_t ds_hmac_sha512(const void *key, size_t key_len, const void *data,
+                           size_t len, unsigned char *out) {
+  return sh_hmac512(sh_h512, DS_SHA512_SIZE, key, key_len, data, len, out);
 }
 
 /* ---- digests behind function pointers */
@@ -507,15 +556,22 @@ const ds_digest_ops_t *ds_digest_sha256(void) { return &sh_ops256; }
 const ds_digest_ops_t *ds_digest_sha384(void) { return &sh_ops384; }
 const ds_digest_ops_t *ds_digest_sha512(void) { return &sh_ops512; }
 
-void ds_digest_hex(const unsigned char *digest, size_t size, char *out) {
+ds_status_t ds_digest_hex(const unsigned char *digest, size_t size, char *out) {
   static const char hex[] = "0123456789abcdef";
   size_t i;
-  if (out == NULL) {
-    return;
+  if (out == NULL || (size != 0 && digest == NULL)) {
+    return DS_ERR_NULL;
+  }
+  if (size > ((size_t)-1 - 1) / 2) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (!DS_OCTETS_FIT(digest, size)) {
+    return DS_ERR_RANGE;
   }
   for (i = 0; i < size; i++) {
     out[2 * i] = hex[digest[i] >> 4];
     out[2 * i + 1] = hex[digest[i] & 15];
   }
   out[2 * size] = '\0';
+  return DS_OK;
 }

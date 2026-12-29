@@ -1,9 +1,10 @@
+#include <dsa/core/platform.h>
 #include <dsa/structures/persistent_hamt.h>
 #include <string.h>
 
 #define PH_BITS 5U
 #define PH_MASK 31U
-#define PH_HBITS (sizeof(size_t) * CHAR_BIT)
+#define PH_HBITS DS_SIZE_BITS
 
 typedef ds_phamt_node_t ph_node_t;
 typedef ds_phamt_leaf_t ph_leaf_t;

@@ -1,3 +1,4 @@
+#include "core/octets.h"
 #include <dsa/algorithms/ed25519.h>
 #include <dsa/algorithms/sha2.h>
 #include <string.h>
@@ -440,6 +441,9 @@ ds_status_t ds_ed25519_public_key(const unsigned char *seed,
   if (seed == NULL || public_key == NULL) {
     return DS_ERR_NULL;
   }
+  if (!DS_OCTETS_FIT(seed, DS_ED25519_SEED_SIZE)) {
+    return DS_ERR_RANGE;
+  }
   ed_expand(seed, az);
   ge_scalarmult_base(&p, az);
   ge_pack(public_key, &p);
@@ -461,6 +465,12 @@ ds_status_t ds_ed25519_sign(const unsigned char *seed,
   ge_t p;
   if (seed == NULL || sig == NULL || (msg == NULL && len > 0)) {
     return DS_ERR_NULL;
+  }
+  if (!DS_OCTETS_FIT(seed, DS_ED25519_SEED_SIZE) ||
+      (public_key != NULL &&
+       !DS_OCTETS_FIT(public_key, DS_ED25519_PUBLIC_SIZE)) ||
+      !DS_OCTETS_FIT(msg, len)) {
+    return DS_ERR_RANGE;
   }
   ed_expand(seed, az);
   if (public_key == NULL) {
@@ -504,6 +514,11 @@ ds_status_t ds_ed25519_verify(const unsigned char *public_key, const void *msg,
   if (public_key == NULL || sig == NULL || (msg == NULL && len > 0)) {
     return DS_ERR_NULL;
   }
+  if (!DS_OCTETS_FIT(public_key, DS_ED25519_PUBLIC_SIZE) ||
+      !DS_OCTETS_FIT(sig, DS_ED25519_SIGNATURE_SIZE) ||
+      !DS_OCTETS_FIT(msg, len)) {
+    return DS_ERR_RANGE;
+  }
   if (!sc_below_order(sig + 32) || ge_unpack_neg(&a, public_key) != 0 ||
       ge_unpack_neg(&q, sig) != 0) { /* R must decode as well */
     return DS_NOT_FOUND;
@@ -537,6 +552,10 @@ ds_status_t ds_x25519(const unsigned char *scalar, const unsigned char *point,
   int i;
   if (scalar == NULL || point == NULL || out == NULL) {
     return DS_ERR_NULL;
+  }
+  if (!DS_OCTETS_FIT(scalar, DS_X25519_SIZE) ||
+      !DS_OCTETS_FIT(point, DS_X25519_SIZE)) {
+    return DS_ERR_RANGE;
   }
   memcpy(z, scalar, 32);
   z[31] = (unsigned char)((z[31] & 127) | 64);

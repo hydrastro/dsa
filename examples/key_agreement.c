@@ -64,12 +64,15 @@ int main(void) {
          memcmp(s1, expect, 32) == 0 ? "yes" : "NO");
   ok &= memcmp(s1, s2, 32) == 0 && memcmp(s1, expect, 32) == 0;
   /* a session key from the secret, authenticating a message */
-  ds_sha256(s1, 32, session);
-  ds_hmac_sha256(session, sizeof(session), statement, strlen(statement), mac);
+  if (ds_sha256(s1, 32, session) != DS_OK ||
+      ds_hmac_sha256(session, sizeof(session), statement, strlen(statement),
+                     mac) != DS_OK) {
+    return EXIT_FAILURE;
+  }
   show("message tag", mac, sizeof(mac));
   /* Alice's signing key (a separate key pair) and her signature */
-  ds_sha256("Alice's signing seed", 20, seed);
-  if (ds_ed25519_public_key(seed, sign_pub) != DS_OK ||
+  if (ds_sha256("Alice's signing seed", 20, seed) != DS_OK ||
+      ds_ed25519_public_key(seed, sign_pub) != DS_OK ||
       ds_ed25519_sign(seed, sign_pub, statement, strlen(statement), sig) !=
           DS_OK) {
     return EXIT_FAILURE;

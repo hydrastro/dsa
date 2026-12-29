@@ -1,3 +1,4 @@
+#include "core/coordinates.h"
 #include <dsa/structures/grid_file.h>
 #include <math.h>
 #include <stdlib.h>
@@ -115,7 +116,7 @@ static size_t gf_find(const double *items, const size_t *vals, size_t count,
   size_t i;
   for (i = 0; i < count; i++) {
     if (vals[i] == value &&
-        memcmp(items + i * width, item, width * sizeof(double)) == 0) {
+        ds_coordinates_equal(items + i * width, item, width)) {
       return i;
     }
   }
@@ -989,8 +990,7 @@ ds_status_t ds_grid_file_find(const ds_grid_file_t *g, const double *point,
   }
   b = gf_locate(g, point);
   for (i = 0; i < g->count[b]; i++) {
-    if (memcmp(g->items[b] + i * g->width, point, g->dim * sizeof(double)) ==
-        0) {
+    if (ds_coordinates_equal(g->items[b] + i * g->width, point, g->dim)) {
       if (out_value != NULL) {
         *out_value = g->values[b][i];
       }

@@ -1,3 +1,4 @@
+#include "core/array_span.h"
 #include <dsa/algorithms/sort_classic.h>
 #include <string.h>
 
@@ -14,6 +15,10 @@ void ds_bubble_sort(void *base, size_t count, size_t elem_size,
   size_t end = count;
   size_t last;
   size_t i;
+  if (count < 2 || base == NULL || compare == NULL ||
+      !ds_span_fits(count, elem_size)) {
+    return;
+  }
   while (end > 1) {
     last = 0;
     for (i = 1; i < end; i++) {
@@ -32,6 +37,10 @@ void ds_cocktail_sort(void *base, size_t count, size_t elem_size,
   size_t hi = count;
   size_t i;
   size_t last;
+  if (count < 2 || base == NULL || compare == NULL ||
+      !ds_span_fits(count, elem_size)) {
+    return;
+  }
   while (hi > lo + 1) {
     last = lo;
     for (i = lo + 1; i < hi; i++) {
@@ -57,6 +66,10 @@ void ds_selection_sort(void *base, size_t count, size_t elem_size,
   size_t i;
   size_t j;
   size_t best;
+  if (count < 2 || base == NULL || compare == NULL ||
+      !ds_span_fits(count, elem_size)) {
+    return;
+  }
   for (i = 0; i + 1 < count; i++) {
     best = i;
     for (j = i + 1; j < count; j++) {
@@ -73,6 +86,10 @@ void ds_selection_sort(void *base, size_t count, size_t elem_size,
 void ds_gnome_sort(void *base, size_t count, size_t elem_size,
                    ds_compare_func_t compare, void *user) {
   size_t i = 1;
+  if (count < 2 || base == NULL || compare == NULL ||
+      !ds_span_fits(count, elem_size)) {
+    return;
+  }
   while (i < count) {
     if (i == 0 || !LESS(base, i, i - 1, elem_size, compare, user)) {
       i++;
@@ -89,6 +106,10 @@ void ds_binary_insertion_sort(void *base, size_t count, size_t elem_size,
   size_t lo;
   size_t hi;
   size_t mid;
+  if (count < 2 || base == NULL || compare == NULL ||
+      !ds_span_fits(count, elem_size)) {
+    return;
+  }
   for (i = 1; i < count; i++) {
     lo = 0;
     hi = i;
@@ -111,8 +132,12 @@ void ds_comb_sort(void *base, size_t count, size_t elem_size,
   size_t gap = count;
   size_t i;
   int swapped = 1;
+  if (count < 2 || base == NULL || compare == NULL ||
+      !ds_span_fits(count, elem_size)) {
+    return;
+  }
   while (gap > 1 || swapped) {
-    gap = gap * 10 / 13;
+    gap = gap / 13 * 10 + (gap % 13) * 10 / 13;
     if (gap == 9 || gap == 10) {
       gap = 11; /* "comb sort 11" avoids a bad gap sequence */
     }
@@ -134,12 +159,16 @@ void ds_odd_even_sort(void *base, size_t count, size_t elem_size,
   int sorted = 0;
   size_t i;
   size_t phase;
+  if (count < 2 || base == NULL || compare == NULL ||
+      !ds_span_fits(count, elem_size)) {
+    return;
+  }
   while (!sorted) {
     sorted = 1;
     for (phase = 1; phase <= 2; phase++) {
-      for (i = phase; i < count; i += 2) {
-        if (LESS(base, i, i - 1, elem_size, compare, user)) {
-          swap_at(base, i, i - 1, elem_size);
+      for (i = phase - 1; i < count - 1; i += 2) {
+        if (LESS(base, i + 1, i, elem_size, compare, user)) {
+          swap_at(base, i + 1, i, elem_size);
           sorted = 0;
         }
       }
@@ -149,13 +178,15 @@ void ds_odd_even_sort(void *base, size_t count, size_t elem_size,
 
 size_t ds_cycle_sort(void *base, size_t count, size_t elem_size,
                      ds_compare_func_t compare, void *user) {
-  size_t writes = 0;
+  size_t swaps = 0;
   size_t start;
   size_t pos;
   size_t i;
-  /* The element in hand sits at `start`; each swap writes it to its final
-   * position and picks up the element that was there, so every element is
-   * written at most once. */
+  if (count < 2 || base == NULL || compare == NULL ||
+      !ds_span_fits(count, elem_size)) {
+    return 0;
+  }
+  /* Each swap places one element and holds the displaced one at start. */
   for (start = 0; start + 1 < count; start++) {
     for (;;) {
       pos = start;
@@ -172,10 +203,10 @@ size_t ds_cycle_sort(void *base, size_t count, size_t elem_size,
         pos++; /* skip equal elements already in place */
       }
       swap_at(base, start, pos, elem_size);
-      writes++;
+      swaps++;
     }
   }
-  return writes;
+  return swaps;
 }
 
 void ds_pancake_sort(void *base, size_t count, size_t elem_size,
@@ -183,6 +214,10 @@ void ds_pancake_sort(void *base, size_t count, size_t elem_size,
   size_t size;
   size_t i;
   size_t best;
+  if (count < 2 || base == NULL || compare == NULL ||
+      !ds_span_fits(count, elem_size)) {
+    return;
+  }
   for (size = count; size > 1; size--) {
     best = 0;
     for (i = 1; i < size; i++) {
@@ -239,6 +274,10 @@ static void bitonic_rec(void *b, size_t lo, size_t n, int up, size_t es,
 
 void ds_bitonic_sort(void *base, size_t count, size_t elem_size,
                      ds_compare_func_t compare, void *user) {
+  if (count < 2 || base == NULL || compare == NULL ||
+      !ds_span_fits(count, elem_size)) {
+    return;
+  }
   bitonic_rec(base, 0, count, 1, elem_size, compare, user);
 }
 
@@ -258,29 +297,40 @@ static void stooge_rec(void *b, size_t lo, size_t hi, size_t es,
 
 void ds_stooge_sort(void *base, size_t count, size_t elem_size,
                     ds_compare_func_t compare, void *user) {
-  if (count > 1) {
-    stooge_rec(base, 0, count - 1, elem_size, compare, user);
+  if (count < 2 || base == NULL || compare == NULL ||
+      !ds_span_fits(count, elem_size)) {
+    return;
   }
+  stooge_rec(base, 0, count - 1, elem_size, compare, user);
 }
 
-void ds_counting_sort_keyed(const void *base, size_t count, size_t elem_size,
-                            ds_index_key_func_t key, void *user,
-                            size_t key_range, size_t *counts, void *out) {
+ds_status_t ds_counting_sort_keyed(const void *base, size_t count,
+                                   size_t elem_size, ds_index_key_func_t key,
+                                   void *user, size_t key_range,
+                                   size_t *counts, void *out) {
   size_t i;
   size_t sum = 0;
   size_t c;
   size_t k;
   if (base == NULL || key == NULL || counts == NULL || out == NULL) {
-    return;
+    return DS_ERR_NULL;
+  }
+  if (elem_size == 0) {
+    return DS_ERR_INVALID;
+  }
+  if (!ds_span_fits(count, elem_size) ||
+      !ds_span_fits(key_range, sizeof(size_t))) {
+    return DS_ERR_OVERFLOW;
   }
   for (i = 0; i < key_range; i++) {
     counts[i] = 0;
   }
   for (i = 0; i < count; i++) {
     k = key(CAT(base, i, elem_size), user);
-    if (k < key_range) {
-      counts[k]++;
+    if (k >= key_range) {
+      return DS_ERR_RANGE;
     }
+    counts[k]++;
   }
   for (i = 0; i < key_range; i++) {
     c = counts[i];
@@ -289,9 +339,7 @@ void ds_counting_sort_keyed(const void *base, size_t count, size_t elem_size,
   }
   for (i = 0; i < count; i++) {
     k = key(CAT(base, i, elem_size), user);
-    if (k < key_range) {
-      memcpy(AT(out, counts[k]++, elem_size), CAT(base, i, elem_size),
-             elem_size);
-    }
+    memcpy(AT(out, counts[k]++, elem_size), CAT(base, i, elem_size), elem_size);
   }
+  return DS_OK;
 }

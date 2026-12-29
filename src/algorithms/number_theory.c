@@ -1,9 +1,10 @@
+#include <dsa/core/platform.h>
 #include <dsa/algorithms/number_theory.h>
 #include <dsa/algorithms/numeric.h>
 #include <limits.h>
 
 #define NT_MAX ((unsigned long)-1)
-#define NT_BITS ((unsigned int)(CHAR_BIT * sizeof(unsigned long)))
+#define NT_BITS DS_ULONG_BITS
 
 static int nt_mul(unsigned long a, unsigned long b, unsigned long *out) {
   if (a != 0 && b > NT_MAX / a) {
@@ -116,11 +117,11 @@ unsigned long ds_fibonacci_mod(unsigned long n, unsigned long m) {
   unsigned long b = 1 % (m == 0 ? 1 : m);
   unsigned long c;
   unsigned long d;
-  int bit;
+  unsigned int bit;
   if (m <= 1) {
     return 0;
   }
-  for (bit = (int)NT_BITS - 1; bit >= 0; bit--) {
+  for (bit = NT_BITS; bit-- > 0;) {
     c = ds_mulmod(a, nt_submod(nt_addmod(b, b, m), a, m), m);
     d = nt_addmod(ds_mulmod(a, a, m), ds_mulmod(b, b, m), m);
     if ((n >> bit) & 1UL) {

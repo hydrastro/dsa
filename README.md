@@ -22,8 +22,13 @@ The default flags target GCC in C89 mode. Unicode input data is bundled.
 
 The full library targets machines with eight-bit bytes. On machines with
 wider bytes, check the [byte and octet contracts](docs/contracts.md#native-bytes-and-octets)
-for the modules you use. If you only need packed arrays, bitvectors
-or succinct trees, [`make succinct`](docs/building.md#building-just-the-succinct-structures)
+for the modules you use. For instance, a byte in memory can hold 16 bits
+while a file format still expects eight. The
+[symbol sort example](examples/symbol_sort.c) shows how to order keys
+containing zero and values above 255.
+
+If you only need packed arrays, bitvectors or succinct trees,
+[`make succinct`](docs/building.md#building-just-the-succinct-structures)
 builds a smaller static library without the file formats.
 
 If your target has no system heap, [`make embedded`](docs/building.md#building-without-a-system-heap)

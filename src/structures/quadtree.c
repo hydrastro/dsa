@@ -1,3 +1,4 @@
+#include "core/coordinates.h"
 #include <dsa/structures/quadtree.h>
 #include <math.h>
 #include <string.h>
@@ -343,7 +344,7 @@ ds_status_t ds_regtree_remove(ds_regtree_t *t, const double *point,
   }
   for (q = t->head[v]; q != QT_NONE; prev = q, q = t->pnext[q]) {
     if (t->value[q] == value &&
-        memcmp(rt_pt(t, q), point, t->dim * sizeof(double)) == 0) {
+        ds_coordinates_equal(rt_pt(t, q), point, t->dim)) {
       break;
     }
   }

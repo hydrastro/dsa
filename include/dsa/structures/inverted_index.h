@@ -83,6 +83,7 @@
  */
 
 #include <dsa/core/context.h>
+#include <dsa/core/platform.h>
 #include <dsa/core/status.h>
 #include <dsa/structures/pq_iface.h>
 #include <stdbool.h>
@@ -111,8 +112,8 @@ typedef bool (*ds_invidx_tokenizer_fn)(const char *text, size_t length,
                                        size_t *cursor, size_t *start,
                                        size_t *token_length, void *user);
 
-/* An integer codec over bit streams (bits are filled from the least
- * significant bit of each byte up). put writes v at bit *pos of a buffer
+/* An integer codec over octets. Each unsigned char holds eight bits,
+ * least significant bit first. put writes v at bit *pos of a buffer
  * that is zero from *pos on and has room for bits(v) more bits, advancing
  * *pos; get reads one value back. Values are below SIZE_MAX. */
 typedef struct ds_invidx_codec {
@@ -126,7 +127,7 @@ typedef struct ds_invidx_codec {
 const ds_invidx_codec_t *ds_invidx_codec_vbyte(void);
 const ds_invidx_codec_t *ds_invidx_codec_gamma(void);
 const ds_invidx_codec_t *ds_invidx_codec_delta(void);
-/* k from 0 to 31 (NULL otherwise) */
+/* k from 0 to 31, strictly less than DS_SIZE_BITS (NULL otherwise). */
 const ds_invidx_codec_t *ds_invidx_codec_rice(unsigned k);
 
 /*
@@ -239,7 +240,7 @@ typedef struct ds_inverted_index {
   size_t fwd_used;
   size_t fwd_capacity;
   size_t total_tokens;
-  /* deletion marks, by position in addition order (bits) */
+  /* Native bitmap of deletion marks in addition order. */
   unsigned char *deleted;
   size_t deleted_capacity; /* bytes */
   size_t deleted_count;

@@ -8,7 +8,10 @@
  * `base` points at the first element, `count` is the number of elements and
  * `elem_size` their size in bytes. Comparators follow the qsort convention
  * (negative, zero, positive) and receive a `user` pointer, so no globals are
- * needed.
+ * needed. Element arrays must fit in size_t bytes. A scratch array
+ * visited by a callback must have the same alignment as the input and
+ * must not overlap it. Keys and comparisons must be consistent across
+ * calls, including when an element has moved.
  */
 
 #include <stdbool.h>
@@ -34,6 +37,7 @@ int ds_compare_int(const void *a, const void *b, void *user);
 int ds_compare_long(const void *a, const void *b, void *user);
 int ds_compare_ulong(const void *a, const void *b, void *user);
 int ds_compare_size(const void *a, const void *b, void *user);
+/* NaNs compare equal to one another and after all other values. */
 int ds_compare_double(const void *a, const void *b, void *user);
 int ds_compare_cstr(const void *a, const void *b, void *user);
 

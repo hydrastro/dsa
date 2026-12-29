@@ -1,3 +1,4 @@
+#include "core/array_span.h"
 #include <dsa/structures/weak_heap.h>
 #include <string.h>
 
@@ -15,15 +16,15 @@ static unsigned char *wh_at(const wh_view_t *v, size_t i) {
 }
 
 static unsigned int wh_bit(const wh_view_t *v, size_t i) {
-  return (unsigned int)(v->r[i >> 3] >> (i & 7)) & 1U;
+  return (unsigned int)(v->r[i / CHAR_BIT] >> (i % CHAR_BIT)) & 1U;
 }
 
 static void wh_flip(const wh_view_t *v, size_t i) {
-  v->r[i >> 3] = (unsigned char)(v->r[i >> 3] ^ (1U << (i & 7)));
+  v->r[i / CHAR_BIT] ^= (unsigned char)(1U << (i % CHAR_BIT));
 }
 
 static void wh_clear_bit(const wh_view_t *v, size_t i) {
-  v->r[i >> 3] = (unsigned char)(v->r[i >> 3] & ~(1U << (i & 7)));
+  v->r[i / CHAR_BIT] &= (unsigned char)~(1U << (i % CHAR_BIT));
 }
 
 static void wh_swap(const wh_view_t *v, size_t i, size_t j) {
@@ -77,7 +78,7 @@ static void wh_sift_down(const wh_view_t *v, size_t n) {
     return;
   }
   x = 1;
-  while (2 * x + wh_bit(v, x) < n) {
+  while (x <= (n - 1) / 2 && 2 * x + wh_bit(v, x) < n) {
     x = 2 * x + wh_bit(v, x);
   }
   while (x > 0) {
@@ -90,7 +91,11 @@ static void wh_sift_down(const wh_view_t *v, size_t n) {
 static void wh_sift_up(const wh_view_t *v, size_t n) {
   size_t j = n;
   size_t i;
-  wh_clear_bit(v, n);
+  if (n % CHAR_BIT == 0) {
+    v->r[n / CHAR_BIT] = 0;
+  } else {
+    wh_clear_bit(v, n);
+  }
   if ((n & 1U) == 0 && n > 0) {
     wh_clear_bit(v, n >> 1);
   }
@@ -135,7 +140,7 @@ ds_status_t ds_weak_heap_init_buffer(ds_weak_heap_t *heap, size_t elem_size,
     return DS_ERR_NULL;
   }
   heap->bits = bits_buffer;
-  heap->bits_capacity = DS_WEAK_HEAP_BITS_SIZE(capacity) * 8;
+  heap->bits_capacity = capacity;
   heap->compare = compare;
   heap->user = user;
   heap->context = NULL;
@@ -184,8 +189,11 @@ static ds_status_t wh_reserve_bits(ds_weak_heap_t *heap, size_t count) {
 ds_status_t ds_weak_heap_push(ds_weak_heap_t *heap, const void *elem) {
   ds_status_t status;
   wh_view_t v;
-  if (elem == NULL) {
+  if (heap == NULL || elem == NULL) {
     return DS_ERR_NULL;
+  }
+  if (heap->items.size == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
   }
   status = wh_reserve_bits(heap, heap->items.size + 1);
   if (status != DS_OK) {
@@ -228,8 +236,11 @@ ds_status_t ds_weak_heap_assign(ds_weak_heap_t *heap, const void *elems,
                                 size_t count) {
   ds_status_t status;
   wh_view_t v;
-  if (elems == NULL && count > 0) {
+  if (heap == NULL || (elems == NULL && count > 0)) {
     return DS_ERR_NULL;
+  }
+  if (!ds_span_fits(count, heap->items.elem_size)) {
+    return DS_ERR_OVERFLOW;
   }
   status = wh_reserve_bits(heap, count);
   if (status != DS_OK) {
@@ -265,6 +276,12 @@ ds_status_t ds_weak_heap_sort(void *base, size_t count, size_t elem_size,
   size_t n;
   if (compare == NULL || (base == NULL && count > 0)) {
     return DS_ERR_NULL;
+  }
+  if (elem_size == 0) {
+    return DS_ERR_INVALID;
+  }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
   }
   if (count < 2) {
     return DS_OK;

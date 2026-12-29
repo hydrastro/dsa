@@ -1,3 +1,4 @@
+#include "core/array_span.h"
 #include <dsa/algorithms/elem.h>
 #include <string.h>
 
@@ -20,6 +21,9 @@ void ds_elem_reverse(void *base, size_t count, size_t elem_size) {
   unsigned char *p = (unsigned char *)base;
   size_t i = 0;
   size_t j = count;
+  if (p == NULL || !ds_span_fits(count, elem_size)) {
+    return;
+  }
   while (i + 1 < j) {
     j--;
     ds_elem_swap(p + i * elem_size, p + j * elem_size, elem_size);
@@ -30,7 +34,8 @@ void ds_elem_reverse(void *base, size_t count, size_t elem_size) {
 void ds_elem_rotate(void *base, size_t first, size_t middle, size_t last,
                     size_t elem_size) {
   unsigned char *p = (unsigned char *)base;
-  if (first >= middle || middle >= last) {
+  if (p == NULL || first >= middle || middle >= last ||
+      !ds_span_fits(last, elem_size)) {
     return;
   }
   ds_elem_reverse(p + first * elem_size, middle - first, elem_size);
@@ -70,7 +75,14 @@ int ds_compare_double(const void *a, const void *b, void *user) {
   double x = *(const double *)a;
   double y = *(const double *)b;
   (void)user;
-  return (x > y) - (x < y);
+  /* NaNs form a single equivalence class after all ordered values. */
+  if (x < y) {
+    return -1;
+  }
+  if (x > y) {
+    return 1;
+  }
+  return (y <= y) - (x <= x);
 }
 
 int ds_compare_cstr(const void *a, const void *b, void *user) {

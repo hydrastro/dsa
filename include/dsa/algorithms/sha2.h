@@ -7,6 +7,12 @@
  * SHA-512 are kept as pairs of 32-bit halves, so no 64-bit integer type
  * is needed.
  *
+ * Messages, keys and digests use one octet per unsigned char. Input
+ * functions return DS_ERR_RANGE for values above 255 and DS_ERR_NULL
+ * for a missing nonempty input or required output. A failed update
+ * leaves the state unchanged. Check every update before finalizing.
+ * The void callbacks in ds_digest_ops_t require validated octets.
+ *
  * Each digest streams: init, update any number of times, then final,
  * which leaves the state to be initialised again. The one-shot functions
  * hash a single buffer.
@@ -19,6 +25,7 @@
  * plugs in the same way.
  */
 
+#include <dsa/core/status.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -40,11 +47,11 @@ typedef struct ds_sha256 {
 } ds_sha256_t;
 
 void ds_sha256_init(ds_sha256_t *s);
-void ds_sha256_update(ds_sha256_t *s, const void *data, size_t len);
+ds_status_t ds_sha256_update(ds_sha256_t *s, const void *data, size_t len);
 void ds_sha256_final(ds_sha256_t *s, unsigned char *out);
-void ds_sha256(const void *data, size_t len, unsigned char *out);
-void ds_hmac_sha256(const void *key, size_t key_len, const void *data,
-                    size_t len, unsigned char *out);
+ds_status_t ds_sha256(const void *data, size_t len, unsigned char *out);
+ds_status_t ds_hmac_sha256(const void *key, size_t key_len, const void *data,
+                           size_t len, unsigned char *out);
 
 /* SHA-384 is SHA-512 with other initial values, cut to 48 bytes */
 typedef struct ds_sha512 {
@@ -58,15 +65,15 @@ typedef struct ds_sha512 {
 
 void ds_sha384_init(ds_sha512_t *s);
 void ds_sha512_init(ds_sha512_t *s);
-void ds_sha512_update(ds_sha512_t *s, const void *data, size_t len);
+ds_status_t ds_sha512_update(ds_sha512_t *s, const void *data, size_t len);
 /* writes s->size bytes */
 void ds_sha512_final(ds_sha512_t *s, unsigned char *out);
-void ds_sha384(const void *data, size_t len, unsigned char *out);
-void ds_sha512(const void *data, size_t len, unsigned char *out);
-void ds_hmac_sha384(const void *key, size_t key_len, const void *data,
-                    size_t len, unsigned char *out);
-void ds_hmac_sha512(const void *key, size_t key_len, const void *data,
-                    size_t len, unsigned char *out);
+ds_status_t ds_sha384(const void *data, size_t len, unsigned char *out);
+ds_status_t ds_sha512(const void *data, size_t len, unsigned char *out);
+ds_status_t ds_hmac_sha384(const void *key, size_t key_len, const void *data,
+                           size_t len, unsigned char *out);
+ds_status_t ds_hmac_sha512(const void *key, size_t key_len, const void *data,
+                           size_t len, unsigned char *out);
 
 typedef struct ds_digest_ops {
   const char *name;  /* "SHA-256", "SHA-384", "SHA-512" */
@@ -83,7 +90,7 @@ const ds_digest_ops_t *ds_digest_sha384(void);
 const ds_digest_ops_t *ds_digest_sha512(void);
 
 /* the digest as 2 * size lowercase hexadecimal digits and a NUL */
-void ds_digest_hex(const unsigned char *digest, size_t size, char *out);
+ds_status_t ds_digest_hex(const unsigned char *digest, size_t size, char *out);
 
 #ifdef __cplusplus
 }

@@ -27,8 +27,12 @@ static unsigned long dy_hash(const void *key, void *user) {
 }
 
 static bool dy_equal(const void *a, const void *b, void *user) {
+  size_t left;
+  size_t right;
   (void)user;
-  return memcmp(a, b, sizeof(size_t)) == 0;
+  memcpy(&left, a, sizeof(left));
+  memcpy(&right, b, sizeof(right));
+  return left == right;
 }
 
 /* ---- the link-cut tree over vertices and edge nodes ---- */

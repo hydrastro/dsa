@@ -7,6 +7,9 @@
  * 64-bit integer type: field elements are 32 limbs of 8 bits in unsigned
  * long, so every product and sum fits in 32 bits.
  *
+ * Every byte in the interface is an octet in one unsigned char slot.
+ * An input element above 255 returns DS_ERR_RANGE before processing.
+ *
  * Keys: the private key is a 32-byte seed (random bytes from the caller's
  * source); ds_ed25519_public_key derives the 32-byte public key. Signing
  * is deterministic (RFC 8032), so it needs no randomness.

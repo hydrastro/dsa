@@ -1,20 +1,9 @@
+#include "core/array_span.h"
+#include <dsa/core/checked.h>
 #include <dsa/algorithms/kway_merge.h>
 #include <string.h>
 
-typedef union km_align {
-  long l;
-  double d;
-  void *p;
-  long double ld;
-} km_align_t;
-
-#define KM_ALIGN (sizeof(km_align_t))
 #define KM_SIZE_MAX ((size_t)-1)
-
-static size_t km_round(size_t n) {
-  size_t r = n % KM_ALIGN;
-  return r == 0 ? n : n + (KM_ALIGN - r);
-}
 
 /* Layout: tree (2k size_t) | values (k * es) | alive (k bytes). */
 static int km_layout(size_t k, size_t es, size_t *out_values,
@@ -22,17 +11,14 @@ static int km_layout(size_t k, size_t es, size_t *out_values,
   size_t tree;
   size_t values;
   size_t n = k == 0 ? 1 : k;
-  if (n > KM_SIZE_MAX / 2 / sizeof(size_t) || n > (KM_SIZE_MAX - 64) / es) {
-    return 0;
-  }
-  tree = km_round(2 * n * sizeof(size_t));
-  values = km_round(n * es);
-  if (tree > KM_SIZE_MAX - values || tree + values > KM_SIZE_MAX - n) {
+  if (!ds_size_mul(n, 2 * sizeof(size_t), &tree) ||
+      !ds_size_align(tree, DS_MAX_ALIGN, &tree) ||
+      !ds_size_mul(n, es, &values) ||
+      !ds_size_add(tree, values, out_alive) ||
+      !ds_size_add(*out_alive, n, out_total)) {
     return 0;
   }
   *out_values = tree;
-  *out_alive = tree + values;
-  *out_total = tree + values + n;
   return 1;
 }
 
@@ -133,15 +119,20 @@ void ds_tournament_destroy(ds_tournament_t *t) {
 }
 
 void *ds_tournament_slot(ds_tournament_t *t, size_t player) {
+  if (t == NULL || player >= t->config.players) {
+    return NULL;
+  }
   return t->values + player * t->config.elem_size;
 }
 
 void ds_tournament_set_alive(ds_tournament_t *t, size_t player, bool alive) {
-  t->alive[player] = (unsigned char)(alive ? 1 : 0);
+  if (t != NULL && player < t->config.players) {
+    t->alive[player] = (unsigned char)(alive ? 1 : 0);
+  }
 }
 
 bool ds_tournament_is_alive(const ds_tournament_t *t, size_t player) {
-  return t->alive[player] != 0;
+  return t != NULL && player < t->config.players && t->alive[player] != 0;
 }
 
 /* True when player a beats player b. */
@@ -212,6 +203,9 @@ void ds_tournament_replay(ds_tournament_t *t, size_t player) {
   size_t tmp;
   size_t l;
   size_t r;
+  if (player >= k) {
+    return;
+  }
   if (k <= 1) {
     t->tree[0] = 0;
     return;
@@ -311,6 +305,10 @@ static ds_status_t km_run(ds_tournament_t *t, ds_merge_policy_t policy,
       if (w == DS_TOURNAMENT_NONE) {
         break;
       }
+      if (count == KM_SIZE_MAX) {
+        st = DS_ERR_OVERFLOW;
+        break;
+      }
       st = emit(t->values + w * es, w, user);
       if (st != DS_OK) {
         break;
@@ -335,6 +333,10 @@ static ds_status_t km_run(ds_tournament_t *t, ds_merge_policy_t policy,
     }
     while (n > 0) {
       w = order[0];
+      if (count == KM_SIZE_MAX) {
+        st = DS_ERR_OVERFLOW;
+        break;
+      }
       st = emit(t->values + w * es, w, user);
       if (st != DS_OK) {
         break;
@@ -367,6 +369,10 @@ static ds_status_t km_run(ds_tournament_t *t, ds_merge_policy_t policy,
     first = 0;
     while (first < n) {
       w = order[first];
+      if (count == KM_SIZE_MAX) {
+        st = DS_ERR_OVERFLOW;
+        break;
+      }
       st = emit(t->values + w * es, w, user);
       if (st != DS_OK) {
         break;
@@ -397,6 +403,10 @@ static ds_status_t km_run(ds_tournament_t *t, ds_merge_policy_t policy,
         }
       }
       if (w == DS_TOURNAMENT_NONE) {
+        break;
+      }
+      if (count == KM_SIZE_MAX) {
+        st = DS_ERR_OVERFLOW;
         break;
       }
       st = emit(t->values + w * es, w, user);
@@ -491,6 +501,28 @@ static ds_status_t km_arrays_emit(const void *elem, size_t source,
   return DS_OK;
 }
 
+static ds_status_t km_check_arrays(const void *const *arrays,
+                                   const size_t *counts, size_t runs,
+                                   size_t es, const void *out) {
+  size_t i;
+  size_t total = 0;
+  size_t limit = KM_SIZE_MAX / es;
+  if (!ds_span_fits(runs, sizeof(*arrays)) ||
+      !ds_span_fits(runs, sizeof(*counts))) {
+    return DS_ERR_OVERFLOW;
+  }
+  for (i = 0; i < runs; i++) {
+    if (counts[i] > limit - total) {
+      return DS_ERR_OVERFLOW;
+    }
+    if (counts[i] != 0 && arrays[i] == NULL) {
+      return DS_ERR_NULL;
+    }
+    total += counts[i];
+  }
+  return total != 0 && out == NULL ? DS_ERR_NULL : DS_OK;
+}
+
 ds_status_t ds_kway_merge_arrays(const void *const *arrays,
                                  const size_t *counts, size_t ways,
                                  size_t elem_size, ds_compare_func_t compare,
@@ -498,8 +530,6 @@ ds_status_t ds_kway_merge_arrays(const void *const *arrays,
                                  void *out, ds_context_t *context) {
   km_arrays_t s;
   ds_kway_merge_config_t cfg;
-  size_t i;
-  size_t total = 0;
   ds_status_t st;
   if (compare == NULL || (ways > 0 && (arrays == NULL || counts == NULL))) {
     return DS_ERR_NULL;
@@ -507,17 +537,18 @@ ds_status_t ds_kway_merge_arrays(const void *const *arrays,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
-  for (i = 0; i < ways; i++) {
-    if (counts[i] > 0 && arrays[i] == NULL) {
-      return DS_ERR_NULL;
-    }
-    total += counts[i];
-  }
-  if (total > 0 && out == NULL) {
-    return DS_ERR_NULL;
+  if (policy < DS_MERGE_LOSER_TREE || policy > DS_MERGE_LINEAR) {
+    return DS_ERR_INVALID;
   }
   if (ways == 0) {
     return DS_OK;
+  }
+  if (ds_tournament_buffer_size(ways, elem_size) == 0) {
+    return DS_ERR_OVERFLOW;
+  }
+  st = km_check_arrays(arrays, counts, ways, elem_size, out);
+  if (st != DS_OK) {
+    return st;
   }
   s.pos = (size_t *)ds_context_calloc(context, ways, sizeof(size_t));
   if (s.pos == NULL) {
@@ -592,7 +623,7 @@ ds_status_t ds_optimal_merge_plan(const size_t *lengths, size_t runs,
                                   ds_context_t *context) {
   km_run_entry_t *heap;
   km_run_entry_t top;
-  size_t dummies;
+  size_t take;
   size_t n;
   size_t i;
   size_t j;
@@ -611,7 +642,8 @@ ds_status_t ds_optimal_merge_plan(const size_t *lengths, size_t runs,
   if (runs == 0) {
     return DS_OK;
   }
-  if (runs > KM_SIZE_MAX / 2 - ways) {
+  if (!ds_span_fits(runs, 2 * sizeof(size_t)) ||
+      !ds_span_fits(runs, sizeof(*heap))) {
     return DS_ERR_OVERFLOW;
   }
   for (i = 0; i < 2 * runs; i++) {
@@ -620,18 +652,13 @@ ds_status_t ds_optimal_merge_plan(const size_t *lengths, size_t runs,
   if (runs == 1) {
     return DS_OK;
   }
-  dummies = (ways - 1 - (runs - 1) % (ways - 1)) % (ways - 1);
-  heap = (km_run_entry_t *)ds_context_alloc(
-      context, (runs + dummies) * sizeof(km_run_entry_t));
+  /* The first merge absorbs the implicit zero-length dummy runs. */
+  take = 2 + (runs - 2) % (ways - 1);
+  heap = (km_run_entry_t *)ds_context_alloc_array(context, runs, sizeof(*heap));
   if (heap == NULL) {
     return DS_ERR_ALLOC;
   }
   n = 0;
-  for (i = 0; i < dummies; i++) {
-    heap[n].length = 0;
-    heap[n].id = DS_TOURNAMENT_NONE; /* dummy, never reported */
-    n++;
-  }
   for (i = 0; i < runs; i++) {
     heap[n].length = lengths[i];
     heap[n].id = i;
@@ -642,7 +669,7 @@ ds_status_t ds_optimal_merge_plan(const size_t *lengths, size_t runs,
   }
   while (n > 1) {
     sum = 0;
-    for (j = 0; j < ways && n > 0; j++) {
+    for (j = 0; j < take; j++) {
       top = heap[0];
       heap[0] = heap[--n];
       km_run_sift_down(heap, n, 0);
@@ -651,10 +678,9 @@ ds_status_t ds_optimal_merge_plan(const size_t *lengths, size_t runs,
         return DS_ERR_OVERFLOW;
       }
       sum += top.length;
-      if (top.id != DS_TOURNAMENT_NONE) {
-        out_parent[top.id] = runs + merges;
-      }
+      out_parent[top.id] = runs + merges;
     }
+    take = ways;
     cost += (double)sum;
     heap[n].length = sum;
     heap[n].id = runs + merges;
@@ -668,23 +694,85 @@ ds_status_t ds_optimal_merge_plan(const size_t *lengths, size_t runs,
   return DS_OK;
 }
 
+/* An optimal merge may group nonadjacent runs. Carry the original
+ * source through intermediate merges so ties retain their input order.
+ * Only the final merge copies element payloads. */
+typedef struct km_ref {
+  const void *value;
+  size_t source;
+} km_ref_t;
+
+typedef struct km_run {
+  size_t first;
+  size_t next;
+  size_t length;
+  size_t pos;
+  km_ref_t *items;
+} km_run_t;
+
+typedef struct km_plan {
+  const void *const *arrays;
+  size_t *inputs;
+  km_run_t *runs;
+  size_t es;
+  ds_compare_func_t compare;
+  void *user;
+  km_ref_t *refs;
+  unsigned char *out;
+} km_plan_t;
+
+static int km_ref_compare(const void *a, const void *b, void *user) {
+  const km_plan_t *p = (const km_plan_t *)user;
+  const km_ref_t *x = (const km_ref_t *)a;
+  const km_ref_t *y = (const km_ref_t *)b;
+  int c = p->compare(x->value, y->value, p->user);
+  return c != 0 ? c : (x->source > y->source) - (x->source < y->source);
+}
+
+static ds_status_t km_ref_next(size_t input, void *out, void *user) {
+  km_plan_t *p = (km_plan_t *)user;
+  size_t id = p->inputs[input];
+  km_run_t *r = &p->runs[id];
+  km_ref_t *ref = (km_ref_t *)out;
+  if (r->pos == r->length) {
+    return DS_NOT_FOUND;
+  }
+  if (r->items != NULL) {
+    *ref = r->items[r->pos];
+  } else {
+    ref->source = id;
+    ref->value = (const unsigned char *)p->arrays[id] + r->pos * p->es;
+  }
+  r->pos++;
+  return DS_OK;
+}
+
+static ds_status_t km_ref_emit(const void *elem, size_t input, void *user) {
+  km_plan_t *p = (km_plan_t *)user;
+  const km_ref_t *ref = (const km_ref_t *)elem;
+  (void)input;
+  if (p->refs != NULL) {
+    *p->refs++ = *ref;
+  } else {
+    memcpy(p->out, ref->value, p->es);
+    p->out += p->es;
+  }
+  return DS_OK;
+}
+
 ds_status_t ds_optimal_merge_arrays(const void *const *arrays,
                                     const size_t *counts, size_t runs,
                                     size_t ways, size_t elem_size,
                                     ds_compare_func_t compare, void *user,
                                     void *out, ds_context_t *context) {
-  size_t *parent = NULL;
-  size_t *len = NULL;
-  size_t *start = NULL;
-  size_t *child = NULL;
-  const void **ptr = NULL;
-  unsigned char **owned = NULL;
+  km_plan_t plan;
+  ds_kway_merge_config_t cfg;
+  size_t *parent;
+  km_run_t *r;
   size_t merges;
-  size_t ids;
   size_t i;
-  size_t m;
   size_t id;
-  size_t c;
+  size_t child;
   double cost;
   ds_status_t st;
   if (compare == NULL || (runs > 0 && (arrays == NULL || counts == NULL))) {
@@ -693,123 +781,95 @@ ds_status_t ds_optimal_merge_arrays(const void *const *arrays,
   if (elem_size == 0 || ways < 2) {
     return DS_ERR_INVALID;
   }
-  if (runs == 0) {
-    return DS_OK;
+  if (runs > KM_SIZE_MAX / sizeof(*r) / 2) {
+    return DS_ERR_OVERFLOW;
+  }
+  st = km_check_arrays(arrays, counts, runs, elem_size, out);
+  if (st != DS_OK || runs == 0) {
+    return st;
   }
   if (runs == 1) {
-    if (counts[0] > 0) {
-      if (out == NULL || arrays[0] == NULL) {
-        return DS_ERR_NULL;
-      }
+    if (counts[0] != 0) {
       memmove(out, arrays[0], counts[0] * elem_size);
     }
     return DS_OK;
   }
-  ids = 2 * runs;
-  parent = (size_t *)ds_context_alloc(context, ids * sizeof(size_t));
-  len = (size_t *)ds_context_calloc(context, ids, sizeof(size_t));
-  start = (size_t *)ds_context_calloc(context, ids + 1, sizeof(size_t));
-  child = (size_t *)ds_context_alloc(context, ids * sizeof(size_t));
-  ptr = (const void **)ds_context_calloc(context, ids, sizeof(void *));
-  owned = (unsigned char **)ds_context_calloc(context, ids, sizeof(void *));
-  if (parent == NULL || len == NULL || start == NULL || child == NULL ||
-      ptr == NULL || owned == NULL) {
-    st = DS_ERR_ALLOC;
-    goto done;
+  if (ways >= runs) {
+    return ds_kway_merge_arrays(arrays, counts, runs, elem_size, compare, user,
+                                DS_MERGE_LOSER_TREE, out, context);
+  }
+  parent = (size_t *)ds_context_alloc_array(context, 2 * runs, sizeof(*parent));
+  if (parent == NULL) {
+    return DS_ERR_ALLOC;
   }
   st = ds_optimal_merge_plan(counts, runs, ways, parent, &merges, &cost,
                              context);
   if (st != DS_OK) {
-    goto done;
+    ds_context_free(context, parent);
+    return st;
   }
-  for (i = 0; i < runs; i++) {
-    len[i] = counts[i];
-    ptr[i] = arrays[i];
+  r = (km_run_t *)ds_context_alloc_array(context, runs + merges, sizeof(*r));
+  if (r == NULL) {
+    ds_context_free(context, parent);
+    return DS_ERR_ALLOC;
   }
-  /* children of merge m (run id runs + m), in id order */
-  for (id = 0; id < runs + merges; id++) {
-    if (parent[id] != DS_TOURNAMENT_NONE) {
-      start[parent[id] - runs + 1]++;
+  for (i = 0; i < runs + merges; i++) {
+    r[i].length = i < runs ? counts[i] : 0;
+    r[i].first = DS_TOURNAMENT_NONE;
+    r[i].pos = 0;
+    r[i].items = NULL;
+  }
+  for (i = 0; i < runs + merges - 1; i++) {
+    r[i].next = r[parent[i]].first;
+    r[parent[i]].first = i;
+    r[parent[i]].length += r[i].length;
+  }
+  plan.arrays = arrays;
+  plan.inputs = parent; /* reuse after building the child lists */
+  plan.runs = r;
+  plan.es = elem_size;
+  plan.compare = compare;
+  plan.user = user;
+  plan.out = (unsigned char *)out;
+  cfg.elem_size = sizeof(km_ref_t);
+  cfg.compare = km_ref_compare;
+  cfg.user = &plan;
+  cfg.policy = DS_MERGE_LOSER_TREE;
+  cfg.buffer = NULL;
+  cfg.buffer_size = 0;
+  for (id = runs; id < runs + merges; id++) {
+    cfg.ways = 0;
+    for (child = r[id].first; child != DS_TOURNAMENT_NONE;
+         child = r[child].next) {
+      plan.inputs[cfg.ways++] = child;
     }
-  }
-  for (m = 0; m < merges; m++) {
-    start[m + 1] += start[m];
-  }
-  for (id = 0; id < runs + merges; id++) {
-    if (parent[id] != DS_TOURNAMENT_NONE) {
-      child[start[parent[id] - runs]++] = id;
-    }
-  }
-  for (m = merges; m > 0; m--) {
-    start[m] = start[m - 1];
-  }
-  start[0] = 0;
-  for (m = 0; m < merges; m++) {
-    const void *ins[64];
-    size_t lens[64];
-    size_t nin = start[m + 1] - start[m];
-    const void **inp = ins;
-    size_t *lenp = lens;
-    unsigned char *dst;
-    id = runs + m;
-    for (c = start[m]; c < start[m + 1]; c++) {
-      len[id] += len[child[c]];
-    }
-    if (nin > 64) {
-      inp = (const void **)ds_context_alloc(context, nin * sizeof(void *));
-      lenp = (size_t *)ds_context_alloc(context, nin * sizeof(size_t));
-      if (inp == NULL || lenp == NULL) {
-        ds_context_free(context, (void *)inp);
-        ds_context_free(context, lenp);
+    if (id + 1 < runs + merges && r[id].length != 0) {
+      if (r[id].length > KM_SIZE_MAX / sizeof(km_ref_t)) {
+        st = DS_ERR_OVERFLOW;
+        break;
+      }
+      r[id].items = (km_ref_t *)ds_context_alloc_array(
+          context, r[id].length, sizeof(km_ref_t));
+      if (r[id].items == NULL) {
         st = DS_ERR_ALLOC;
-        goto done;
+        break;
       }
     }
-    for (c = start[m]; c < start[m + 1]; c++) {
-      inp[c - start[m]] = ptr[child[c]];
-      lenp[c - start[m]] = len[child[c]];
-    }
-    if (m + 1 == merges) {
-      dst = (unsigned char *)out;
-    } else {
-      dst = (unsigned char *)ds_context_alloc(
-          context, (len[id] == 0 ? 1 : len[id]) * elem_size);
-      owned[id] = dst;
-    }
-    if (dst == NULL && len[id] > 0) {
-      st = m + 1 == merges ? DS_ERR_NULL : DS_ERR_ALLOC;
-    } else {
-      st = ds_kway_merge_arrays(inp, lenp, nin, elem_size, compare, user,
-                                DS_MERGE_LOSER_TREE, dst, context);
-    }
-    if (inp != ins) {
-      ds_context_free(context, (void *)inp);
-      ds_context_free(context, lenp);
-    }
+    plan.refs = r[id].items;
+    st = ds_kway_merge(&cfg, km_ref_next, km_ref_emit, NULL, context);
     if (st != DS_OK) {
-      goto done;
+      break;
     }
-    ptr[id] = dst;
-    for (c = start[m]; c < start[m + 1]; c++) {
-      if (owned[child[c]] != NULL) {
-        ds_context_free(context, owned[child[c]]);
-        owned[child[c]] = NULL;
-      }
+    for (i = 0; i < cfg.ways; i++) {
+      child = plan.inputs[i];
+      ds_context_free(context, r[child].items);
+      r[child].items = NULL;
     }
   }
-done:
-  if (owned != NULL) {
-    for (i = 0; i < ids; i++) {
-      if (owned[i] != NULL) {
-        ds_context_free(context, owned[i]);
-      }
-    }
+  for (i = runs; i < runs + merges; i++) {
+    ds_context_free(context, r[i].items);
   }
+  ds_context_free(context, r);
   ds_context_free(context, parent);
-  ds_context_free(context, len);
-  ds_context_free(context, start);
-  ds_context_free(context, child);
-  ds_context_free(context, (void *)ptr);
-  ds_context_free(context, owned);
   return st;
 }

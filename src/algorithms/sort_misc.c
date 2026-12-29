@@ -1,3 +1,5 @@
+#include <dsa/core/platform.h>
+#include "core/array_span.h"
 #include "core/random_index.h"
 #include <dsa/algorithms/kway_merge.h>
 #include <dsa/algorithms/select.h>
@@ -8,10 +10,10 @@
 
 #define AT(base, i, es) ((unsigned char *)(base) + (size_t)(i) * (es))
 #define CAT(base, i, es) ((const unsigned char *)(base) + (size_t)(i) * (es))
-#define QS_STACK 256
+#define QS_STACK (2 * DS_STORAGE_BITS(size_t) + 2)
 #define QS_DEFAULT_CUTOFF 16
 #define DPQ_INSERTION 27
-#define ADAPTIVE_STACK 128
+#define ADAPTIVE_STACK (2 * DS_STORAGE_BITS(size_t) + 2)
 
 static size_t sm_floor_log2(size_t x) {
   size_t r = 0;
@@ -209,7 +211,8 @@ void ds_quicksort(void *base, size_t count, size_t elem_size,
   ds_random_func_t rnd;
   void *rstate;
   unsigned long own = 88172645UL;
-  if (base == NULL || compare == NULL || elem_size == 0 || count < 2) {
+  if (base == NULL || compare == NULL || count < 2 ||
+      !ds_span_fits(count, elem_size)) {
     return;
   }
   if (config == NULL) {
@@ -286,6 +289,9 @@ void ds_quicksort_plain(void *base, size_t count, size_t elem_size,
 
 /* n bytes of a and b exchanged, a long word at a time where possible */
 static void bm_swap(unsigned char *a, unsigned char *b, size_t n) {
+  if (a == b) {
+    return;
+  }
   while (n >= sizeof(long)) {
     long t;
     memcpy(&t, a, sizeof(long));
@@ -313,10 +319,10 @@ static unsigned char *bm_med3(unsigned char *a, unsigned char *b,
 static void bm_sort(unsigned char *a, size_t n, size_t es,
                     ds_compare_func_t cmp, void *user) {
   for (;;) {
-    unsigned char *pa;
-    unsigned char *pb;
-    unsigned char *pc;
-    unsigned char *pd;
+    size_t pa;
+    size_t pb;
+    size_t pc;
+    size_t pd;
     unsigned char *pl;
     unsigned char *pm;
     unsigned char *pn;
@@ -344,40 +350,39 @@ static void bm_sort(unsigned char *a, size_t n, size_t es,
       pm = bm_med3(pl, pm, pn, cmp, user);
     }
     bm_swap(a, pm, es); /* the pivot at a */
-    pa = pb = a + es;
-    pc = pd = a + (n - 1) * es;
-    for (;;) { /* split-end partitioning: = < ... > = */
+    /* Element indices also work when n * es exceeds PTRDIFF_MAX. */
+    pa = pb = 1;
+    pc = pd = n - 1;
+    for (;;) {
       int c;
-      while (pb <= pc && (c = cmp(pb, a, user)) <= 0) {
+      while (pb <= pc && (c = cmp(a + pb * es, a, user)) <= 0) {
         if (c == 0) {
-          bm_swap(pa, pb, es);
-          pa += es;
+          bm_swap(a + pa * es, a + pb * es, es);
+          pa++;
         }
-        pb += es;
+        pb++;
       }
-      while (pb <= pc && (c = cmp(pc, a, user)) >= 0) {
+      while (pb <= pc && (c = cmp(a + pc * es, a, user)) >= 0) {
         if (c == 0) {
-          bm_swap(pc, pd, es);
-          pd -= es;
+          bm_swap(a + pc * es, a + pd * es, es);
+          pd--;
         }
-        pc -= es;
+        pc--;
       }
       if (pb > pc) {
         break;
       }
-      bm_swap(pb, pc, es);
-      pb += es;
-      pc -= es;
+      bm_swap(a + pb * es, a + pc * es, es);
+      pb++;
+      pc--;
     }
-    pn = a + n * es; /* the equal keys from both ends into the middle */
-    r = (size_t)(pa - a) < (size_t)(pb - pa) ? (size_t)(pa - a)
-                                             : (size_t)(pb - pa);
-    bm_swap(a, pb - r, r);
-    r = (size_t)(pd - pc) < (size_t)(pn - pd) - es ? (size_t)(pd - pc)
-                                                   : (size_t)(pn - pd) - es;
-    bm_swap(pb, pn - r, r);
-    left = (size_t)(pb - pa) / es;  /* the keys below the pivot */
-    right = (size_t)(pd - pc) / es; /* and above it */
+    pn = a + n * es;
+    left = pb - pa;
+    right = pd - pc;
+    r = pa < left ? pa : left;
+    bm_swap(a, a + (pb - r) * es, r * es);
+    r = right < n - 1 - pd ? right : n - 1 - pd;
+    bm_swap(a + pb * es, pn - r * es, r * es);
     if (left <= right) { /* recurse into the smaller side, loop on the other */
       if (left > 1) {
         bm_sort(a, left, es, cmp, user);
@@ -401,7 +406,8 @@ static void bm_sort(unsigned char *a, size_t n, size_t es,
 
 void ds_q_sort(void *base, size_t count, size_t elem_size,
                ds_compare_func_t compare, void *user) {
-  if (base == NULL || compare == NULL || elem_size == 0 || count < 2) {
+  if (base == NULL || compare == NULL || count < 2 ||
+      !ds_span_fits(count, elem_size)) {
     return;
   }
   bm_sort((unsigned char *)base, count, elem_size, compare, user);
@@ -463,7 +469,8 @@ void ds_dual_pivot_quicksort(void *base, size_t count, size_t elem_size,
   size_t nseg;
   size_t s;
   size_t smallest;
-  if (base == NULL || compare == NULL || elem_size == 0 || count < 2) {
+  if (base == NULL || compare == NULL || count < 2 ||
+      !ds_span_fits(count, elem_size)) {
     return;
   }
   c.a = (unsigned char *)base;
@@ -565,7 +572,7 @@ void ds_dutch_national_flag(void *base, size_t count, size_t elem_size,
   size_t mid = 0;
   size_t hi = count; /* [hi, count) is class 2 */
   int k;
-  if (base == NULL || classify == NULL) {
+  if (base == NULL || classify == NULL || !ds_span_fits(count, elem_size)) {
     count = 0;
     hi = 0;
   }
@@ -636,17 +643,17 @@ ds_status_t ds_two_way_merge_sort(void *base, size_t count, size_t elem_size,
   if (count < 2) {
     return DS_OK;
   }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
+  }
   if (scratch == NULL) {
     return DS_ERR_NULL;
   }
-  for (run = 1; run<count; run = run> count / 2 ? count : run * 2) {
-    for (lo = 0; lo < count; lo += 2 * run) {
+  for (run = 1; run < count; run = run > count / 2 ? count : run * 2) {
+    for (lo = 0; lo < count; lo = hi) {
       mid = count - lo > run ? lo + run : count;
       hi = count - mid > run ? mid + run : count;
       sm_merge2(src, dst, lo, mid, hi, elem_size, compare, user);
-      if (count - lo <= 2 * run) {
-        break;
-      }
     }
     tmp = src;
     src = dst;
@@ -685,6 +692,9 @@ ds_status_t ds_kway_merge_sort(void *base, size_t count, size_t elem_size,
   if (count < 2) {
     return DS_OK;
   }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
+  }
   if (scratch == NULL) {
     return DS_ERR_NULL;
   }
@@ -714,15 +724,16 @@ ds_status_t ds_kway_merge_sort(void *base, size_t count, size_t elem_size,
   while (run < count) {
     group = run <= count / ways ? run * ways : count;
     for (start = 0; start < count;) {
+      size_t cursor = start;
       for (r = 0; r < ways; r++) {
-        size_t s0 = r * run;
-        if (s0 >= count - start) {
+        if (cursor == count) {
           pos[r] = end[r] = 0;
           ds_tournament_set_alive(&t, r, false);
           continue;
         }
-        pos[r] = start + s0;
-        end[r] = count - pos[r] > run ? pos[r] + run : count;
+        pos[r] = cursor;
+        cursor = count - cursor > run ? cursor + run : count;
+        end[r] = cursor;
         memcpy(ds_tournament_slot(&t, r), CAT(src, pos[r], elem_size),
                elem_size);
         pos[r]++;
@@ -943,7 +954,8 @@ void ds_adaptive_sort(void *base, size_t count, size_t elem_size,
   size_t len;
   size_t force;
   size_t at;
-  if (base == NULL || compare == NULL || elem_size == 0 || count < 2) {
+  if (base == NULL || compare == NULL || count < 2 ||
+      !ds_span_fits(count, elem_size)) {
     return;
   }
   if (scratch == NULL) {
@@ -1045,6 +1057,9 @@ ds_status_t ds_strand_sort(void *base, size_t count, size_t elem_size,
   if (count < 2) {
     return DS_OK;
   }
+  if (!ds_span_fits(count, elem_size)) {
+    return DS_ERR_OVERFLOW;
+  }
   if (scratch == NULL) {
     return DS_ERR_NULL;
   }
@@ -1096,7 +1111,7 @@ void ds_bingo_sort(void *base, size_t count, size_t elem_size,
   size_t remaining = count; /* unsorted prefix length */
   size_t i;
   size_t m;
-  if (base == NULL || compare == NULL || elem_size == 0) {
+  if (base == NULL || compare == NULL || !ds_span_fits(count, elem_size)) {
     return;
   }
   c.a = (unsigned char *)base;
@@ -1125,7 +1140,7 @@ void ds_bingo_sort(void *base, size_t count, size_t elem_size,
 
 bool ds_lucky_sort(void *base, size_t count, size_t elem_size,
                    ds_compare_func_t compare, void *user) {
-  if (base == NULL || compare == NULL) {
+  if (base == NULL || compare == NULL || !ds_span_fits(count, elem_size)) {
     return count < 2;
   }
   return ds_is_sorted(base, count, elem_size, compare, user);
@@ -1138,7 +1153,7 @@ bool ds_bogosort(void *base, size_t count, size_t elem_size,
   unsigned long steps = 0;
   unsigned long own = 1234567UL;
   size_t i;
-  if (base == NULL || compare == NULL) {
+  if (base == NULL || compare == NULL || !ds_span_fits(count, elem_size)) {
     return count < 2;
   }
   if (random == NULL) {
@@ -1165,7 +1180,7 @@ bool ds_bozo_sort(void *base, size_t count, size_t elem_size,
                   unsigned long max_steps) {
   unsigned long steps = 0;
   unsigned long own = 7654321UL;
-  if (base == NULL || compare == NULL) {
+  if (base == NULL || compare == NULL || !ds_span_fits(count, elem_size)) {
     return count < 2;
   }
   if (random == NULL) {
@@ -1190,7 +1205,7 @@ bool ds_qm_sort(void *base, size_t count, size_t elem_size,
   unsigned long steps = 0;
   unsigned long own = 1234567UL;
   size_t round = count / 4 > 0 ? count / 4 : 1;
-  if (base == NULL || compare == NULL) {
+  if (base == NULL || compare == NULL || !ds_span_fits(count, elem_size)) {
     return count < 2;
   }
   if (random == NULL) {
@@ -1228,7 +1243,7 @@ bool ds_permutation_sort(void *base, size_t count, size_t elem_size,
   size_t i = 1;
   unsigned long steps = 0;
   bool sorted;
-  if (base == NULL || compare == NULL) {
+  if (base == NULL || compare == NULL || !ds_span_fits(count, elem_size)) {
     return count < 2;
   }
   if (ds_is_sorted(base, count, elem_size, compare, user)) {
@@ -1277,16 +1292,22 @@ bool ds_taco_sort_ulong(unsigned long *values, size_t count, unsigned bits,
   unsigned long steps = 0;
   unsigned long own = 7654321UL;
   bool done;
+  size_t i;
   if (values == NULL || count < 2) {
     return true;
   }
-  if (bits == 0 || bits > 32) {
+  if (bits == 0 || bits > 32 || !ds_span_fits(count, sizeof(*values))) {
     return false;
   }
   mask = bits == 32 ? 0xFFFFFFFFUL : (1UL << bits) - 1UL;
   if (random == NULL) {
     random = sm_xorshift;
     random_state = &own;
+  }
+  for (i = 0; i < count; i++) {
+    if (values[i] > mask) {
+      return false;
+    }
   }
   target = (unsigned long *)ds_context_alloc(context,
                                              count * sizeof(unsigned long));
@@ -1296,7 +1317,9 @@ bool ds_taco_sort_ulong(unsigned long *values, size_t count, unsigned bits,
   memcpy(target, values, count * sizeof(unsigned long));
   qsort(target, count, sizeof(unsigned long), sm_cmp_ulong);
   for (;;) {
-    done = memcmp(values, target, count * sizeof(unsigned long)) == 0;
+    for (i = 0; i < count && values[i] == target[i]; i++) {
+    }
+    done = i == count;
     if (done || (max_steps != 0 && steps >= max_steps)) {
       break;
     }

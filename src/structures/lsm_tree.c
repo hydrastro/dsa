@@ -1,3 +1,4 @@
+#include "core/image.h"
 #include "core/image64.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/platform.h>

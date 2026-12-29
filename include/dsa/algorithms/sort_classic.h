@@ -12,10 +12,9 @@
  *   ds_selection_sort        no      O(n^2)        at most n - 1 swaps
  *   ds_gnome_sort            yes     O(n^2)
  *   ds_binary_insertion_sort yes     O(n^2) moves, O(n log n) compares
- *   ds_comb_sort             no      ~O(n log n)   shrink factor 1.3
+ *   ds_comb_sort             no      O(n^2)        shrink factor 1.3
  *   ds_odd_even_sort         yes     O(n^2)        brick sort; parallel
- *   ds_cycle_sort            no      O(n^2)        minimum number of writes
- *                                                  (flash/EEPROM friendly)
+ *   ds_cycle_sort            no      O(n^2)        returns the swap count
  *   ds_pancake_sort          no      O(n^2)        only prefix reversals
  *   ds_bitonic_sort          no      O(n log^2 n)  data-independent
  *                                                  comparisons, any n
@@ -27,6 +26,7 @@
  */
 
 #include <dsa/algorithms/elem.h>
+#include <dsa/core/status.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -57,9 +57,12 @@ void ds_bitonic_sort(void *base, size_t count, size_t elem_size,
                      ds_compare_func_t compare, void *user);
 void ds_stooge_sort(void *base, size_t count, size_t elem_size,
                     ds_compare_func_t compare, void *user);
-void ds_counting_sort_keyed(const void *base, size_t count, size_t elem_size,
-                            ds_index_key_func_t key, void *user,
-                            size_t key_range, size_t *counts, void *out);
+/* counts holds key_range entries. A key outside [0, key_range)
+ * returns DS_ERR_RANGE without writing to out. */
+ds_status_t ds_counting_sort_keyed(const void *base, size_t count,
+                                   size_t elem_size, ds_index_key_func_t key,
+                                   void *user, size_t key_range,
+                                   size_t *counts, void *out);
 
 #ifdef __cplusplus
 }

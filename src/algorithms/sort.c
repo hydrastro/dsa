@@ -1,4 +1,4 @@
-#include <dsa/core/platform.h>
+#include "core/array_span.h"
 #include <dsa/algorithms/sort.h>
 #include <limits.h>
 #include <string.h>
@@ -34,11 +34,12 @@ static void sort_insertion_range(unsigned char *a, size_t lo, size_t hi,
       continue;
     }
     if (es <= SORT_TMP_BYTES) {
-      memcpy(tmp, AT(a, i, es), es);
-      j = i;
-      while (j > lo && compare(AT(a, j - 1, es), tmp, user) > 0) {
+      /* Compare in the original array. tmp has only character alignment. */
+      j = i - 1;
+      while (j > lo && compare(AT(a, j - 1, es), AT(a, i, es), user) > 0) {
         j--;
       }
+      memcpy(tmp, AT(a, i, es), es);
       memmove(AT(a, j + 1, es), AT(a, j, es), (i - j) * es);
       memcpy(AT(a, j, es), tmp, es);
     } else {
@@ -153,7 +154,8 @@ static void sort_intro(unsigned char *a, size_t lo, size_t hi, size_t depth,
 
 void ds_insertion_sort(void *base, size_t count, size_t elem_size,
                        ds_compare_func_t compare, void *user) {
-  if (base == NULL || compare == NULL || count < 2) {
+  if (base == NULL || compare == NULL || count < 2 ||
+      !ds_span_fits(count, elem_size)) {
     return;
   }
   sort_insertion_range((unsigned char *)base, 0, count, elem_size, compare,
@@ -171,7 +173,8 @@ void ds_shell_sort(void *base, size_t count, size_t elem_size,
   size_t i;
   size_t j;
   unsigned char *a = (unsigned char *)base;
-  if (base == NULL || compare == NULL || count < 2) {
+  if (base == NULL || compare == NULL || count < 2 ||
+      !ds_span_fits(count, elem_size)) {
     return;
   }
   for (i = 0; i < sizeof(ciura) / sizeof(ciura[0]) && ciura[i] < count; i++) {
@@ -198,7 +201,7 @@ void ds_shell_sort(void *base, size_t count, size_t elem_size,
 
 void ds_heap_sort(void *base, size_t count, size_t elem_size,
                   ds_compare_func_t compare, void *user) {
-  if (base == NULL || compare == NULL) {
+  if (base == NULL || compare == NULL || !ds_span_fits(count, elem_size)) {
     return;
   }
   sort_heap((unsigned char *)base, count, elem_size, compare, user);
@@ -206,7 +209,8 @@ void ds_heap_sort(void *base, size_t count, size_t elem_size,
 
 void ds_intro_sort(void *base, size_t count, size_t elem_size,
                    ds_compare_func_t compare, void *user) {
-  if (base == NULL || compare == NULL || count < 2) {
+  if (base == NULL || compare == NULL || count < 2 ||
+      !ds_span_fits(count, elem_size)) {
     return;
   }
   sort_intro((unsigned char *)base, 0, count, 2 * sort_floor_log2(count),
@@ -251,7 +255,8 @@ void ds_merge_sort(void *base, size_t count, size_t elem_size,
   size_t lo;
   size_t mid;
   size_t hi;
-  if (base == NULL || compare == NULL || count < 2) {
+  if (base == NULL || compare == NULL || count < 2 ||
+      !ds_span_fits(count, elem_size)) {
     return;
   }
   if (scratch == NULL) {
@@ -290,7 +295,6 @@ void ds_merge_sort(void *base, size_t count, size_t elem_size,
 static void sort_symmerge(unsigned char *d, size_t a, size_t m, size_t b,
                           size_t es, ds_compare_func_t compare, void *user) {
   size_t mid;
-  size_t n;
   size_t start;
   size_t r;
   size_t c;
@@ -328,9 +332,8 @@ static void sort_symmerge(unsigned char *d, size_t a, size_t m, size_t b,
     return;
   }
   mid = a + (b - a) / 2;
-  n = mid + m;
   if (m > mid) {
-    start = n - b;
+    start = m - (b - mid);
     r = mid;
   } else {
     start = a;
@@ -338,13 +341,13 @@ static void sort_symmerge(unsigned char *d, size_t a, size_t m, size_t b,
   }
   while (start < r) {
     c = start + (r - start) / 2;
-    if (compare(AT(d, n - 1 - c, es), AT(d, c, es), user) >= 0) {
+    if (compare(AT(d, mid + (m - 1 - c), es), AT(d, c, es), user) >= 0) {
       start = c + 1;
     } else {
       r = c;
     }
   }
-  end = n - start;
+  end = mid + (m - start);
   if (start < m && m < end) {
     ds_elem_rotate(d, start, m, end, es);
   }
@@ -362,19 +365,19 @@ void ds_inplace_stable_sort(void *base, size_t count, size_t elem_size,
   size_t block = SORT_STABLE_BLOCK;
   size_t a;
   size_t b;
-  if (base == NULL || compare == NULL || count < 2) {
+  if (base == NULL || compare == NULL || count < 2 ||
+      !ds_span_fits(count, elem_size)) {
     return;
   }
-  for (a = 0; a < count; a += block) {
+  for (a = 0; a < count; a = b) {
     b = count - a > block ? a + block : count;
     sort_insertion_range(d, a, b, elem_size, compare, user);
   }
   while (block < count) {
-    for (a = 0; count - a > 2 * block; a += 2 * block) {
-      sort_symmerge(d, a, a + block, a + 2 * block, elem_size, compare, user);
-    }
-    if (count - a > block) {
-      sort_symmerge(d, a, a + block, count, elem_size, compare, user);
+    for (a = 0; count - a > block; a = b) {
+      size_t middle = a + block;
+      b = count - middle > block ? middle + block : count;
+      sort_symmerge(d, a, middle, b, elem_size, compare, user);
     }
     if (block > SORT_SIZE_MAX / 2) {
       break;
@@ -394,25 +397,31 @@ void ds_radix_sort_keyed(void *base, size_t count, size_t elem_size,
   size_t sum;
   size_t c;
   unsigned int digit;
-  bool skip;
-  if (base == NULL || key == NULL || scratch == NULL || count < 2) {
+  unsigned long first;
+  unsigned long varying = 0;
+  if (base == NULL || key == NULL || scratch == NULL || count < 2 ||
+      !ds_span_fits(count, elem_size)) {
     return;
   }
-  for (shift = 0; shift < DS_ULONG_BITS; shift += 8) {
-    for (i = 0; i < 256; i++) {
-      counts[i] = 0;
-    }
-    for (i = 0; i < count; i++) {
-      counts[(key(AT(src, i, elem_size), user) >> shift) & 0xFFUL]++;
-    }
-    skip = false;
-    for (i = 0; i < 256; i++) {
-      if (counts[i] == count) {
-        skip = true;
-      }
-    }
-    if (skip) {
+  memset(counts, 0, sizeof(counts));
+  first = key(src, user);
+  counts[first & 255UL]++;
+  for (i = 1; i < count; i++) {
+    unsigned long k = key(AT(src, i, elem_size), user);
+    varying |= k ^ first;
+    counts[k & 255UL]++;
+  }
+  /* A constant digit cannot change the order. The highest differing
+   * bit also tells us when the last useful pass has finished. */
+  for (shift = 0; varying != 0; shift += 8, varying >>= 8) {
+    if ((varying & 255UL) == 0) {
       continue;
+    }
+    if (shift != 0) {
+      memset(counts, 0, sizeof(counts));
+      for (i = 0; i < count; i++) {
+        counts[(key(AT(src, i, elem_size), user) >> shift) & 255UL]++;
+      }
     }
     sum = 0;
     for (i = 0; i < 256; i++) {
@@ -453,7 +462,8 @@ void ds_nth_element(void *base, size_t count, size_t elem_size, size_t nth,
   size_t hi = count;
   size_t depth;
   size_t p;
-  if (base == NULL || compare == NULL || nth >= count) {
+  if (base == NULL || compare == NULL || nth >= count ||
+      !ds_span_fits(count, elem_size)) {
     return;
   }
   depth = 2 * sort_floor_log2(count);
@@ -481,7 +491,8 @@ void ds_partial_sort(void *base, size_t count, size_t elem_size, size_t k,
                      ds_compare_func_t compare, void *user) {
   unsigned char *a = (unsigned char *)base;
   size_t i;
-  if (base == NULL || compare == NULL || k == 0) {
+  if (base == NULL || compare == NULL || k == 0 || count < 2 ||
+      !ds_span_fits(count, elem_size)) {
     return;
   }
   if (k > count) {
@@ -506,7 +517,8 @@ void ds_partial_sort(void *base, size_t count, size_t elem_size, size_t k,
 size_t ds_is_sorted_until(const void *base, size_t count, size_t elem_size,
                           ds_compare_func_t compare, void *user) {
   size_t i;
-  if (base == NULL || compare == NULL || count < 2) {
+  if (base == NULL || compare == NULL || count < 2 ||
+      !ds_span_fits(count, elem_size)) {
     return count;
   }
   for (i = 1; i < count; i++) {
@@ -520,5 +532,9 @@ size_t ds_is_sorted_until(const void *base, size_t count, size_t elem_size,
 
 bool ds_is_sorted(const void *base, size_t count, size_t elem_size,
                   ds_compare_func_t compare, void *user) {
+  if (count != 0 && (base == NULL || compare == NULL ||
+                     !ds_span_fits(count, elem_size))) {
+    return false;
+  }
   return ds_is_sorted_until(base, count, elem_size, compare, user) == count;
 }

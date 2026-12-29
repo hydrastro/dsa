@@ -1,3 +1,4 @@
+#include <limits.h>
 #include <dsa/algorithms/knapsack.h>
 #include <math.h>
 #include <stdlib.h>
@@ -29,15 +30,17 @@ ds_status_t ds_knapsack_01(const size_t *weights, const double *values,
   if (capacity == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
-  row = (capacity + 1 + 7) / 8;
-  if (n > 0 && row > ((size_t)-1) / n) {
+  row = capacity / CHAR_BIT + 1;
+  if (capacity + 1 > (size_t)-1 / sizeof(double) ||
+      (out_take != NULL && n > 0 && row > (size_t)-1 / n)) {
     return DS_ERR_OVERFLOW;
   }
   best = (double *)ds_context_calloc(context, capacity + 1, sizeof(double));
-  take = out_take != NULL
-             ? (unsigned char *)ds_context_calloc(context, n * row + 1, 1)
-             : NULL;
-  if (best == NULL || (out_take != NULL && take == NULL)) {
+  take = NULL;
+  if (out_take != NULL && n != 0) {
+    take = (unsigned char *)ds_context_calloc(context, n * row, 1);
+  }
+  if (best == NULL || (out_take != NULL && n != 0 && take == NULL)) {
     ds_context_free(context, best);
     ds_context_free(context, take);
     return DS_ERR_ALLOC;
@@ -52,8 +55,7 @@ ds_status_t ds_knapsack_01(const size_t *weights, const double *values,
       if (cand > best[c]) {
         best[c] = cand;
         if (take != NULL) {
-          take[i * row + c / 8] =
-              (unsigned char)(take[i * row + c / 8] | (1U << (c % 8)));
+          take[i * row + c / CHAR_BIT] |= (unsigned char)(1U << (c % CHAR_BIT));
         }
       }
     }
@@ -62,7 +64,8 @@ ds_status_t ds_knapsack_01(const size_t *weights, const double *values,
   if (out_take != NULL) {
     c = capacity;
     for (i = n; i-- > 0;) {
-      out_take[i] = (unsigned char)((take[i * row + c / 8] >> (c % 8)) & 1U);
+      unsigned bits = take[i * row + c / CHAR_BIT];
+      out_take[i] = (unsigned char)((bits >> (c % CHAR_BIT)) & 1U);
       if (out_take[i]) {
         c -= weights[i];
       }

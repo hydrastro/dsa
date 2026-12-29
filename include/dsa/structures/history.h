@@ -195,6 +195,9 @@ ds_history_branch_deserialize_ops(ds_history_branch_t *branch,
                                   ds_history_read_func_t read,
                                   ds_history_payload_read_func_t read_payload,
                                   void *io_user, void *payload_user);
+/* Numeric fields use eight little-endian octets, one per unsigned char.
+ * A field that cannot be represented, or an element above 255 on input,
+ * fails without assigning the destination. Payloads use the caller codec. */
 bool ds_history_write_ulong(ds_history_write_func_t write, void *io_user,
                             unsigned long value);
 bool ds_history_read_ulong(ds_history_read_func_t read, void *io_user,

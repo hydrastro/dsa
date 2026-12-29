@@ -1,3 +1,4 @@
+#include <dsa/core/platform.h>
 #include <dsa/structures/inverted_index.h>
 #include <dsa/structures/map_iface.h>
 #include <math.h>
@@ -31,12 +32,17 @@ static ds_status_t ii_reserve(ds_context_t *ctx, void **p, size_t *cap,
 
 static ds_status_t ii_put_varint(ds_context_t *ctx, unsigned char **buf,
                                  size_t *len, size_t *cap, size_t v) {
-  ds_status_t st = ii_reserve(ctx, (void **)buf, cap, *len + 10, 1);
+  size_t room = (DS_STORAGE_BITS(size_t) + 6) / 7;
+  ds_status_t st;
+  if (room > (size_t)-1 - *len) {
+    return DS_ERR_OVERFLOW;
+  }
+  st = ii_reserve(ctx, (void **)buf, cap, *len + room, 1);
   if (st != DS_OK) {
     return st;
   }
   while (v >= 0x80) {
-    (*buf)[(*len)++] = (unsigned char)(v | 0x80);
+    (*buf)[(*len)++] = (unsigned char)((v & 0x7Fu) | 0x80u);
     v >>= 7;
   }
   (*buf)[(*len)++] = (unsigned char)v;
@@ -57,7 +63,7 @@ static size_t ii_get_varint(const unsigned char *buf, size_t *at) {
 
 /* ---- posting codecs over bit streams ---- */
 
-/* n bits of v (n < II_W) at bit *pos, least significant first */
+/* Posting codecs pack eight bits per slot, low bit first. */
 static void ii_put_bits(unsigned char *buf, size_t *pos, size_t v,
                         unsigned n) {
   unsigned done = 0;
@@ -153,21 +159,28 @@ static size_t ii_vb_get(const unsigned char *buf, size_t *pos,
   return v;
 }
 
-/* gamma of N = v + 1 >= 1: L - 1 zeros, a one, then N's low L - 1 bits */
+/* At SIZE_MAX the mathematical v + 1 is 2^W. Its low W bits are
+ * zero, so the same encoder works once the length is known. */
+static unsigned ii_code_len(size_t v) {
+  return v == (size_t)-1 ? DS_SIZE_BITS + 1U : ii_bitlen(v + 1);
+}
+
+/* gamma of N = v + 1 */
 static size_t ii_gamma_bits(size_t v, unsigned param) {
   (void)param;
-  return 2 * (size_t)ii_bitlen(v + 1) - 1;
+  return 2 * (size_t)ii_code_len(v) - 1;
 }
 
 static void ii_gamma_put_n(unsigned char *buf, size_t *pos, size_t n) {
-  unsigned l = ii_bitlen(n);
+  unsigned l = n == 0 ? DS_SIZE_BITS + 1U : ii_bitlen(n);
   ii_put_unary(buf, pos, l - 1);
   ii_put_bits(buf, pos, n, l - 1);
 }
 
 static size_t ii_gamma_get_n(const unsigned char *buf, size_t *pos) {
   size_t l = ii_get_unary(buf, pos);
-  return ((size_t)1 << l) | ii_get_bits(buf, pos, (unsigned)l);
+  size_t low = ii_get_bits(buf, pos, (unsigned)l);
+  return l >= DS_SIZE_BITS ? 0 : ((size_t)1 << l) | low;
 }
 
 static void ii_gamma_put(unsigned char *buf, size_t *pos, size_t v,
@@ -184,7 +197,7 @@ static size_t ii_gamma_get(const unsigned char *buf, size_t *pos,
 
 /* delta of N = v + 1: gamma of its length L, then its low L - 1 bits */
 static size_t ii_delta_bits(size_t v, unsigned param) {
-  unsigned l = ii_bitlen(v + 1);
+  unsigned l = ii_code_len(v);
   (void)param;
   return 2 * (size_t)ii_bitlen(l) - 1 + l - 1;
 }
@@ -192,7 +205,7 @@ static size_t ii_delta_bits(size_t v, unsigned param) {
 static void ii_delta_put(unsigned char *buf, size_t *pos, size_t v,
                          unsigned param) {
   size_t n = v + 1;
-  unsigned l = ii_bitlen(n);
+  unsigned l = ii_code_len(v);
   (void)param;
   ii_gamma_put_n(buf, pos, l);
   ii_put_bits(buf, pos, n, l - 1);
@@ -201,13 +214,17 @@ static void ii_delta_put(unsigned char *buf, size_t *pos, size_t v,
 static size_t ii_delta_get(const unsigned char *buf, size_t *pos,
                            unsigned param) {
   size_t l = ii_gamma_get_n(buf, pos);
+  size_t low = ii_get_bits(buf, pos, (unsigned)(l - 1));
   (void)param;
-  return (((size_t)1 << (l - 1)) | ii_get_bits(buf, pos, (unsigned)(l - 1))) -
-         1;
+  return l > DS_SIZE_BITS ? (size_t)-1
+                          : (size_t)((((size_t)1 << (l - 1)) | low) - 1);
 }
 
 /* Rice: v >> k in unary, then the low k bits */
-static size_t ii_rice_bits(size_t v, unsigned k) { return (v >> k) + 1 + k; }
+static size_t ii_rice_bits(size_t v, unsigned k) {
+  size_t q = v >> k;
+  return q > (size_t)-1 - 1 - k ? (size_t)-1 : q + 1 + k;
+}
 
 static void ii_rice_put(unsigned char *buf, size_t *pos, size_t v,
                         unsigned k) {
@@ -247,7 +264,7 @@ const ds_invidx_codec_t *ds_invidx_codec_delta(void) {
   return &ii_codec_delta;
 }
 const ds_invidx_codec_t *ds_invidx_codec_rice(unsigned k) {
-  return k < 32 ? &ii_codec_rice[k] : NULL;
+  return k < 32 && k < DS_SIZE_BITS ? &ii_codec_rice[k] : NULL;
 }
 
 /* append v to a posting list through the index's codec */
@@ -257,7 +274,7 @@ static ds_status_t ii_post(const ds_inverted_index_t *idx,
   size_t bytes;
   size_t old = pl->capacity;
   ds_status_t st;
-  if (need > (size_t)-1 - pl->bits - 15) {
+  if (pl->bits > (size_t)-1 - 15 || need > (size_t)-1 - pl->bits - 15) {
     return DS_ERR_OVERFLOW;
   }
   bytes = (pl->bits + need + 7) / 8 + 1;
@@ -1300,8 +1317,8 @@ static size_t ii_doc_index(const ds_inverted_index_t *idx, size_t doc_id) {
 }
 
 static bool ii_dead(const ds_inverted_index_t *idx, size_t d) {
-  return d / 8 < idx->deleted_capacity &&
-         ((idx->deleted[d / 8] >> (d % 8)) & 1u) != 0;
+  return d / CHAR_BIT < idx->deleted_capacity &&
+         ((idx->deleted[d / CHAR_BIT] >> (d % CHAR_BIT)) & 1u) != 0;
 }
 
 /* whether a posting's document (block) is gone */
@@ -1344,14 +1361,14 @@ ds_status_t ds_invidx_remove(ds_inverted_index_t *idx, size_t doc_id) {
   }
   old = idx->deleted_capacity;
   st = ii_reserve(idx->context, (void **)&idx->deleted, &idx->deleted_capacity,
-                  idx->docs / 8 + 1, 1);
+                  DS_BYTES_FOR_BITS(idx->docs), 1);
   if (st != DS_OK) {
     return st;
   }
   if (idx->deleted_capacity > old) {
     memset(idx->deleted + old, 0, idx->deleted_capacity - old);
   }
-  idx->deleted[d / 8] = (unsigned char)(idx->deleted[d / 8] | (1u << (d % 8)));
+  idx->deleted[d / CHAR_BIT] |= (unsigned char)(1u << (d % CHAR_BIT));
   idx->deleted_count++;
   idx->deleted_tokens += idx->doc_len[d];
   return DS_OK;

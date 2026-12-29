@@ -1,10 +1,11 @@
+#include <dsa/core/platform.h>
 #include <dsa/structures/rh_map.h>
 #include <dsa/structures/veb_tree.h>
 #include <limits.h>
 
 #define VEB_LEAF_BITS 5U   /* levels of <= 32 keys are one word */
 #define VEB_DENSE_BITS 10U /* <= 2^10 clusters: dense pointer array */
-#define VEB_WIDTH ((unsigned int)(CHAR_BIT * sizeof(unsigned long)))
+#define VEB_WIDTH DS_ULONG_BITS
 
 /* ---- word helpers --------------------------------------------------------
  */

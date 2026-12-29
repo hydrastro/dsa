@@ -1,3 +1,4 @@
+#include "core/coordinates.h"
 #include <dsa/structures/bsp_tree.h>
 #include <math.h>
 #include <stdlib.h>
@@ -380,7 +381,7 @@ ds_status_t ds_bsp_tree_remove(ds_bsp_tree_t *t, const double *point,
   v = bsp_leaf(t, point);
   for (i = 0; i < t->count[v]; i++) {
     if (t->values[v][i] == value &&
-        memcmp(t->points[v] + i * d, point, d * sizeof(double)) == 0) {
+        ds_coordinates_equal(t->points[v] + i * d, point, d)) {
       break;
     }
   }
@@ -614,7 +615,7 @@ static double ct_cross(const double *a, const double *b, const double *c) {
 }
 
 static bool ct_same(const double *p, const double *q) {
-  return memcmp(p, q, 2 * sizeof(double)) == 0;
+  return ds_coordinates_equal(p, q, 2);
 }
 
 /* p inside or on the counter-clockwise triangle abc */

@@ -1,3 +1,4 @@
+#include <dsa/core/platform.h>
 #include <dsa/core/checked.h>
 #include <dsa/structures/strict_fibonacci_heap.h>
 #include <limits.h>
@@ -1044,7 +1045,7 @@ void ds_sf_heap_meld(ds_sf_heap_t *h, ds_sf_heap_t *other) {
   h->size = a.size + b.size;
   h->stamps = a.stamps > b.stamps ? a.stamps : b.stamps;
   /* The sum is at most twice the larger size: at most one new bit. */
-  if (h->ceil_lg < sizeof(size_t) * CHAR_BIT &&
+  if (h->ceil_lg < DS_SIZE_BITS &&
       h->size > ((size_t)1 << h->ceil_lg)) {
     h->ceil_lg++;
   }

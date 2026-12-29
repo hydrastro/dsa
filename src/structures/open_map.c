@@ -1,3 +1,4 @@
+#include <dsa/core/platform.h>
 #include <dsa/core/stage.h>
 #include <dsa/structures/open_map.h>
 #include <limits.h>
@@ -63,7 +64,7 @@ const ds_open_map_probe_t *ds_open_map_double_probe(void) {
  */
 
 static unsigned long om_mix(unsigned long h) {
-#if ULONG_MAX > 0xFFFFFFFFUL
+#if DS_ULONG_AT_LEAST_64
   h ^= h >> 33;
   h *= 0xFF51AFD7ED558CCDUL;
   h ^= h >> 33;

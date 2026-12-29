@@ -21,6 +21,20 @@ These exclude padding. They may call a function on uncommon targets.
 For a fixed array bound, `DS_STORAGE_BITS(type)` is a constant upper
 bound that includes padding.
 
+For a native bitmap, `DS_BYTES_FOR_BITS(n)` rounds up without adding
+to `n` first. Use a side-effect-free expression as its argument.
+Inversion lists and weak heaps store bit zero in the low bit of the
+first `unsigned char` and use all `CHAR_BIT` bits of each element.
+Posting codecs in the inverted index use eight bits per element.
+Its in-memory deletion marks use the native bitmap layout.
+
+X-fast, Y-fast and van Emde Boas trees accept universe widths through
+`DS_ULONG_BITS`. The fusion tree fits eight fields into a word with at
+least 64 value bits and five into smaller words. Numeric keys and
+automaton states compare by value. For spatial indexes, a coordinate
+of `-0.0` matches `+0.0`. Distinct finite coordinates remain distinct
+regardless of how small the difference is.
+
 The three rank/select backends, wavelet matrix, LOUDS, balanced
 parentheses and DFUDS share the same packing. Bit zero is the low
 bit of the first unsigned long. Consecutive words each carry
@@ -57,6 +71,36 @@ On an eight-bit machine the native and octet functions give the same
 answer without a separate range scan. For an independent check, use
 `ds_octets_validate(data, count)`. A null input is valid when count is zero.
 
+SHA-2 and HMAC take one octet per input element. Check the return value
+of each update before finalizing a stream. An out-of-range element
+returns `DS_ERR_RANGE` without changing the state. The same range check
+applies to one-shot calls, digest-to-hex conversion, Ed25519 and X25519.
+The generic digest callbacks require validated octets. HSA Delta works
+on native bytes and feeds the reference digest the same low-to-high
+octet groups as the native hash functions.
+
+### Sorting variable-length keys
+
+The [symbol sort example](../examples/symbol_sort.c) uses labels
+containing 0, 256 and 65535. `ds_symbol_radix_sort` asks for one
+`unsigned long` at a time. Return `DS_OK` for a symbol and
+`DS_NOT_FOUND` for any position at or past the end. This places a
+prefix before its extensions, even when the next symbol is zero.
+Any other status stops the sort and propagates to the caller.
+
+Use `CHAR_BIT` for a native byte, the declared width for a smaller
+alphabet, or zero to allow every `unsigned long`. Digits run from high
+to low in groups of up to eight bits. The bucket table stays the same
+size for all widths. Provide a disjoint scratch array of `count`
+elements to preserve ties. Pass `NULL` to permute in place.
+
+MSD radix sort, American flag sort, multikey quicksort and blind sort
+use the octet callback. It returns -1 at the end and 0 through 255
+for data. The sorters inspect only the prefixes needed for ordering.
+An invalid symbol in a prefix they read returns `DS_ERR_RANGE`.
+On failure the input may have been permuted. A callback must return
+the same answer each time it sees the same key and position.
+
 ### Text and binary keys
 
 `ds_string_search`, Commentz-Walter, Aho-Corasick, Myers and Sellers
@@ -90,6 +134,17 @@ Image offsets count those elements. A reader or page store on a wider
 machine must unpack external octets accordingly. The same rule applies
 to filter images. Saving and loading a filter requires matching 32-bit
 or 64-bit `unsigned long` value widths.
+
+In the paged B+ tree, metadata, keys and links use little-endian octets.
+An entry count occupies four slots and the other integer fields use
+eight. The format supports unsigned long widths through 64 value bits.
+Values are opaque native bytes. For exchange between machines, supply
+a value encoding and a page store that agree on the same slot layout.
+
+History's numeric helpers read and write eight little-endian octets.
+An integer that does not fit its destination fails without overwriting
+the caller's result. The size helpers use the full range of `size_t`
+up to the format limit, even if `unsigned long` is narrower.
 
 The write-ahead log preserves the full contents of native pages. Its
 metadata uses octets and identifies the payload width. A valid log
@@ -146,6 +201,16 @@ and destroy callbacks, user data and a representation id.
 
 ## Order
 
+- **Sorting and selection.** Use a consistent order, including for keys
+  in scratch space. The double comparator places NaNs last and treats them
+  as equal. Stable sorts preserve the order of ties. A multiway merge
+  breaks ties by the original input number, even when the optimal merge
+  plan combines nonadjacent runs. The input and output arrays must be
+  disjoint. Counting sort reports an out-of-range key before writing any
+  output. Its counters are working space.
+- **Search.** Lower and upper bounds are insertion positions. Binary search
+  reports a lower bound even on a miss. Interpolation search on longs
+  returns the first matching index, or the array length on a miss.
 - **SSTables and LSM trees.** Both take a `ds_sstable_comparator_t` (compare
   function, user data, id). The id is written into every table, and a table
   opened with a different order is rejected, so persisted data cannot be read

@@ -19,6 +19,8 @@
  * as zeros; a partial last page reads as zeros past the end of the file.
  * Transfers retry on EINTR and continue after partial transfers. Pages
  * past what off_t can address are DS_ERR_RANGE; page sizes go up to 2^30.
+ * A platform with padding in off_t and neither OFF_MAX nor checked
+ * addition builtins must define DS_POSIX_OFF_MAX when building the store.
  * Failed I/O returns DS_ERR_IO with native details in the context.
  *
  * The store owns the descriptor: closing the store closes it.

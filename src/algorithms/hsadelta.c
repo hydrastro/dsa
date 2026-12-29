@@ -1,3 +1,4 @@
+#include "core/octets.h"
 #include <dsa/algorithms/hsadelta.h>
 #include <dsa/algorithms/sort.h>
 #include <dsa/core/checked.h>
@@ -30,6 +31,33 @@ typedef struct hsa_query {
   size_t size, position, pending, cached;
   unsigned long *hashes;
 } hsa_query_t;
+
+/* Hash every bit of a native symbol, in low-to-high octet order. */
+static void hsa_digest(const void *reference, size_t size, unsigned char *out) {
+#if DS_NATIVE_OCTETS
+  (void)ds_sha256(reference, size, out);
+#else
+  ds_sha256_t h;
+  const unsigned char *p = (const unsigned char *)reference;
+  unsigned char buf[64];
+  size_t used = 0;
+  unsigned int j;
+  ds_sha256_init(&h);
+  while (size != 0) {
+    for (j = 0; j < DS_BYTE_GROUPS; j++) {
+      buf[used++] = (unsigned char)DS_BYTE_GROUP(*p, j);
+      if (used == sizeof(buf)) {
+        (void)ds_sha256_update(&h, buf, used);
+        used = 0;
+      }
+    }
+    p++;
+    size--;
+  }
+  (void)ds_sha256_update(&h, buf, used);
+  ds_sha256_final(&h, out);
+#endif
+}
 
 static unsigned long hsa_hash(const hsa_index_t *s,
                               const unsigned char *bytes) {
@@ -141,7 +169,7 @@ ds_status_t ds_hsadelta_init(ds_hsadelta_index_t *out, const void *reference,
     goto fail;
   }
   if (blocks > 0) {
-    bytes = quick_bits / 8 + (quick_bits % 8 != 0 ? 1 : 0);
+    bytes = DS_BYTES_FOR_BITS(quick_bits);
     s->quick = (unsigned char *)ds_context_calloc(context, bytes, 1);
     s->hashes = (unsigned long *)ds_context_alloc(
         context, blocks * sizeof(unsigned long));
@@ -201,10 +229,10 @@ ds_status_t ds_hsadelta_init(ds_hsadelta_index_t *out, const void *reference,
         }
         goto fail;
       }
-      s->quick[bit / 8] |= (unsigned char)(1u << (bit % 8));
+      s->quick[bit / CHAR_BIT] |= (unsigned char)(1u << (bit % CHAR_BIT));
     }
   }
-  ds_sha256(reference, size, s->digest);
+  hsa_digest(reference, size, s->digest);
   ds_context_free(context, symbols);
   ds_context_free(context, records);
   out->impl = s;
@@ -278,7 +306,7 @@ static void hsa_find(hsa_query_t *q, unsigned long hash, hsa_match_t *best) {
   hsa_range_t range;
   size_t lo, hi, bit = hash % s->quick_bits;
   void *stored;
-  if ((s->quick[bit / 8] & (1u << (bit % 8))) == 0) {
+  if ((s->quick[bit / CHAR_BIT] & (1u << (bit % CHAR_BIT))) == 0) {
     return;
   }
   stored = ds_map_get(&s->ranges, &hash);
@@ -483,7 +511,7 @@ ds_status_t ds_hsadelta_apply(const ds_hsadelta_script_t *s,
   if (max_output != 0 && s->target_size > max_output) {
     return DS_ERR_RANGE;
   }
-  ds_sha256(reference, size, digest);
+  hsa_digest(reference, size, digest);
   if (memcmp(digest, s->reference_digest, DS_SHA256_SIZE) != 0) {
     return DS_ERR_INVALID;
   }

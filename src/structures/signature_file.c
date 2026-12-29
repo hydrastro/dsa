@@ -1,6 +1,12 @@
+#include <dsa/core/platform.h>
 #include <dsa/algorithms/hash.h>
 #include <dsa/structures/signature_file.h>
 #include <string.h>
+
+/* Shift in an unsigned type at least as wide as both size_t and long. */
+static size_t sf_join(unsigned long lo, unsigned long hi) {
+  return (size_t)lo | (size_t)((((size_t)hi | 0UL) << 16) << 16);
+}
 
 static size_t sf_default_hash(const unsigned char *w, size_t len, size_t seed,
                               void *user) {
@@ -10,7 +16,7 @@ static size_t sf_default_hash(const unsigned char *w, size_t len, size_t seed,
   h2 = ds_hash_murmur3_32(w, len, 0x9747b28cUL);
   lo = ds_hash_mix32(h1 + (unsigned long)seed * 0x9e3779b9UL);
   hi = ds_hash_mix32(h2 + (unsigned long)seed * 0x85ebca6bUL);
-  return (size_t)lo | (((size_t)hi << 16) << 16);
+  return sf_join(lo, hi);
 }
 
 ds_status_t ds_signature_file_init(ds_signature_file_t *f, size_t m, size_t k,
@@ -25,7 +31,7 @@ ds_status_t ds_signature_file_init(ds_signature_file_t *f, size_t m, size_t k,
   memset(f, 0, sizeof(*f));
   f->m = m;
   f->k = k;
-  f->row_bytes = (m + 7) / 8;
+  f->row_bytes = DS_BYTES_FOR_BITS(m);
   f->hash = hash != NULL ? hash : sf_default_hash;
   f->user = user;
   f->context = context != NULL ? context : ds_default_context();
@@ -65,11 +71,11 @@ void ds_signature_superimpose(const ds_signature_file_t *f,
     if (f->hash == sf_default_hash) {
       unsigned long lo = ds_hash_mix32(h1 + (unsigned long)i * 0x9e3779b9UL);
       unsigned long hi = ds_hash_mix32(h2 + (unsigned long)i * 0x85ebca6bUL);
-      bit = ((size_t)lo | (((size_t)hi << 16) << 16)) % f->m;
+      bit = sf_join(lo, hi) % f->m;
     } else {
       bit = f->hash(word, len, i, f->user) % f->m;
     }
-    sig[bit / 8] = (unsigned char)(sig[bit / 8] | (1u << (bit % 8)));
+    sig[bit / CHAR_BIT] |= (unsigned char)(1u << (bit % CHAR_BIT));
   }
 }
 

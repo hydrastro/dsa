@@ -1,3 +1,6 @@
+#include <dsa/core/platform.h>
+#include "core/array_span.h"
+#include <dsa/core/checked.h>
 #include <dsa/algorithms/external_sort.h>
 #include <dsa/algorithms/kway_merge.h>
 #include <limits.h>
@@ -19,9 +22,16 @@ static ds_status_t mt_write(size_t tape, const void *elem, void *state) {
   }
   t = &s->tapes[tape];
   if (t->length == t->capacity) {
-    cap = t->capacity < 16 ? 16 : t->capacity * 2;
-    if (cap > ((size_t)-1) / s->elem_size) {
+    size_t limit = (size_t)-1 / s->elem_size;
+    if (t->length >= limit) {
       return DS_ERR_OVERFLOW;
+    }
+    cap = t->capacity > limit / 2 ? limit : t->capacity * 2;
+    if (cap < 16) {
+      cap = 16;
+    }
+    if (cap > limit) {
+      cap = limit;
     }
     grown = (unsigned char *)ds_context_realloc(s->context, t->data,
                                                 cap * s->elem_size);
@@ -99,6 +109,9 @@ ds_status_t ds_ext_memory_tapes_init(ds_ext_memory_tapes_t *tapes,
   }
   if (count == 0 || elem_size == 0) {
     return DS_ERR_INVALID;
+  }
+  if (!ds_span_fits(count, sizeof(*tapes->tapes))) {
+    return DS_ERR_OVERFLOW;
   }
   tapes->tapes = (ds_ext_memory_tape_t *)ds_context_calloc(
       context, count, sizeof(ds_ext_memory_tape_t));
@@ -243,6 +256,9 @@ ds_status_t ds_ext_file_tapes_init(ds_ext_file_tapes_t *tapes, size_t count,
   if (count == 0 || elem_size == 0) {
     return DS_ERR_INVALID;
   }
+  if (!ds_span_fits(count, sizeof(*tapes->tapes))) {
+    return DS_ERR_OVERFLOW;
+  }
   tapes->tapes = (ds_ext_file_tape_t *)ds_context_calloc(
       context, count, sizeof(ds_ext_file_tape_t));
   if (tapes->tapes == NULL) {
@@ -314,6 +330,7 @@ typedef struct ext {
   ds_ext_source_func_t source;
   void *source_user;
   int source_done;
+  size_t received;
   ds_ext_sort_stats_t stats;
   ext_dist_t dist;
   ds_context_t *ctx;
@@ -321,8 +338,8 @@ typedef struct ext {
 
 static int ext_compare(const void *a, const void *b, void *user) {
   const ext_t *e = (const ext_t *)user;
-  int r = e->cfg->compare(a, b, e->cfg->user);
-  return e->desc ? -r : r;
+  return e->desc ? e->cfg->compare(b, a, e->cfg->user)
+                 : e->cfg->compare(a, b, e->cfg->user);
 }
 
 static ds_status_t ext_runs_push(ext_t *e, size_t tape, size_t len) {
@@ -336,7 +353,11 @@ static ds_status_t ext_runs_push(ext_t *e, size_t tape, size_t len) {
       r->head = 0;
       r->tail = n;
     } else {
-      size_t cap = r->cap < 16 ? 16 : r->cap * 2;
+      size_t cap;
+      if (r->cap > (size_t)-1 / sizeof(size_t) / 2) {
+        return DS_ERR_OVERFLOW;
+      }
+      cap = r->cap < 16 ? 16 : r->cap * 2;
       grown =
           (size_t *)ds_context_realloc(e->ctx, r->len, cap * sizeof(size_t));
       if (grown == NULL) {
@@ -398,8 +419,16 @@ static ds_status_t ext_emit(ext_t *e, size_t out, const void *elem) {
   if (out == EXT_SINK) {
     return e->sink(elem, e->sink_user);
   }
-  e->stats.elements_written++;
-  return e->ops->write(out, elem, e->ts);
+  if (e->stats.elements_written == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
+  }
+  {
+    ds_status_t st = e->ops->write(out, elem, e->ts);
+    if (st == DS_OK) {
+      e->stats.elements_written++;
+    }
+    return st;
+  }
 }
 
 static ds_status_t ext_read_from(ext_t *e, size_t tape, void *out) {
@@ -423,7 +452,9 @@ static ds_status_t ext_merge(ext_t *e, const size_t *in, size_t n_in,
     e->players[p] = in[p];
     e->remaining[p] = e->backward ? ext_runs_pop_back(e, in[p])
                                   : ext_runs_pop_front(e, in[p]);
-    total += e->remaining[p];
+    if (!ds_size_add(total, e->remaining[p], &total)) {
+      return DS_ERR_OVERFLOW;
+    }
     if (e->remaining[p] > 0) {
       st = ext_read_from(e, in[p], ds_tournament_slot(&e->tour, p));
       if (st != DS_OK) {
@@ -454,6 +485,9 @@ static ds_status_t ext_merge(ext_t *e, const size_t *in, size_t n_in,
     }
     ds_tournament_replay(&e->tour, w);
   }
+  if (e->stats.merges == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
+  }
   e->stats.merges++;
   if (out != EXT_SINK) {
     return ext_runs_push(e, out, total);
@@ -467,7 +501,21 @@ typedef ds_status_t (*ext_pick_func_t)(ext_t *e, size_t *out_tape);
 
 static int ext_rev_compare(const void *a, const void *b, void *user) {
   const ext_t *e = (const ext_t *)user;
-  return -e->cfg->compare(a, b, e->cfg->user);
+  return e->cfg->compare(b, a, e->cfg->user);
+}
+
+static ds_status_t ext_take(ext_t *e, void *out) {
+  ds_status_t st = e->source(out, e->source_user);
+  if (st == DS_OK) {
+    if (e->cfg->merge == DS_EXT_OSCILLATING && e->received == e->cfg->count) {
+      return DS_ERR_RANGE;
+    }
+    if (e->received == (size_t)-1) {
+      return DS_ERR_OVERFLOW;
+    }
+    e->received++;
+  }
+  return st;
 }
 
 /* Fill memory from the source: number of elements read. */
@@ -476,7 +524,7 @@ static ds_status_t ext_load(ext_t *e, unsigned char *mem, size_t cap,
   size_t n = 0;
   ds_status_t st = DS_OK;
   while (n < cap && !e->source_done) {
-    st = e->source(AT(mem, n, e->es), e->source_user);
+    st = ext_take(e, AT(mem, n, e->es));
     if (st == DS_NOT_FOUND) {
       e->source_done = 1;
       st = DS_OK;
@@ -549,20 +597,21 @@ static ds_status_t ext_runs_load_sort(ext_t *e, ext_pick_func_t pick,
 typedef struct ext_rs {
   ext_t *e;
   unsigned char *vals;
-  size_t *tags;
+  unsigned char *tags;
+  unsigned char current;
   size_t n;
 } ext_rs_t;
 
 static int ext_rs_less(const ext_rs_t *h, size_t i, size_t j) {
   if (h->tags[i] != h->tags[j]) {
-    return h->tags[i] < h->tags[j];
+    return h->tags[i] == h->current;
   }
   return h->e->cfg->compare(CAT(h->vals, i, h->e->es),
                             CAT(h->vals, j, h->e->es), h->e->cfg->user) < 0;
 }
 
 static void ext_rs_swap(ext_rs_t *h, size_t i, size_t j) {
-  size_t t = h->tags[i];
+  unsigned char t = h->tags[i];
   h->tags[i] = h->tags[j];
   h->tags[j] = t;
   ds_elem_swap(AT(h->vals, i, h->e->es), AT(h->vals, j, h->e->es), h->e->es);
@@ -591,21 +640,19 @@ static ds_status_t ext_runs_replacement(ext_t *e, ext_pick_func_t pick,
   ext_rs_t h;
   size_t cap;
   size_t i;
-  size_t cur_tag = 0;
   size_t run_len = 0;
   size_t tape = 0;
   unsigned char *last;
   ds_status_t st;
   *out_direct = 0;
-  cap = e->cfg->memory_size / (e->es + sizeof(size_t));
-  if (cap < 2) {
-    return DS_ERR_INVALID;
-  }
-  cap--; /* one element slot keeps the last output */
+  /* The caller aligns memory for elements. Byte tags follow the
+   * elements and the saved output slot, with no second alignment. */
+  cap = (e->cfg->memory_size - e->es) / (e->es + 1);
   h.e = e;
-  h.tags = (size_t *)e->cfg->memory;
-  h.vals = (unsigned char *)(h.tags + cap + 1);
+  h.current = 0;
+  h.vals = (unsigned char *)e->cfg->memory;
   last = AT(h.vals, cap, e->es);
+  h.tags = last + e->es;
   st = ext_load(e, h.vals, cap, &h.n);
   if (st != DS_OK) {
     return st;
@@ -631,7 +678,7 @@ static ds_status_t ext_runs_replacement(ext_t *e, ext_pick_func_t pick,
     ext_rs_down(&h, i);
   }
   while (h.n > 0) {
-    if (h.tags[0] != cur_tag || run_len == 0) {
+    if (h.tags[0] != h.current || run_len == 0) {
       if (run_len > 0) {
         st = ext_runs_push(e, tape, run_len);
         if (st != DS_OK) {
@@ -639,7 +686,7 @@ static ds_status_t ext_runs_replacement(ext_t *e, ext_pick_func_t pick,
         }
         e->stats.initial_runs++;
       }
-      cur_tag = h.tags[0];
+      h.current = h.tags[0];
       run_len = 0;
       st = pick(e, &tape);
       if (st != DS_OK) {
@@ -653,10 +700,11 @@ static ds_status_t ext_runs_replacement(ext_t *e, ext_pick_func_t pick,
     }
     run_len++;
     /* replace the root with the next input, or shrink the heap */
-    st = e->source_done ? DS_NOT_FOUND : e->source(h.vals, e->source_user);
+    st = e->source_done ? DS_NOT_FOUND : ext_take(e, h.vals);
     if (st == DS_OK) {
-      h.tags[0] = e->cfg->compare(h.vals, last, e->cfg->user) < 0 ? cur_tag + 1
-                                                                  : cur_tag;
+      h.tags[0] = e->cfg->compare(h.vals, last, e->cfg->user) < 0
+                      ? (unsigned char)!h.current
+                      : h.current;
     } else if (st == DS_NOT_FOUND) {
       e->source_done = 1;
       h.n--;
@@ -991,6 +1039,9 @@ static ds_status_t ext_osc_produce(ext_t *e, size_t level, size_t target,
   unsigned char *mem = (unsigned char *)e->cfg->memory;
   size_t cap = e->cfg->memory_size / e->es;
   ds_status_t st;
+  if (e->source_done) {
+    return ext_runs_push(e, target, 0);
+  }
   if (level == 0) {
     st = ext_load(e, mem, cap, &n);
     if (st != DS_OK) {
@@ -1041,9 +1092,6 @@ static ds_status_t ext_oscillating(ext_t *e, size_t *in) {
   size_t capacity; /* elements one top-level source run can hold */
   size_t s;
   ds_status_t st;
-  if (e->cfg->count == DS_EXT_UNKNOWN || e->ops->read_backward == NULL) {
-    return DS_ERR_UNSUPPORTED;
-  }
   if (e->cfg->count <= cap) {
     size_t n;
     size_t i;
@@ -1059,10 +1107,7 @@ static ds_status_t ext_oscillating(ext_t *e, size_t *in) {
         return st;
       }
     }
-    if (!e->source_done && ext_load(e, mem, 1, &n) == DS_OK && n > 0) {
-      return DS_ERR_RANGE;
-    }
-    return DS_OK;
+    return e->source_done ? DS_OK : ext_load(e, mem, 1, &n);
   }
   /* smallest level with tapes * cap * ways^level >= count */
   capacity = cap;
@@ -1091,10 +1136,7 @@ static ds_status_t ext_oscillating(ext_t *e, size_t *in) {
   if (st == DS_OK && !e->source_done) {
     size_t extra;
     unsigned char *mem = (unsigned char *)e->cfg->memory;
-    /* the count was too small: report rather than lose data */
-    if (ext_load(e, mem, 1, &extra) == DS_OK && extra > 0) {
-      return DS_ERR_RANGE;
-    }
+    st = ext_load(e, mem, 1, &extra);
   }
   return st;
 }
@@ -1119,6 +1161,29 @@ ds_status_t ds_ext_sort(const ds_ext_sort_config_t *config,
       config->memory_size / config->elem_size < 2 ||
       config->merge < DS_EXT_BALANCED || config->merge > DS_EXT_OSCILLATING) {
     return DS_ERR_INVALID;
+  }
+  if (config->ops->write == NULL || config->ops->clear == NULL ||
+      (config->merge != DS_EXT_OSCILLATING &&
+       (config->ops->read == NULL || config->ops->rewind == NULL))) {
+    return DS_ERR_NULL;
+  }
+  if (config->merge == DS_EXT_OSCILLATING) {
+    if (config->count == DS_EXT_UNKNOWN || config->ops->read_backward == NULL) {
+      return DS_ERR_UNSUPPORTED;
+    }
+  } else if (config->runs != DS_EXT_RUNS_LOAD_SORT &&
+             config->runs != DS_EXT_RUNS_REPLACEMENT_SELECTION) {
+    return DS_ERR_INVALID;
+  }
+  if (config->merge != DS_EXT_OSCILLATING &&
+      config->runs == DS_EXT_RUNS_REPLACEMENT_SELECTION &&
+      config->memory_size - config->elem_size <= config->elem_size) {
+    return DS_ERR_INVALID;
+  }
+  if (!ds_span_fits(config->tapes, sizeof(ext_runs_t)) ||
+      !ds_span_fits(config->tapes, 3 * sizeof(size_t)) ||
+      ds_tournament_buffer_size(config->tapes, config->elem_size) == 0) {
+    return DS_ERR_OVERFLOW;
   }
   memset(&e, 0, sizeof(e));
   e.cfg = config;
@@ -1190,6 +1255,11 @@ ds_status_t ds_ext_sort(const ds_ext_sort_config_t *config,
     /* the unfilled part of the perfect distribution: dummy runs */
     for (t = 0; t < inputs; t++) {
       e.runs[t].dummies = d->target[t] - d->written[t];
+      if (e.runs[t].dummies >
+          (size_t)-1 - e.stats.initial_runs - e.stats.dummy_runs) {
+        st = DS_ERR_OVERFLOW;
+        goto out;
+      }
       e.stats.dummy_runs += e.runs[t].dummies;
     }
   }
@@ -1220,9 +1290,7 @@ ds_status_t ds_ext_radix_sort(size_t elem_size, ds_key_func_t key, void *user,
                               void *source_user, ds_ext_sink_func_t sink,
                               void *sink_user) {
   union {
-    long l;
-    double d;
-    void *p;
+    ds_max_align_t alignment;
     unsigned char b[256];
   } local;
   unsigned char *tmp = local.b;
@@ -1230,18 +1298,19 @@ ds_status_t ds_ext_radix_sort(size_t elem_size, ds_key_func_t key, void *user,
   size_t a; /* first tape of the current set */
   size_t b;
   size_t d;
-  size_t digits = 1;
-  size_t shift;
-  size_t keybits = sizeof(unsigned long) * CHAR_BIT;
+  unsigned int digits = 1;
+  unsigned int shift;
   unsigned long maxk = 0;
   unsigned long k;
   unsigned long mask;
   ds_status_t st;
-  if (key == NULL || ops == NULL || source == NULL || sink == NULL) {
+  if (key == NULL || ops == NULL || source == NULL || sink == NULL ||
+      ops->write == NULL || ops->read == NULL || ops->clear == NULL ||
+      ops->rewind == NULL) {
     return DS_ERR_NULL;
   }
-  if (elem_size == 0 || elem_size > sizeof(local) || bits < 1 || bits > 8) {
-    return elem_size > sizeof(local) ? DS_ERR_UNSUPPORTED : DS_ERR_INVALID;
+  if (elem_size == 0 || elem_size > sizeof(local.b) || bits < 1 || bits > 8) {
+    return elem_size > sizeof(local.b) ? DS_ERR_UNSUPPORTED : DS_ERR_INVALID;
   }
   radix = (size_t)1 << bits;
   mask = (unsigned long)radix - 1UL;
@@ -1274,7 +1343,7 @@ ds_status_t ds_ext_radix_sort(size_t elem_size, ds_key_func_t key, void *user,
   }
   a = 0;
   b = radix;
-  for (shift = bits; shift < digits * bits && shift < keybits; shift += bits) {
+  for (shift = bits; --digits != 0; shift += bits) {
     for (d = 0; d < radix; d++) {
       st = ops->clear(b + d, tape_state);
       if (st != DS_OK) {
@@ -1377,7 +1446,8 @@ ds_status_t ds_ext_quicksort(const ds_ext_array_ops_t *ops, void *state,
   size_t m;
   unsigned char *x;
   ds_status_t st = DS_OK;
-  if (ops == NULL || compare == NULL || memory == NULL) {
+  if (ops == NULL || compare == NULL || memory == NULL ||
+      ops->read == NULL || ops->write == NULL) {
     return DS_ERR_NULL;
   }
   if (elem_size == 0 || memory_size / elem_size < 4) {
@@ -1395,7 +1465,7 @@ ds_status_t ds_ext_quicksort(const ds_ext_array_ops_t *ops, void *state,
   q.mid = (unsigned char *)memory;
   x = AT(memory, q.cap, elem_size);
   m = q.cap - 1; /* middle size during partitioning */
-  scap = 64;
+  scap = DS_SIZE_BITS;
   stack = (size_t *)ds_context_alloc(context, 2 * scap * sizeof(size_t));
   if (stack == NULL) {
     return DS_ERR_ALLOC;
@@ -1468,15 +1538,13 @@ ds_status_t ds_ext_quicksort(const ds_ext_array_ops_t *ops, void *state,
     if (st != DS_OK) {
       break;
     }
-    if (top + 2 > scap) {
-      size_t *grown = (size_t *)ds_context_realloc(context, stack,
-                                                   4 * scap * sizeof(size_t));
-      if (grown == NULL) {
-        st = DS_ERR_ALLOC;
-        break;
-      }
-      stack = grown;
-      scap *= 2;
+    /* Process the smaller side first. Every pending sibling accounts
+     * for a halving, so DS_SIZE_BITS pairs always suffice. */
+    if (wl - lo > 1 && hi - wr > 1 && wl - lo < hi - wr) {
+      stack[2 * top] = wr;
+      stack[2 * top + 1] = hi;
+      top++;
+      hi = wr;
     }
     if (wl - lo > 1) {
       stack[2 * top] = lo;

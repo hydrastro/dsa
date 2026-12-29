@@ -29,6 +29,7 @@
 
 #include <dsa/core/common.h>
 #include <dsa/core/context.h>
+#include <dsa/core/platform.h>
 #include <dsa/core/status.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -53,7 +54,7 @@ typedef struct ds_veb_tree {
   ds_context_t *context;
 } ds_veb_tree_t;
 
-/* universe_bits in 1 .. CHAR_BIT * sizeof(unsigned long). */
+/* universe_bits in 1 .. DS_ULONG_BITS. */
 ds_status_t ds_veb_tree_init(ds_veb_tree_t *tree, unsigned int universe_bits,
                              ds_context_t *context);
 void ds_veb_tree_destroy(ds_veb_tree_t *tree);

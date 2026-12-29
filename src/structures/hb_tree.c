@@ -1,3 +1,4 @@
+#include "core/coordinates.h"
 #include <dsa/structures/hb_tree.h>
 #include <math.h>
 #include <stdlib.h>
@@ -10,6 +11,18 @@
 
 /* ---- helpers
  * ----------------------------------------------------------------- */
+
+/* The Morton code is a sequence of values. Padding bits are immaterial. */
+static bool hb_code_equal(const unsigned long *a, const unsigned long *b,
+                          size_t n) {
+  size_t i;
+  for (i = 0; i < n; i++) {
+    if (a[i] != b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
 
 static bool hb_finite(const double *x, size_t n) {
   size_t i;
@@ -153,7 +166,7 @@ static size_t hb_find(const double *items, const size_t *vals, size_t count,
   size_t i;
   for (i = 0; i < count; i++) {
     if (vals[i] == value &&
-        memcmp(items + i * width, item, width * sizeof(double)) == 0) {
+        ds_coordinates_equal(items + i * width, item, width)) {
       return i;
     }
   }
@@ -1232,8 +1245,7 @@ bool ds_hb_tree_contains(const ds_hb_tree_t *t, const double *point) {
     return false;
   }
   for (i = 0; i < t->count[p]; i++) {
-    if (memcmp(t->points[p] + i * t->dim, point, t->dim * sizeof(double)) ==
-        0) {
+    if (ds_coordinates_equal(t->points[p] + i * t->dim, point, t->dim)) {
       return true;
     }
   }
@@ -1514,7 +1526,7 @@ bool ds_hb_tree_valid(const ds_hb_tree_t *t) {
         if (ok && t->mode == DS_HB_BUDDY) {
           double b[2 * HB_MAXD];
           hb_page_mbb(t, t->ktarget[v], b);
-          ok = memcmp(b, t->kmbb + v * 2 * d, 2 * d * sizeof(double)) == 0;
+          ok = ds_coordinates_equal(b, t->kmbb + v * 2 * d, 2 * d);
         }
       } else {
         size_t c = t->ktarget[v];
@@ -1541,7 +1553,7 @@ bool ds_hb_tree_valid(const ds_hb_tree_t *t) {
         continue;
       }
       hb_index_mbb(t, t->ktarget[v], b, s2);
-      ok = memcmp(b, t->kmbb + v * 2 * d, 2 * d * sizeof(double)) == 0;
+      ok = ds_coordinates_equal(b, t->kmbb + v * 2 * d, 2 * d);
     }
     ds_context_free(t->context, s2);
   }
@@ -2318,7 +2330,7 @@ ds_status_t ds_gbd_tree_remove(ds_gbd_tree_t *t, const double *box,
       size_t e = GE(t, v, i);
       if (t->nleaf[v]) {
         if (t->eref[e] == value &&
-            memcmp(t->ebox + e * 2 * d, box, 2 * d * sizeof(double)) == 0) {
+            ds_coordinates_equal(t->ebox + e * 2 * d, box, 2 * d)) {
           leaf = v;
           slot = i;
           break;
@@ -2460,7 +2472,7 @@ bool ds_gbd_tree_valid(const ds_gbd_tree_t *t) {
       double b[2 * HB_MAXD];
       gbd_cover(t, c, b);
       ok = t->nparent[c] == v &&
-           memcmp(b, t->ebox + e * 2 * d, 2 * d * sizeof(double)) == 0;
+           ds_coordinates_equal(b, t->ebox + e * 2 * d, 2 * d);
       stack[top] = c;
       lvl[top++] = l + 1;
     }
@@ -2783,7 +2795,7 @@ static ds_status_t bv_split(ds_bv_tree_t *t, size_t m) {
   parent = t->iparent[m];
   for (i = 0; i < t->icount[parent]; i++) {
     if (t->elevel[parent][i] == level && t->edepth[parent][i] == depth &&
-        memcmp(t->edz[parent] + i * d, z, d * sizeof(unsigned long)) == 0) {
+        hb_code_equal(t->edz[parent] + i * d, z, d)) {
       st = DS_EXISTS;
       goto done;
     }
@@ -2879,7 +2891,7 @@ ds_status_t ds_bv_tree_insert(ds_bv_tree_t *t, const double *point,
       hb_dz_of(keys + i * d, cut, d, z);
       for (i = 0; i < t->icount[x] && !dup; i++) {
         dup = t->elevel[x][i] == 0 && t->edepth[x][i] == cut &&
-              memcmp(t->edz[x] + i * d, z, d * sizeof(unsigned long)) == 0;
+              hb_code_equal(t->edz[x] + i * d, z, d);
       }
       if (!dup) {
         size_t qpage;
@@ -2976,8 +2988,7 @@ bool ds_bv_tree_contains(ds_bv_tree_t *t, const double *point) {
     return false;
   }
   for (i = 0; i < t->count[page]; i++) {
-    if (memcmp(t->points[page] + i * t->dim, point, t->dim * sizeof(double)) ==
-        0) {
+    if (ds_coordinates_equal(t->points[page] + i * t->dim, point, t->dim)) {
       return true;
     }
   }

@@ -1,3 +1,4 @@
+#include <dsa/core/platform.h>
 #include <dsa/structures/coalesced_map.h>
 #include <dsa/structures/cuckoo_map.h>
 #include <dsa/structures/extendible_hash.h>
@@ -181,7 +182,7 @@ static const ds_map_ops_t mi_ck_ops = {"cuckoo",
  * A position that does not fit (a bucket holding more records than the
  * remaining bits can count) ends the iteration with the cursor set to
  * DS_MAP_CURSOR_OVERFLOW, which ds_map_next_status reports. */
-#define MI_W (sizeof(size_t) * CHAR_BIT)
+#define MI_W DS_SIZE_BITS
 
 static unsigned mi_index_bits(size_t buckets) {
   unsigned b = 0;

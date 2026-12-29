@@ -1,3 +1,6 @@
+#include "core/octets.h"
+#include <dsa/core/checked.h>
+#include <dsa/core/platform.h>
 #include <dsa/algorithms/rdf_canon.h>
 #include <stdlib.h>
 #include <string.h>
@@ -55,9 +58,9 @@ static ds_status_t rc_puts(rc_buf_t *b, const char *s, ds_context_t *ctx) {
 }
 
 /* writes prefix and the decimal digits of v, and a NUL; returns the
- * length (out needs strlen(prefix) + 3 * sizeof(size_t) + 1 bytes) */
+ * length (out needs strlen(prefix) + DS_DECIMAL_DIGITS(size_t) + 1 bytes) */
 static size_t rc_format_id(char *out, const char *prefix, size_t v) {
-  char d[3 * sizeof(size_t) + 1];
+  char d[DS_DECIMAL_DIGITS(size_t) + 1];
   size_t n = 0;
   size_t plen = strlen(prefix);
   do {
@@ -73,7 +76,7 @@ static size_t rc_format_id(char *out, const char *prefix, size_t v) {
 /* prefix followed by the decimal digits of v */
 static ds_status_t rc_put_id(rc_buf_t *b, const char *prefix, size_t v,
                              ds_context_t *ctx) {
-  char d[8 + 3 * sizeof(size_t) + 1];
+  char d[8 + DS_DECIMAL_DIGITS(size_t) + 1];
   return rc_put(b, d, rc_format_id(d, prefix, v), ctx);
 }
 
@@ -126,7 +129,7 @@ static int rc_utf8(const char *s_, size_t n, size_t *i, unsigned long *cp) {
   }
   for (k = 1; k <= need; k++) {
     unsigned long b = s[*i + k];
-    if ((b & 0xC0) != 0x80) {
+    if (b < 0x80 || b > 0xBF) {
       return 0;
     }
     c = (c << 6) | (b & 0x3F);
@@ -533,7 +536,7 @@ static ds_status_t rc_add(ds_rdf_dataset_t *d, const ds_rdf_quad_t *q) {
   if (d->count == d->capacity) {
     size_t nc = d->capacity < 8 ? 16 : d->capacity * 2;
     void *p;
-    if (nc > (size_t)-1 / sizeof(ds_rdf_quad_t)) {
+    if (nc <= d->capacity || nc > (size_t)-1 / sizeof(ds_rdf_quad_t)) {
       return DS_ERR_OVERFLOW;
     }
     p = ds_context_realloc(d->context, d->quads, nc * sizeof(ds_rdf_quad_t));
@@ -889,6 +892,9 @@ ds_status_t ds_rdf_parse_nquads(ds_rdf_dataset_t *dataset, const char *text,
   if (dataset == NULL || (text == NULL && length > 0)) {
     return DS_ERR_NULL;
   }
+  if (!DS_OCTETS_FIT(text, length)) {
+    return DS_ERR_RANGE;
+  }
   memset(&p, 0, sizeof(p));
   p.s = text;
   p.n = length;
@@ -1154,17 +1160,23 @@ typedef struct rc_state {
   rc_buf_t line;
 } rc_state_t;
 
-static void rc_hash(rc_state_t *s, const void *data, size_t len,
-                    unsigned char *out) {
+static ds_status_t rc_hash(rc_state_t *s, const void *data, size_t len,
+                           unsigned char *out) {
+  if (!DS_OCTETS_FIT(data, len)) {
+    return DS_ERR_RANGE;
+  }
   s->dg->init(s->hs);
   s->dg->update(s->hs, data != NULL ? data : "", len);
   s->dg->final(s->hs, out);
+  return DS_OCTETS_FIT(out, s->hsize) ? DS_OK : DS_ERR_CALLBACK;
 }
 
 static ds_status_t rc_put_hex(rc_state_t *s, rc_buf_t *b,
                               const unsigned char *h) {
   char hex[2 * DS_DIGEST_MAX_SIZE + 1];
-  ds_digest_hex(h, s->hsize, hex);
+  if (ds_digest_hex(h, s->hsize, hex) != DS_OK) {
+    return DS_ERR_CALLBACK;
+  }
   return rc_put(b, hex, 2 * s->hsize, s->ctx);
 }
 
@@ -1265,9 +1277,18 @@ static ds_status_t rc_first_degree(rc_state_t *s) {
     }
     s->dg->init(s->hs);
     for (i = 0; i < m; i++) {
+      if (!DS_OCTETS_FIT(lines[i].p, lines[i].len)) {
+        st = DS_ERR_RANGE;
+        break;
+      }
       s->dg->update(s->hs, lines[i].p, lines[i].len);
     }
-    s->dg->final(s->hs, s->hf + b * s->hsize);
+    if (st == DS_OK) {
+      s->dg->final(s->hs, s->hf + b * s->hsize);
+      if (!DS_OCTETS_FIT(s->hf + b * s->hsize, s->hsize)) {
+        st = DS_ERR_CALLBACK;
+      }
+    }
   }
   ds_context_free(s->ctx, lines);
   return st;
@@ -1313,7 +1334,7 @@ static ds_status_t rc_related(rc_state_t *s, size_t related, size_t q, int c,
     }
   }
   if (st == DS_OK) {
-    rc_hash(s, s->line.p, s->line.len, out);
+    st = rc_hash(s, s->line.p, s->line.len, out);
   }
   return st;
 }
@@ -1480,7 +1501,10 @@ static ds_status_t rc_ndegree(rc_state_t *s, size_t n, unsigned char *out) {
       break;
     case RC_GROUP:
       if (f->g == f->nrel) {
-        rc_hash(s, f->data.p, f->data.len, f->result);
+        st = rc_hash(s, f->data.p, f->data.len, f->result);
+        if (st != DS_OK) {
+          break;
+        }
         if (--s->top == 0) {
           memcpy(out, f->result, s->hsize);
           return DS_OK;
@@ -2016,6 +2040,10 @@ static ds_status_t rc_finish(rc_state_t *s, ds_rdfc_result_t *r) {
   size_t i;
   size_t bytes = 0;
   ds_status_t st = DS_OK;
+  if (s->nq >= (size_t)-1 / sizeof(rc_line_t) ||
+      s->nb >= (size_t)-1 / sizeof(size_t)) {
+    return DS_ERR_OVERFLOW;
+  }
   memset(&out, 0, sizeof(out));
   lines =
       (rc_line_t *)ds_context_alloc(s->ctx, (s->nq + 1) * sizeof(rc_line_t));
@@ -2046,7 +2074,15 @@ static ds_status_t rc_finish(rc_state_t *s, ds_rdfc_result_t *r) {
   }
   /* labels: "input\0c14nK\0" each */
   for (i = 0; i < s->nb; i++) {
-    bytes += s->label_len[i] + 1 + 4 + 3 * sizeof(size_t) + 1;
+    if (!ds_size_add(bytes, s->label_len[i], &bytes) ||
+        !ds_size_add(bytes, 6 + DS_DECIMAL_DIGITS(size_t), &bytes)) {
+      st = DS_ERR_OVERFLOW;
+      goto done;
+    }
+  }
+  if (bytes == (size_t)-1 || s->nb >= (size_t)-1 / sizeof(ds_rdfc_label_t)) {
+    st = DS_ERR_OVERFLOW;
+    goto done;
   }
   r->strings = (char *)ds_context_alloc(s->ctx, bytes + 1);
   r->labels = (ds_rdfc_label_t *)ds_context_alloc(
@@ -2119,7 +2155,7 @@ ds_status_t ds_rdfc_canonicalize(const ds_rdf_dataset_t *dataset,
   }
   s.max_node = options->max_node_calls;
   s.max_total = options->max_calls;
-  s.hs = ds_context_alloc(s.ctx, s.dg->state_size + 1);
+  s.hs = ds_context_alloc(s.ctx, s.dg->state_size == 0 ? 1 : s.dg->state_size);
   if (s.hs == NULL) {
     return DS_ERR_ALLOC;
   }
