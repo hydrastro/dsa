@@ -3,8 +3,10 @@
 Containers do not lock individual calls. Synchronize the entire compound
 operation, including lookup followed by use of a borrowed pointer and all steps
 of iteration. Sharing a mutable context can require the same lock even across
-otherwise independent containers; see `context.h`. The generic `ds_iter_t` shell
-provides neither a snapshot nor automatic invalidation detection.
+otherwise independent containers. See [context.h](../include/dsa/core/context.h).
+A [generic cursor](composition.md) borrows its source. Its current item expires
+on movement or destruction. Keep the source structurally unchanged. Use
+`item.writable` only when the adapter explicitly permits value updates.
 
 | Family | Borrowed views and mutation |
 |---|---|
@@ -14,7 +16,7 @@ provides neither a snapshot nor automatic invalidation detection.
 | Open, Swiss and Robin Hood maps | Treat insert/remove/clear/reserve/compact/destroy, including failed mutations, as invalidating slot cursors and borrowed key/value pointers. Replacement keeps no general lifetime promise. |
 | Generic hash table | Iterators borrow linked node storage. Do not mutate during a walk; resizing can rebuild nodes. To resume across a completed mutation, retain an application-owned key and look up its node again. |
 | Dynamic vectors/deques/heaps | Growth moves backing storage; shifts and heap repair also change element positions without growth. Stable handles exist only in APIs that explicitly provide them. |
-| `pq_iface` addressable queues | Handles survive updates and native melds. Reacquire the payload address after changes. Copying meld expires transferred source handles. Removal, pop, clear and destruction end a handle's lifetime. |
+| `pq_iface` addressable queues | Handles survive updates and native melds. Reacquire the payload address after changes. Copying meld expires transferred source handles. A failed atomic meld preserves all live handles. Removal, pop, clear and destruction end a handle's lifetime. |
 | Hypergraphs | Edge handles survive unrelated edits. Member/value pointers belong to the edge; member replacement invalidates member views. Incidence sequences and derived graph views must be reacquired after mutation attempts. |
 | Jelly-fish | Successful assignment, insertion or deletion rebuilds the shape and invalidates all views. Failed rebuilds preserve old views. Value replacement retains addresses but changes bytes. |
 | Mutable tries | Structural edits may replace compressed/adaptive nodes. Keep keys separately when resuming; use the generic trie's documented preorder pruning protocol where applicable. |

@@ -6,6 +6,9 @@ The [module catalog](catalog.md) links to individual public headers, and the
 
 | Guide | What it explains |
 |---|---|
+| [Choosing a container](choosing.md) | Compare backends, transfer policies, memory costs and failure guarantees |
+| [Iteration and working memory](composition.md) | Borrowed views, lazy streams and sizing scratch arrays |
+| [Compatibility](compatibility.md) | Binary layout checks, compiler settings and file formats |
 | [Ownership](ownership.md) | Allocation, borrowing, cloning, destruction and persistent versions |
 | [Mutation and lifetimes](container-lifetimes.md) | Cursor invalidation, stable handles and external synchronization |
 | [Component contracts](contracts.md) | Interchangeable backends, resource traits, failure guarantees and costs |

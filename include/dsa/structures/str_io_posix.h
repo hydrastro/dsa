@@ -1,6 +1,5 @@
 #ifndef DS_IO_POSIX_H
 #define DS_IO_POSIX_H
-#pragma once
 #include <stddef.h>
 
 #ifdef __cplusplus

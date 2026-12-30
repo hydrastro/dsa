@@ -167,7 +167,8 @@ ds_hash_table_t *ds_hash_table_clone(ds_hash_table_t *table);
 /* Borrowed newest-first cursor. No table mutation during iteration: resizing
  * may replace node storage, and removing a pending node invalidates state.
  * Keep the table alive and synchronize the whole iteration externally. */
-ds_status_t ds_hash_table_iter_init(ds_hash_table_t *table, ds_iter_t *iter);
+ds_status_t ds_hash_table_iter_init(const ds_hash_table_t *table,
+                                    ds_iter_t *it);
 
 ds_hash_node_t *ds_hash_node_create(ds_hash_table_t *table, void *key,
                                     void *value);

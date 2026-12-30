@@ -529,44 +529,8 @@ static ds_status_t tt_commit(ds_topology_tree_t *t, size_t u, size_t v) {
   return st;
 }
 
-ds_status_t ds_topology_tree_rebuild(ds_topology_tree_t *t) {
-  size_t v, l;
-  ds_status_t st;
-  if (t == NULL) {
-    return DS_ERR_NULL;
-  }
-  /* drop every cluster above level 0 and start again from the vertices */
-  st = tt_level_room(t, 0, t->vertices);
-  if (st != DS_OK) {
-    return st;
-  }
-  for (l = 0; l < t->levels; l++) {
-    t->pending_count[l] = 0;
-  }
-  t->count = t->vertices;
-  t->free_list = TT_NONE;
-  t->dead = TT_NONE;
-  t->work = 0;
-  for (v = 0; v < t->vertices; v++) {
-    t->clusters[v].parent = TT_NONE;
-    t->clusters[v].alive = true;
-    t->clusters[v].fresh = false;
-    tt_vertex_edges(t, v);
-    if (t->value_size > 0) {
-      memcpy(tt_spine(t, v), tt_value(t, v), t->value_size);
-    }
-    t->pending[0][t->pending_count[0]++] = v;
-  }
-  t->broken = 1;
-  st = tt_process(t);
-  tt_bury(t);
-  if (st == DS_OK) {
-    t->broken = 0;
-  }
-  return st;
-}
-
 ds_status_t ds_topology_tree_link(ds_topology_tree_t *t, size_t u, size_t v) {
+  ds_status_t st;
   if (t == NULL) {
     return DS_ERR_NULL;
   }
@@ -577,8 +541,9 @@ ds_status_t ds_topology_tree_link(ds_topology_tree_t *t, size_t u, size_t v) {
       ds_topology_tree_connected(t, u, v)) {
     return DS_ERR_STATE;
   }
-  if (tt_reserve(t, u, v) != DS_OK) { /* before changing the forest */
-    return DS_ERR_ALLOC;
+  st = tt_reserve(t, u, v);
+  if (st != DS_OK) {
+    return st;
   }
   t->adj[3 * u + t->degree[u]++] = v;
   t->adj[3 * v + t->degree[v]++] = u;
@@ -586,6 +551,7 @@ ds_status_t ds_topology_tree_link(ds_topology_tree_t *t, size_t u, size_t v) {
 }
 
 ds_status_t ds_topology_tree_cut(ds_topology_tree_t *t, size_t u, size_t v) {
+  ds_status_t st;
   size_t k;
   if (t == NULL) {
     return DS_ERR_NULL;
@@ -596,8 +562,9 @@ ds_status_t ds_topology_tree_cut(ds_topology_tree_t *t, size_t u, size_t v) {
   if (t->broken || !tt_has_edge(t, u, v)) {
     return DS_ERR_STATE;
   }
-  if (tt_reserve(t, u, v) != DS_OK) {
-    return DS_ERR_ALLOC;
+  st = tt_reserve(t, u, v);
+  if (st != DS_OK) {
+    return st;
   }
   for (k = 0; t->adj[3 * u + k] != v; k++) {
   }
@@ -917,5 +884,131 @@ ds_status_t ds_topology_tree_check(const ds_topology_tree_t *t,
   }
   ds_context_free(t->context, scratch);
   *out_valid = ok;
+  return DS_OK;
+}
+
+static ds_status_t tt_stage(const ds_topology_tree_t *t,
+                            ds_topology_tree_t *copy) {
+  size_t v;
+  ds_status_t st = ds_topology_tree_init(copy, t->vertices, t->value_size,
+                                         t->values, t->combine, t->user,
+                                         t->context);
+  if (st != DS_OK) {
+    return st;
+  }
+  st = tt_level_room(copy, 0, t->vertices);
+  if (st == DS_OK) {
+    for (v = 0; v < t->vertices; v++) {
+      copy->degree[v] = t->degree[v];
+      memcpy(copy->adj + 3 * v, t->adj + 3 * v, t->degree[v] * sizeof(size_t));
+    }
+    for (v = 0; v < t->vertices; v++) {
+      tt_vertex_edges(copy, v);
+      copy->pending[0][copy->pending_count[0]++] = v;
+    }
+    st = tt_process(copy);
+    tt_bury(copy);
+  }
+  if (st != DS_OK) {
+    ds_topology_tree_destroy(copy);
+  }
+  return st;
+}
+
+static void tt_publish(ds_topology_tree_t *t, const ds_topology_tree_t *copy) {
+  ds_topology_tree_t old = *t;
+  *t = *copy;
+  ds_topology_tree_destroy(&old);
+}
+
+ds_status_t ds_topology_tree_rebuild(ds_topology_tree_t *t) {
+  ds_topology_tree_t copy;
+  ds_status_t st;
+  if (t == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (t->clusters == NULL) {
+    return DS_ERR_STATE;
+  }
+  st = tt_stage(t, &copy);
+  if (st == DS_OK) {
+    tt_publish(t, &copy);
+  }
+  return st;
+}
+
+ds_status_t ds_topology_tree_apply_atomic(
+    ds_topology_tree_t *t, const ds_edge_edit_t *edits, size_t count,
+    size_t *failed_index) {
+  ds_topology_tree_t copy;
+  size_t i;
+  ds_status_t st;
+  if (failed_index != NULL) {
+    *failed_index = count;
+  }
+  if (t == NULL || (count != 0 && edits == NULL)) {
+    return DS_ERR_NULL;
+  }
+  if (t->clusters == NULL || t->broken) {
+    return DS_ERR_STATE;
+  }
+  if (count == 0) {
+    return DS_OK;
+  }
+  if (count > (size_t)-1 / sizeof(*edits)) {
+    return DS_ERR_OVERFLOW;
+  }
+  st = tt_stage(t, &copy);
+  if (st != DS_OK) {
+    return st;
+  }
+  for (i = 0; i < count; i++) {
+    const ds_edge_edit_t *e = &edits[i];
+    if (e->action == DS_EDGE_INSERT) {
+      st = ds_topology_tree_link(&copy, e->u, e->v);
+    } else if (e->action == DS_EDGE_DELETE) {
+      st = ds_topology_tree_cut(&copy, e->u, e->v);
+    } else {
+      st = DS_ERR_INVALID;
+    }
+    if (st != DS_OK) {
+      ds_topology_tree_destroy(&copy);
+      if (failed_index != NULL) {
+        *failed_index = i;
+      }
+      return st;
+    }
+  }
+  tt_publish(t, &copy);
+  return DS_OK;
+}
+
+ds_status_t ds_topology_tree_connected_checked(
+    const ds_topology_tree_t *t, size_t u, size_t v, bool *out) {
+  if (t == NULL || out == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (t->clusters == NULL || t->broken) {
+    return DS_ERR_STATE;
+  }
+  if (u >= t->vertices || v >= t->vertices) {
+    return DS_ERR_RANGE;
+  }
+  *out = ds_topology_tree_connected(t, u, v);
+  return DS_OK;
+}
+
+ds_status_t ds_topology_tree_component_size_checked(
+    const ds_topology_tree_t *t, size_t v, size_t *out) {
+  if (t == NULL || out == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (t->clusters == NULL || t->broken) {
+    return DS_ERR_STATE;
+  }
+  if (v >= t->vertices) {
+    return DS_ERR_RANGE;
+  }
+  *out = ds_topology_tree_component_size(t, v);
   return DS_OK;
 }

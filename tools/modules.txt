@@ -1,0 +1,277 @@
+# Module followed by its direct implementation dependencies.
+algorithms/adaptive_huffman algorithms/prefix_code
+algorithms/alternating_tm algorithms/game algorithms/hash core/context structures/map_iface structures/turing_machine
+algorithms/anneal algorithms/random core/context
+algorithms/bits
+algorithms/cartesian_tree core/context
+algorithms/combinatorics
+algorithms/compress algorithms/prefix_code algorithms/sort core/context
+algorithms/crc32c
+algorithms/delaunay algorithms/robust_predicates algorithms/space_order core/checked core/context
+algorithms/dynamization core/context
+algorithms/ed25519 algorithms/sha2
+algorithms/elem
+algorithms/exact_sum
+algorithms/external_sort algorithms/elem algorithms/kway_merge algorithms/sort core/checked core/context
+algorithms/facility algorithms/flow core/context
+algorithms/fft core/checked core/context
+algorithms/flow core/checked core/context
+algorithms/game core/context
+algorithms/geo_opt core/context
+algorithms/geometry algorithms/robust_predicates core/checked core/context
+algorithms/graph_conn algorithms/graph_view core/context
+algorithms/graph_np core/context
+algorithms/graph_path algorithms/graph_struct algorithms/graph_view core/context structures/vec
+algorithms/graph_struct algorithms/graph_view core/context
+algorithms/graph_view core/checked core/context structures/adj_matrix structures/hypergraph structures/indexed_heap structures/pq_iface
+algorithms/hash algorithms/crc32c
+algorithms/hash_family algorithms/numeric
+algorithms/hmm core/checked core/context
+algorithms/hsadelta algorithms/sha2 algorithms/sort core/checked core/context structures/map_iface structures/suffix_array structures/vec
+algorithms/karnaugh core/context
+algorithms/knapsack core/context
+algorithms/kway_merge core/checked core/context
+algorithms/lattice core/context
+algorithms/lca core/checked core/context
+algorithms/ld_signature algorithms/ed25519 algorithms/rdf_canon algorithms/sha2 core/context
+algorithms/logic_graph algorithms/graph_view core/checked core/context
+algorithms/lp core/checked core/context
+algorithms/lsh algorithms/hash algorithms/numeric core/context
+algorithms/markov algorithms/random core/context
+algorithms/matching core/context
+algorithms/matrix core/checked core/context
+algorithms/model_check core/context
+algorithms/multiflow algorithms/lp core/checked core/context
+algorithms/number_theory algorithms/numeric
+algorithms/numeric
+algorithms/numerical algorithms/numeric core/context
+algorithms/parallel_sim core/checked core/context core/executor
+algorithms/perfect_hash algorithms/hash core/context
+algorithms/phonetic core/context
+algorithms/planarity algorithms/graph_view core/context
+algorithms/prefix_code core/context
+algorithms/quantum_reference algorithms/fft algorithms/numeric algorithms/random core/checked core/context
+algorithms/random core/context
+algorithms/rdf_canon algorithms/sha2 core/checked core/context
+algorithms/rice_integral
+algorithms/robust_predicates core/context
+algorithms/scan core/checked core/context core/executor core/iter
+algorithms/schorr_waite
+algorithms/sdp algorithms/matrix algorithms/random core/context
+algorithms/search
+algorithms/select algorithms/elem algorithms/sort
+algorithms/sequence algorithms/elem
+algorithms/sha2
+algorithms/sort algorithms/elem
+algorithms/sort_classic algorithms/elem
+algorithms/sort_dist algorithms/elem algorithms/select algorithms/sort algorithms/sort_misc core/checked core/context
+algorithms/sort_heap algorithms/elem algorithms/kway_merge algorithms/sort core/context
+algorithms/sort_misc algorithms/elem algorithms/kway_merge algorithms/select algorithms/sort core/context
+algorithms/space_order
+algorithms/steiner core/checked core/context
+algorithms/str_algo core/context structures/str
+algorithms/string_approx core/context
+algorithms/string_search core/checked core/context structures/suffix_automaton
+algorithms/stringology core/context
+algorithms/tree_edit core/checked core/context
+algorithms/tsp algorithms/weighted_matching core/context
+algorithms/visibility algorithms/robust_predicates core/context
+algorithms/voronoi algorithms/delaunay algorithms/robust_predicates core/checked core/context
+algorithms/weighted_matching core/checked core/context
+core/allocators core/checked core/context
+core/buddy_allocator core/checked core/context
+core/checked
+core/context core/checked core/diagnostic core/error
+core/diagnostic core/checked core/context
+core/diagnostic_log core/checked core/context core/diagnostic structures/rrb_vector
+core/error core/context core/diagnostic core/status
+core/executor
+core/i18n algorithms/hash core/context core/diagnostic structures/map_iface structures/vec
+core/i18n_catalog core/context core/i18n structures/vec
+core/i18n_locale core/i18n
+core/iter
+core/platform
+core/result core/checked core/context core/diagnostic core/diagnostic_log core/error core/schema
+core/schema core/checked
+core/stage core/checked core/context
+core/status
+core/version
+structures/ab_tree core/checked core/context
+structures/adj_matrix core/checked core/context
+structures/aho_corasick core/context
+structures/amq_iface algorithms/crc32c core/checked core/context structures/cuckoo_filter structures/quotient_filter structures/xor_filter
+structures/array_deque core/context
+structures/art core/context
+structures/association_list core/context
+structures/aug_treap core/checked core/context structures/vec
+structures/automaton core/context
+structures/avl core/context
+structures/bang_file core/context
+structures/bdd core/context
+structures/binary_tree_repr core/context
+structures/binomial_heap
+structures/bip_buffer core/context
+structures/bitset core/context
+structures/bitvector core/context
+structures/bloom_filter algorithms/hash core/context
+structures/bp_tree core/checked core/context structures/rank_select
+structures/bplus_tree core/context core/iter
+structures/bsp_tree core/context
+structures/bst core/context
+structures/btree core/context
+structures/cactus_stack core/context
+structures/calendar_queue core/context structures/vec
+structures/cellular_automaton core/context
+structures/chromatic_tree core/checked core/context
+structures/circular_buffer core/context
+structures/coalesced_map core/checked core/context core/stage
+structures/confluent_list core/context
+structures/count_min_sketch core/context
+structures/critbit_tree core/context
+structures/cuckoo_filter core/context
+structures/cuckoo_map core/checked core/context core/stage
+structures/d_tree core/context
+structures/decremental_msf algorithms/exact_sum core/context structures/euler_tour_tree structures/map_iface
+structures/deque core/context
+structures/dfuds core/checked core/context structures/bp_tree structures/rank_select
+structures/diet core/context
+structures/disjoint_set core/context
+structures/dlist core/context core/iter
+structures/dynamic_connectivity core/context structures/euler_tour_tree structures/map_iface
+structures/dynamic_hash core/context
+structures/dynamic_msf algorithms/exact_sum core/context structures/decremental_msf structures/map_iface
+structures/elastic_trie core/context
+structures/elias_fano core/checked core/context
+structures/enfilade core/context core/stage
+structures/euler_tour_tree core/checked core/context structures/map_iface
+structures/extendible_hash core/checked core/context core/stage
+structures/fault_store core/checked core/context structures/pager
+structures/fenwick_tree core/checked core/context
+structures/fibonacci_heap core/context core/iter
+structures/finger_tree core/checked core/context core/schema
+structures/fm_index algorithms/stringology core/checked core/context structures/rank_select structures/wavelet_matrix
+structures/fusion_tree core/context core/stage
+structures/gap_buffer core/context
+structures/graph core/checked core/context structures/pq_iface
+structures/grid_file core/context
+structures/hamt core/context
+structures/hash_heap core/context
+structures/hash_table core/context core/iter
+structures/hb_tree core/context
+structures/heap core/context
+structures/history core/context structures/ordered_iface
+structures/history_adapters core/context structures/history structures/map_iface
+structures/hollow_heap core/checked core/context core/iter
+structures/hypergraph core/checked core/context structures/map_iface structures/vec
+structures/hyperloglog core/context
+structures/iblt algorithms/hash core/checked core/context
+structures/implicit_treap core/checked core/context
+structures/indexed_heap core/context
+structures/interval_tree core/context structures/aug_treap
+structures/inversion_list core/context
+structures/inverted_index core/checked core/context structures/map_iface structures/pq_iface
+structures/jellyfish algorithms/sort core/checked core/context structures/list structures/ordered_iface
+structures/jump_list core/context
+structures/k2_tree core/context
+structures/kd_tree core/context
+structures/kdb_tree core/context
+structures/lazy_segment_tree core/context
+structures/linear_hash_map core/checked core/stage structures/vec
+structures/link_cut_tree core/checked core/context
+structures/list core/context core/iter
+structures/louds core/checked core/context structures/rank_select
+structures/lru_cache core/context structures/rh_map
+structures/lsm_tree algorithms/crc32c core/checked core/context core/iter core/stage structures/pager structures/sstable
+structures/map_iface core/context core/iter structures/coalesced_map structures/cuckoo_map structures/extendible_hash structures/linear_hash_map structures/open_map structures/rh_map structures/swiss_map
+structures/meldable_heap
+structures/merkle_tree structures/vec
+structures/min_max_heap structures/vec
+structures/monotonic_queue structures/array_deque
+structures/multiset core/context
+structures/mway_btree core/context
+structures/open_map core/checked core/context core/stage
+structures/order_statistic_tree core/context
+structures/ordered_iface core/checked core/context core/iter core/stage structures/ab_tree structures/fusion_tree
+structures/p_tree core/context
+structures/packed_array core/context
+structures/paged_btree core/checked core/context structures/pager
+structures/pager core/checked core/context structures/map_iface structures/replacement
+structures/pagoda core/context
+structures/pairing_heap core/context
+structures/persistent_hamt core/checked core/context
+structures/persistent_rbt core/context
+structures/persistent_trie core/context
+structures/persistent_vector core/checked core/context core/iter core/schema
+structures/plop_hash core/checked core/context
+structures/posix_store core/context core/error
+structures/pq_iface core/checked core/context core/iter structures/binomial_heap structures/fibonacci_heap structures/hollow_heap structures/meldable_heap structures/min_max_heap structures/pairing_heap structures/rank_pairing_heap structures/shadow_heap structures/strict_fibonacci_heap structures/vec
+structures/pushdown core/context
+structures/quadtree core/context
+structures/queue core/context
+structures/quotient_filter core/checked core/context
+structures/r_index core/checked core/context structures/suffix_array
+structures/radix_heap core/context structures/vec
+structures/radix_trie core/context
+structures/rank_pairing_heap core/checked core/context core/iter
+structures/rank_select core/context structures/elias_fano
+structures/rbst core/context core/stage
+structures/rbt core/context
+structures/replacement core/context
+structures/rh_map core/context
+structures/ring_list core/context
+structures/roaring core/checked core/context
+structures/rollback_union_find core/context
+structures/rope core/context
+structures/rrb_vector core/checked core/context core/iter core/schema
+structures/rtree core/checked core/context
+structures/scapegoat_tree core/context
+structures/segment_tree core/checked core/context
+structures/self_org_list core/context
+structures/shadow_heap core/checked core/context core/stage
+structures/sieve_cache core/context structures/rh_map
+structures/signature_file algorithms/hash core/context
+structures/skip_list core/context
+structures/slot_map core/context
+structures/sorted_list core/context
+structures/sparse_matrix core/context
+structures/sparse_set core/context
+structures/sparse_table core/context
+structures/spiral_storage core/context
+structures/splay_tree core/context
+structures/sstable algorithms/crc32c core/checked core/context core/iter core/stage structures/amq_iface
+structures/stack core/context
+structures/str core/context
+structures/str_io algorithms/str_algo
+structures/str_io_posix
+structures/str_unicode structures/str structures/unicode_runtime
+structures/strict_fibonacci_heap core/context core/iter
+structures/string_map core/context structures/hash_table
+structures/suffix_array core/checked core/context
+structures/suffix_automaton core/context
+structures/suffix_tree core/context
+structures/swiss_map core/context
+structures/threaded_tree core/context
+structures/timer_wheel
+structures/top_tree core/checked core/context
+structures/topology_tree core/context
+structures/treap core/context
+structures/tree_automaton core/context
+structures/trie core/context structures/hash_table
+structures/trie_stores core/context structures/rh_map structures/trie structures/vec
+structures/tst core/context
+structures/turing_machine core/context
+structures/two_choice_map core/context
+structures/ub_tree core/context
+structures/unicode_runtime core/context structures/str structures/str_unicode
+structures/veb_tree core/context structures/rh_map
+structures/vec core/context core/iter
+structures/wal_store algorithms/crc32c core/checked core/context structures/map_iface structures/pager
+structures/wavelet_matrix core/checked core/context structures/rank_select
+structures/wavelet_tree core/context structures/bitvector
+structures/wb_tree core/context
+structures/weak_heap core/context structures/vec
+structures/xfast_trie core/checked core/context structures/map_iface
+structures/xor_filter core/checked core/context
+structures/yfast_trie core/context structures/ordered_iface structures/xfast_trie
+structures/zdd core/context
+structures/zipper core/context

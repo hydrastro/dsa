@@ -411,3 +411,30 @@ ds_status_t ds_list_walk_reverse_with(ds_list_t *container,
   }
   return st;
 }
+
+static ds_status_t list_step(ds_iter_t *it, bool reverse, ds_iter_item_t *item) {
+  const ds_list_t *list = (const ds_list_t *)it->source;
+  const ds_list_node_t *node = (const ds_list_node_t *)it->cursor.link;
+  (void)reverse;
+  if (node == list->nil) {
+    return DS_ERR_STATE;
+  }
+  it->cursor.link = node->next;
+  item->node = node;
+  item->value = node;
+  item->value_size = sizeof(*node);
+  return DS_OK;
+}
+
+ds_status_t ds_list_iter_init(const ds_list_t *list, ds_iter_t *it) {
+  ds_status_t st;
+  if (list == NULL) {
+    return DS_ERR_NULL;
+  }
+  st = ds_iter_init(it, list, NULL, list_step, NULL,
+                    DS_ITER_SIZED, list->size);
+  if (st == DS_OK) {
+    it->cursor.link = list->head;
+  }
+  return st;
+}

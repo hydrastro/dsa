@@ -71,6 +71,7 @@
  * Memory comes from the ds_context_t.
  */
 
+#include <dsa/core/iter.h>
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
 #include <dsa/structures/amq_iface.h>
@@ -364,6 +365,11 @@ ds_status_t ds_sstable_merge_opts(const ds_sstable_t *tables, size_t n,
                                   const ds_sstable_options_t *options,
                                   unsigned char **out, size_t *out_len,
                                   ds_context_t *context);
+
+/* Borrow an initialized cursor. The first step positions it at the
+ * first entry. item.node points to the cursor (including tombstone).
+ * Destroy the view first, then destroy the cursor separately. */
+ds_status_t ds_sstable_as_iter(ds_sstable_iter_t *cursor, ds_iter_t *it);
 
 #ifdef __cplusplus
 }

@@ -38,6 +38,7 @@
 
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
+#include <dsa/structures/edge_edit.h>
 #include <dsa/core/boolean.h>
 #include <stddef.h>
 
@@ -95,24 +96,39 @@ ds_status_t ds_topology_tree_init(ds_topology_tree_t *t, size_t vertices,
                                   ds_context_t *context);
 void ds_topology_tree_destroy(ds_topology_tree_t *t);
 /*
- * Failure contract: link and cut reserve cluster slots and per-level work
- * lists for the bound on the re-clustering before touching the forest, so
- * an update that changed an edge never allocates. Should an allocation
- * still fail after the edge was changed, the edge change stands, the call
- * returns the error and the tree is marked broken: queries then answer as
- * for an absent vertex (connected false, sizes 0, DS_ERR_STATE) and
- * updates return DS_ERR_STATE until ds_topology_tree_rebuild succeeds.
+ * Link and cut reserve cluster slots and per-level work lists before
+ * editing adjacency. A reservation error leaves the forest unchanged.
+ * If a later re-clustering step fails, the edge change stands and the tree
+ * is marked broken. Checked queries and updates then return DS_ERR_STATE
+ * until ds_topology_tree_rebuild succeeds. Use the atomic batch operation
+ * below to require rollback even for a single edge.
  *
  * Aggregates combine values in an order that follows the clustering, which
  * changes with updates: use a commutative combine (or accept that the
  * order is unspecified).
  */
-/* rebuild the whole hierarchy from the adjacency (clears `broken`) */
+/* Stage a second hierarchy from adjacency and vertex values. An error
+ * preserves the original state. Success clears broken and replaces IDs. */
 ds_status_t ds_topology_tree_rebuild(ds_topology_tree_t *t);
 /* DS_ERR_STATE if u and v are connected or a degree would exceed 3 */
 ds_status_t ds_topology_tree_link(ds_topology_tree_t *t, size_t u, size_t v);
 /* DS_ERR_STATE if there is no edge u-v */
 ds_status_t ds_topology_tree_cut(ds_topology_tree_t *t, size_t u, size_t v);
+/* Apply a batch under exclusive access. Only DS_OK commits. On any other
+ * status the original object is unchanged. Optional failed_index receives
+ * the rejected edit's index or count on preparation failure or success.
+ * Keep this output separate from all inputs. Empty batches allocate nothing.
+ * Staging copies the adjacency and vertex values and rebuilds the hierarchy.
+ * Success invalidates cluster identifiers. The combiner may run on abort. */
+ds_status_t ds_topology_tree_apply_atomic(
+    ds_topology_tree_t *t, const ds_edge_edit_t *edits, size_t count,
+    size_t *failed_index);
+/* Checked queries leave *out unchanged on error. DS_ERR_STATE indicates
+ * a broken or uninitialized (zeroed) object, DS_ERR_RANGE a bad vertex. */
+ds_status_t ds_topology_tree_connected_checked(
+    const ds_topology_tree_t *t, size_t u, size_t v, bool *out);
+ds_status_t ds_topology_tree_component_size_checked(
+    const ds_topology_tree_t *t, size_t v, size_t *out);
 bool ds_topology_tree_connected(const ds_topology_tree_t *t, size_t u,
                                 size_t v);
 size_t ds_topology_tree_component_size(const ds_topology_tree_t *t, size_t v);

@@ -117,7 +117,10 @@ items. A native meld preserves them.
 If other code holds handles that you need to keep using, select
 `DS_PQ_MELD_NATIVE`. If the queues share an item representation but
 cannot meld natively, this mode returns `DS_ERR_UNSUPPORTED` with both
-queues intact. See [the queue example](../examples/meld_queues.c).
+queues intact. If the items must move as one transaction, select
+`DS_PQ_MELD_ATOMIC`. On a copying failure it rolls back the destination
+and leaves all source handles usable. See [the queue example](../examples/meld_queues.c)
+and [the four transfer policies](choosing.md#transferring-jobs).
 
 ## Keep domain Results separate from operation status
 
@@ -138,9 +141,12 @@ and [catalogs and locale policies](i18n-catalogs.md).
 
 ## Iterate and retain versions deliberately
 
-`ds_iter_t` is a generic iterator shell, not a snapshot or an automatic mutation
-guard. Follow the concrete container's invalidation rules, and destroy any
-owned iterator state even when a walk ends early.
+`ds_iter_next` publishes a borrowed item on `DS_OK` and returns `DS_STOP`
+at the end. Use `ds_iter_filter`, `ds_iter_map` and `ds_iter_chain` to
+combine sources without allocating an intermediate collection. Destroy the
+outer cursor first, followed by its inputs. Keep each underlying container
+alive and structurally unchanged. The [iteration guide](composition.md)
+compares navigation, lifetimes and caller-supplied scratch space.
 
 Persistent containers return immutable versions that share storage. Retain a
 version while using its views and release every owned reference. A borrowed

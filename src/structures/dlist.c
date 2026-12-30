@@ -354,3 +354,32 @@ ds_status_t ds_dlist_walk_reverse_with(ds_dlist_t *container,
   }
   return DS_OK;
 }
+
+static ds_status_t dlist_step(ds_iter_t *it, bool reverse, ds_iter_item_t *item) {
+  const ds_dlist_t *list = (const ds_dlist_t *)it->source;
+  const ds_dlist_node_t *node = (const ds_dlist_node_t *)it->cursor.link;
+  if (reverse) {
+    node = node->prev;
+  }
+  if (node == list->nil) {
+    return DS_ERR_STATE;
+  }
+  it->cursor.link = reverse ? node : node->next;
+  item->node = node;
+  item->value = node;
+  item->value_size = sizeof(*node);
+  return DS_OK;
+}
+
+ds_status_t ds_dlist_iter_init(const ds_dlist_t *list, ds_iter_t *it) {
+  ds_status_t st;
+  if (list == NULL) {
+    return DS_ERR_NULL;
+  }
+  st = ds_iter_init(it, list, NULL, dlist_step, NULL,
+                    DS_ITER_SIZED | DS_ITER_BIDIRECTIONAL, list->size);
+  if (st == DS_OK) {
+    it->cursor.link = list->head;
+  }
+  return st;
+}

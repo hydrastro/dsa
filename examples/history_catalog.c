@@ -52,7 +52,7 @@ static void destroy_inventory(void *state) {
 static void *clone_inventory(void *state, void *user) {
   ds_map_t *source = (ds_map_t *)state;
   ds_map_t *copy = (ds_map_t *)create_inventory(user);
-  size_t cursor = 0;
+  ds_map_cursor_t cursor = DS_MAP_CURSOR_INIT;
   const void *key;
   void *value;
   ds_status_t st;

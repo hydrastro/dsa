@@ -58,6 +58,7 @@
 
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
+#include <dsa/core/iter.h>
 #include <dsa/core/boolean.h>
 #include <stddef.h>
 
@@ -130,6 +131,10 @@ bool ds_sf_heap_check(const ds_sf_heap_t *h);
 void ds_sf_heap_measures(const ds_sf_heap_t *h, size_t *out_active_roots,
                          size_t *out_total_loss, size_t *out_root_degree,
                          size_t *out_max_degree);
+
+/* Borrow live values in unspecified order. No mutation during traversal.
+ * A full traversal takes linear time. */
+ds_status_t ds_sf_heap_as_iter(const ds_sf_heap_t *h, ds_iter_t *out);
 
 #ifdef __cplusplus
 }

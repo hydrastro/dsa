@@ -92,6 +92,7 @@
 
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
+#include <dsa/core/iter.h>
 #include <dsa/structures/pager.h>
 #include <dsa/structures/sstable.h>
 #include <dsa/core/boolean.h>
@@ -255,6 +256,11 @@ ds_status_t ds_lsm_iter_seek(ds_lsm_iter_t *it, const void *key,
                              size_t key_len);
 ds_status_t ds_lsm_iter_next(ds_lsm_iter_t *it);
 bool ds_lsm_iter_valid(const ds_lsm_iter_t *it);
+/* Borrow an initialized iterator. First advance starts at the first live
+ * key, skipping obsolete versions and tombstones. An advance may perform
+ * I/O. Use cursor only through this adapter until ds_iter_destroy, then
+ * destroy the native iterator separately. Keep the tree unchanged. */
+ds_status_t ds_lsm_as_iter(ds_lsm_iter_t *cursor, ds_iter_t *it);
 
 #ifdef __cplusplus
 }

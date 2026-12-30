@@ -26,6 +26,8 @@
  *   DS_PQ_MELD_ANY_CONTEXT  native meld also between queues with different
  *                        contexts (nodes remember the context that
  *                        allocated them)
+ *   DS_PQ_REVERSIBLE_PUSH  supports reverse-order rollback of a batch of
+ *                        fresh pushes, including after a push failure
  *   DS_PQ_MOVING_ITEMS   items move inside the queue: pointers from top()
  *                        and item() are valid only until the next push,
  *                        pop, update or remove (handles stay valid); other
@@ -61,16 +63,18 @@
  * repairs the parent links of two child lists, O(log n) each
  *   ds_pq_leftist_ops()    log      log      log      log      log      log
  *     leftist tree (dsa/structures/meldable_heap.h): rank refresh stops within
- * the O(log n) rank bound ds_pq_weight_ops()     log      log      n        n
- * n        log weight-biased leftist tree: removal refreshes subtree weights
- * up the whole ancestor chain, which can be a left chain of linear height
+ *     the O(log n) rank bound
+ *   ds_pq_weight_ops()     log      log      n        n        n        log
+ *     Weight-biased leftist removal refreshes subtree weights up the
+ *     whole ancestor chain, which can be a left chain of linear height.
  *   ds_pq_skew_ops()       n/log    n/log    n/?      n/?      n/?      n/log
  *     skew heap: the amortized analysis covers push, pop and meld only
  *   ds_pq_random_ops()     n/log    n/log    n/log    n/log    n/log    n/log
  *     randomized meldable heap (expected bounds)
  *   ds_pq_pairing_ops()    1        n/log    1/o(log) n/log    n/log    1
  *     pairing heap (dsa/structures/pairing_heap.h); native meld across
- * contexts ds_pq_hollow_ops()     1        n/log    n/1      n/log    n/log 1
+ *     contexts
+ *   ds_pq_hollow_ops()     1        n/log    n/1      n/log    n/log    1
  *     hollow heap (dsa/structures/hollow_heap.h): decrease leaves the old node
  * hollow instead of cutting; the linear worst case of decrease is the rebuild
  *     that keeps hollow nodes from outnumbering items. Items live in the
@@ -81,9 +85,10 @@
  * 2 rank rules: half trees linked in one pass at pop, decrease cuts one node
  * and lowers ranks above it (O(1) amortized, no cascading cuts); increase and
  * remove go through the minimum's relinking. Nodes never move, so item
- * pointers stay valid ds_pq_min_max_ops()    n/log    log      log      log
- * log - dsa/structures/min_max_heap.h over stable payload pointers; movement
- * callbacks maintain handle indices. The underlying heap retains both extrema.
+ *     pointers stay valid.
+ *   ds_pq_min_max_ops()    n/log    log      log      log      log      -
+ *     Stable payload pointers with move callbacks for handle indices.
+ *     The underlying heap retains both extrema.
  *   ds_pq_shadow_ops()     n/log    log^2    log      log      log^2    -
  *     dsa/structures/shadow_heap.h over stable payload pointers, automatic
  * threshold; conservative bounds include shadow folding. top scans O(log n)
@@ -109,7 +114,7 @@
  * Transferred handles stay valid and belong to pq. For pairing heaps,
  * keep the original allocation contexts alive until the transferred
  * nodes are gone.
- * Otherwise a copying meld reserves room, then pushes and pops one
+ * The incremental copying path reserves room, then pushes and pops one
  * item at a time. Only handles to transferred items in other expire.
  * If a push or pop fails, earlier transfers stand and the failing item
  * remains in other. A failed pop rolls back the new copy by handle.
@@ -122,6 +127,7 @@
  */
 
 #include <dsa/core/context.h>
+#include <dsa/core/iter.h>
 #include <dsa/core/status.h>
 #include <dsa/core/boolean.h>
 #include <stddef.h>
@@ -141,6 +147,7 @@ typedef struct ds_pq_handle_s *ds_pq_handle_t;
 #define DS_PQ_FAST_DECREASE 0x20u
 #define DS_PQ_MELD_ANY_CONTEXT 0x40u
 #define DS_PQ_MOVING_ITEMS 0x80u
+#define DS_PQ_REVERSIBLE_PUSH 0x200u
 #define DS_PQ_TOP_LOG 0x100u /* top scans a logarithmically bounded buffer */
 
 /* cost classes of ds_pq_cost_t */
@@ -190,6 +197,8 @@ typedef struct ds_pq_ops {
    * relocate storage */
   ds_status_t (*reserve)(void *pq, size_t count);
   ds_pq_costs_t costs;
+  /* Optional read-only traversal of each live item exactly once. */
+  ds_status_t (*iter)(const void *pq, ds_iter_t *out);
 } ds_pq_ops_t;
 
 typedef struct ds_pq {
@@ -236,16 +245,33 @@ bool ds_pq_is_empty(const ds_pq_t *pq);
 /* room for count more pushes without relocation (DS_OK and nothing to do
  * for backends without a reserve op) */
 ds_status_t ds_pq_reserve(ds_pq_t *pq, size_t count);
+/* Unspecified order, not priority order. Do not modify the queue during
+ * traversal. Built-in cursors allocate nothing. A full walk takes linear
+ * time in live items (allocated slots for hollow heaps). */
+ds_status_t ds_pq_as_iter(const ds_pq_t *pq, ds_iter_t *out);
+
 typedef enum ds_pq_meld_mode {
   DS_PQ_MELD_AUTO,   /* native when compatible, otherwise copy */
   DS_PQ_MELD_NATIVE, /* require stable source handles or DS_ERR_UNSUPPORTED */
-  DS_PQ_MELD_COPY    /* reinsert using the destination backend and order */
+  DS_PQ_MELD_COPY,   /* reinsert using the destination backend and order */
+  DS_PQ_MELD_ATOMIC  /* native when compatible, else reversible copying */
 } ds_pq_meld_mode_t;
 
 /* Both queues must store the same item representation. Copying supports
  * different backends and requires remove on the destination for rollback.
  * Optional out_moved counts committed transfers, including on failure.
- * An error from a native meld is final. No copying retry is attempted. */
+ * An error from a native meld is final. No copying retry is attempted.
+ *
+ * ATOMIC preserves both item sets and all existing handles on failure.
+ * Capacity, internal order of ties and borrowed item addresses may change.
+ * A copying success invalidates source handles and retains destination
+ * handles. This path requires source iteration, a fresh source instance
+ * and room for one destination handle per source item. Without source
+ * iteration or DS_PQ_REVERSIBLE_PUSH on the destination, a nonempty atomic
+ * copy returns DS_ERR_UNSUPPORTED. The trait promises that remove can
+ * undo a batch without allocation, by removing the freshly pushed
+ * handles in reverse order. Violating that contract yields DS_ERR_INTERNAL
+ * and voids the rollback guarantee. Callbacks cannot mutate either queue. */
 ds_status_t ds_pq_meld_ex(ds_pq_t *pq, ds_pq_t *other,
                           ds_pq_meld_mode_t mode, size_t *out_moved);
 /* Equivalent to DS_PQ_MELD_AUTO without the progress count. */

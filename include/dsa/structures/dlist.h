@@ -1,6 +1,7 @@
 #ifndef DS_DLIST_H
 #define DS_DLIST_H
 
+#include <dsa/core/iter.h>
 #include <dsa/core/common.h>
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
@@ -99,6 +100,9 @@ ds_status_t ds_dlist_remove_ex(ds_dlist_t *container, ds_dlist_node_t *target);
 /* Reverse traversal has the same callback contract as walk_with. */
 ds_status_t ds_dlist_walk_reverse_with(ds_dlist_t *container,
                                        ds_dlist_visit_fn visit, void *user);
+
+/* Both item.node and item.value borrow the intrusive node. */
+ds_status_t ds_dlist_iter_init(const ds_dlist_t *list, ds_iter_t *it);
 
 #ifdef __cplusplus
 }

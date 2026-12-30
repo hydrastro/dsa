@@ -5,9 +5,9 @@
  * A native meld moves the absorbed queue's nodes, so its handles stay
  * valid and now address items in the receiving queue. That requires the
  * same order (compare function and user data) and memory either context
- * can release (ds_context_compatible). Otherwise ds_pq_meld copies the
- * items one by one in the receiving queue's order, and the absorbed
- * queue's handles become invalid.
+ * can release (ds_context_compatible). The atomic copying path reads
+ * the source without changing it and keeps handles for rollback. Only
+ * after all copies succeed do the source handles become invalid.
  */
 #include <dsa_embedded.h>
 #include <stdio.h>
@@ -63,7 +63,7 @@ static ds_status_t jobs(bool keep_handles) {
 
   /* Require a native meld if we will use a source handle again. */
   st = ds_pq_meld_ex(&p, &q, keep_handles ? DS_PQ_MELD_NATIVE
-                                          : DS_PQ_MELD_AUTO, &moved);
+                                          : DS_PQ_MELD_ATOMIC, &moved);
   if (st != DS_OK) {
     fprintf(stderr, "Transferred %lu jobs before failure\n",
             (unsigned long)moved);

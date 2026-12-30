@@ -47,6 +47,7 @@
 
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
+#include <dsa/core/iter.h>
 #include <dsa/core/boolean.h>
 #include <stddef.h>
 
@@ -109,6 +110,10 @@ ds_status_t ds_rp_heap_meld(ds_rp_heap_t *h,
 /* checks half ordering, the rank rule, parent links and the counts in
  * O(n) (for tests and debugging) */
 bool ds_rp_heap_check(const ds_rp_heap_t *h);
+
+/* Borrow live values in unspecified order. No mutation during traversal.
+ * A full traversal takes linear time. */
+ds_status_t ds_rp_heap_as_iter(const ds_rp_heap_t *h, ds_iter_t *out);
 
 #ifdef __cplusplus
 }

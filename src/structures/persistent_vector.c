@@ -785,3 +785,32 @@ const void *ds_pvec_iter_next(ds_pvec_iter_t *it) {
   }
   return it->leaf + (it->index++ - it->leaf_base) * v->config->elem_size;
 }
+
+static ds_status_t pvec_step(ds_iter_t *it, bool reverse, ds_iter_item_t *item) {
+  const ds_pvec_t *v = (const ds_pvec_t *)it->source;
+  ds_pvec_iter_t *cache = (ds_pvec_iter_t *)it->user;
+  (void)reverse;
+  if (cache != NULL) {
+    cache->index = item->index;
+    item->value = ds_pvec_iter_next(cache);
+  } else {
+    item->value = ds_pvec_get(v, item->index);
+  }
+  item->value_size = v->config->elem_size;
+  return item->value != NULL ? DS_OK : DS_ERR_STATE;
+}
+
+ds_status_t ds_pvec_as_iter(const ds_pvec_t *vec, ds_pvec_iter_t *cache,
+                            ds_iter_t *it) {
+  if (vec == NULL || it == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (vec->config == NULL) {
+    return DS_ERR_STATE;
+  }
+  if (cache != NULL) {
+    ds_pvec_iter_init(cache, vec, 0);
+  }
+  return ds_iter_init(it, vec, cache, pvec_step, NULL, DS_ITER_INDEXED,
+                      vec->size);
+}

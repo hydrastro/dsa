@@ -1181,3 +1181,39 @@ ds_status_t ds_bplus_tree_range_with(ds_bplus_tree_t *tree,
   }
   return DS_OK;
 }
+
+static ds_status_t bplus_step(ds_iter_t *it, bool reverse,
+                               ds_iter_item_t *item) {
+  const ds_bplus_tree_internal_node_t *leaf = it->cursor.scan.block;
+  size_t offset = it->cursor.scan.offset;
+  if (reverse) {
+    if (offset == 0) {
+      leaf = leaf->prev;
+      offset = (size_t)leaf->num_keys;
+    }
+    offset--;
+  } else if (offset == (size_t)leaf->num_keys) {
+    leaf = leaf->next;
+    offset = 0;
+  }
+  item->node = leaf->keys[offset];
+  item->value = item->node;
+  item->value_size = sizeof(ds_bplus_tree_node_t);
+  it->cursor.scan.block = leaf;
+  it->cursor.scan.offset = reverse ? offset : offset + 1;
+  return DS_OK;
+}
+
+ds_status_t ds_bplus_tree_iter_init(const ds_bplus_tree_t *tree, ds_iter_t *it) {
+  ds_status_t st;
+  if (tree == NULL || it == NULL) {
+    return DS_ERR_NULL;
+  }
+  st = ds_iter_init(it, tree, NULL, bplus_step, NULL,
+                    DS_ITER_SIZED | DS_ITER_BIDIRECTIONAL, tree->size);
+  if (st == DS_OK) {
+    it->cursor.scan.block = tree->head;
+    it->cursor.scan.offset = 0;
+  }
+  return st;
+}

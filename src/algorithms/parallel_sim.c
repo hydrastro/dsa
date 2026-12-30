@@ -121,16 +121,32 @@ static void pr_rank_task(size_t t, void *arg) {
 
 static void pr_roots_task(size_t t, void *arg);
 
+/* Pack the per-task flags into the final size_t slots. */
+static ds_status_t pr_jump_layout(size_t n, size_t tasks, bool roots,
+                                  size_t *out_count) {
+  size_t flags, words;
+  if (out_count == NULL) {
+    return DS_ERR_NULL;
+  }
+  flags = n == 0 ? 0 : (tasks - 1) / sizeof(size_t) + 1;
+  if (!ds_size_mul_add(n, roots ? 2 : 4, flags, &words) ||
+      words > (size_t)-1 / sizeof(size_t)) {
+    return DS_ERR_OVERFLOW;
+  }
+  *out_count = words;
+  return DS_OK;
+}
+
 static ds_status_t pr_jump_run(const ds_executor_t *executor,
                                const size_t *next, size_t n, size_t *out,
                                size_t *out_rounds, ds_context_t *context,
-                               bool roots) {
+                               bool roots, bool allocate, size_t *buf,
+                               size_t capacity) {
   ds_task_fn task = roots ? pr_roots_task : pr_rank_task;
   ds_executor_t ex;
   pr_jump_t j;
-  size_t *buf;
   size_t rounds = 0;
-  size_t bytes;
+  size_t words;
   ds_status_t st;
   if (n == 0) {
     return pr_empty(out_rounds);
@@ -141,16 +157,22 @@ static ds_status_t pr_jump_run(const ds_executor_t *executor,
   ex = executor != NULL ? *executor : *ds_executor_sequential();
   j.n = n;
   j.tasks = ds_executor_tasks(&ex, n);
-  if (!ds_size_mul(n, roots ? 2 : 4, &bytes) ||
-      !ds_size_mul_add(bytes, sizeof(size_t), j.tasks, &bytes)) {
-    return DS_ERR_OVERFLOW;
+  st = pr_jump_layout(n, j.tasks, roots, &words);
+  if (st != DS_OK) {
+    return st;
   }
-  buf = (size_t *)ds_context_alloc(context, bytes);
-  if (buf == NULL) {
-    return DS_ERR_ALLOC;
+  if (allocate) {
+    buf = (size_t *)ds_context_alloc_array(context, words, sizeof(size_t));
+    if (buf == NULL) {
+      return DS_ERR_ALLOC;
+    }
+  } else if (capacity < words) {
+    return DS_ERR_RANGE;
+  } else if (buf == NULL) {
+    return DS_ERR_NULL;
   }
   st = pr_validate(next, n, roots, (unsigned char *)buf);
-  j.flag = (unsigned char *)buf + (bytes - j.tasks);
+  j.flag = (unsigned char *)(buf + (roots ? 2 : 4) * n);
   j.next = next;
   j.rk[0] = buf;
   j.rk[1] = buf + n;
@@ -180,14 +202,41 @@ static ds_status_t pr_jump_run(const ds_executor_t *executor,
     }
     ++rounds;
   }
-  ds_context_free(context, buf);
+  if (allocate) {
+    ds_context_free(context, buf);
+  }
   return st;
+}
+
+ds_status_t ds_pram_list_rank_workspace_size(
+    const ds_executor_t *ex, size_t n, size_t *out_count) {
+  return pr_jump_layout(n, ds_executor_tasks(ex, n), false, out_count);
+}
+
+ds_status_t ds_pram_list_rank_with_workspace(
+    const ds_executor_t *ex, const size_t *next, size_t n, size_t *rank,
+    size_t *out_rounds, size_t *workspace, size_t capacity) {
+  return pr_jump_run(ex, next, n, rank, out_rounds, NULL, false, false,
+                     workspace, capacity);
+}
+
+ds_status_t ds_pram_find_roots_workspace_size(
+    const ds_executor_t *ex, size_t n, size_t *out_count) {
+  return pr_jump_layout(n, ds_executor_tasks(ex, n), true, out_count);
+}
+
+ds_status_t ds_pram_find_roots_with_workspace(
+    const ds_executor_t *ex, const size_t *parent, size_t n, size_t *root,
+    size_t *out_rounds, size_t *workspace, size_t capacity) {
+  return pr_jump_run(ex, parent, n, root, out_rounds, NULL, true, false,
+                     workspace, capacity);
 }
 
 ds_status_t ds_pram_list_rank_on(const ds_executor_t *ex, const size_t *next,
                                  size_t n, size_t *rank, size_t *out_rounds,
                                  ds_context_t *context) {
-  return pr_jump_run(ex, next, n, rank, out_rounds, context, false);
+  return pr_jump_run(ex, next, n, rank, out_rounds, context, false, true,
+                     NULL, 0);
 }
 
 ds_status_t ds_pram_list_rank(const size_t *next, size_t n, size_t *rank,
@@ -339,7 +388,8 @@ static void pr_roots_task(size_t t, void *arg) {
 ds_status_t ds_pram_find_roots_on(const ds_executor_t *ex,
                                   const size_t *parent, size_t n, size_t *root,
                                   size_t *out_rounds, ds_context_t *context) {
-  return pr_jump_run(ex, parent, n, root, out_rounds, context, true);
+  return pr_jump_run(ex, parent, n, root, out_rounds, context, true, true,
+                     NULL, 0);
 }
 
 ds_status_t ds_pram_find_roots(const size_t *parent, size_t n, size_t *root,

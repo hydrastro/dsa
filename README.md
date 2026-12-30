@@ -9,7 +9,8 @@ for sorting, searching, strings, graphs, geometry and numerical work too. The
 The idea is to give you control over how those pieces work together. You can
 choose a trie's child store, a graph algorithm's priority queue, or a pager's
 cache and storage backend. You can supply an allocator and decide how values
-are copied, borrowed and destroyed.
+are copied, borrowed and destroyed. [Choosing a container](docs/choosing.md)
+compares the tradeoffs, including what happens if an allocation fails.
 
 Error handling is part of that design. Ordinary operations use small status
 codes; Results, error objects and diagnostics provide more detail when you need
@@ -48,7 +49,11 @@ make examples
 
 This produces `build/libdsa.a`, `build/libdsa.so` and the example executables.
 See [building and installation](docs/building.md) for compiler options, installing
-the library, pkg-config and Nix.
+the library, pkg-config, CMake and Nix.
+
+For a smaller program, `make MODULES="vec scan"` builds a static archive
+and one header in `build/selected/`. [Module selection](docs/building.md#selecting-modules)
+explains how to see exactly what gets linked into that archive.
 
 ## A first example
 
@@ -197,6 +202,17 @@ Maps, ordered maps, priority queues, rank/select structures and storage backends
 have interfaces that let you substitute implementations. Their
 [component contracts](docs/contracts.md) explain the costs, allocation behavior
 and cursor guarantees that come with each choice.
+
+To process a sequence without building an intermediate container, use
+[iterators](docs/composition.md). The [temperature example](examples/stream_totals.c)
+filters missing readings and computes a mean in one pass. For a fixed
+memory budget, the [packet example](examples/scan_workspace.c) asks for
+the scratch size before it computes offsets.
+
+Use [atomic batches](examples/route_update.c) when several graph edits
+must succeed together. For [priority queues](examples/meld_queues.c),
+you can require a native meld to preserve handles or an atomic transfer
+that can also copy across backends.
 
 A [persistent vector](examples/owned_elements.c) can keep the previous
 version of a list while you edit a new one. The versions share untouched

@@ -74,7 +74,7 @@ static unsigned long wal_crc(const void *p, size_t n) {
 /* the logged pages at or past from, into a fresh array */
 static ds_status_t wal_collect(const wal_t *w, unsigned long from,
                                unsigned long **out, size_t *n) {
-  size_t cursor = 0;
+  ds_map_cursor_t cursor = DS_MAP_CURSOR_INIT;
   size_t cap = ds_map_size(&w->index);
   size_t k = 0;
   ds_status_t st;

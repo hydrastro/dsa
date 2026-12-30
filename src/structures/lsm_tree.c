@@ -2032,15 +2032,19 @@ ds_status_t ds_lsm_iter_init(ds_lsm_iter_t *it, ds_lsm_t *lsm) {
   }
   DS_RESET_OBJECT(ds_lsm_iter_t, *it);
   n = ds_lsm_table_count(lsm);
+  if (n > (size_t)-1 / sizeof(*it->iters) || n == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (n != 0) {
+    DS_ALLOC_ZEROED(ds_sstable_iter_t, it->iters, lsm->config.context, n);
+    if (it->iters == NULL) {
+      return DS_ERR_ALLOC;
+    }
+  }
   it->lsm = lsm;
   it->sources = n + 1;
   it->current = LSM_NONE;
   it->error = DS_OK;
-  DS_ALLOC_ZEROED(ds_sstable_iter_t, it->iters, lsm->config.context,
-                  n == 0 ? 1 : n);
-  if (it->iters == NULL) {
-    return DS_ERR_ALLOC;
-  }
   for (i = 0; i < n; i++) {
     st = ds_sstable_iter_init(&it->iters[i], lsm_source_table(lsm, i),
                               lsm->config.context);
@@ -2121,5 +2125,34 @@ ds_status_t ds_lsm_iter_next(ds_lsm_iter_t *it) {
 }
 
 bool ds_lsm_iter_valid(const ds_lsm_iter_t *it) {
-  return it != NULL && it->current != LSM_NONE;
+  return it != NULL && it->lsm != NULL && it->current != LSM_NONE;
+}
+
+static ds_status_t lsm_step(ds_iter_t *it, bool reverse, ds_iter_item_t *item) {
+  ds_lsm_iter_t *cursor = it->user;
+  ds_status_t st;
+  (void)reverse;
+  st = item->index == 0 ? ds_lsm_iter_first(cursor) : ds_lsm_iter_next(cursor);
+  if (st != DS_OK) {
+    return st;
+  }
+  if (!ds_lsm_iter_valid(cursor)) {
+    return DS_STOP;
+  }
+  item->node = cursor;
+  item->key = cursor->key;
+  item->key_size = cursor->key_len;
+  item->value = cursor->value;
+  item->value_size = cursor->value_len;
+  return DS_OK;
+}
+
+ds_status_t ds_lsm_as_iter(ds_lsm_iter_t *cursor, ds_iter_t *it) {
+  if (cursor == NULL || it == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (cursor->lsm == NULL) {
+    return DS_ERR_STATE;
+  }
+  return ds_iter_init(it, cursor->lsm, cursor, lsm_step, NULL, 0, 0);
 }

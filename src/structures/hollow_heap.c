@@ -27,7 +27,11 @@ struct ds_hollow_node {
 /* A block of HH_CHUNK nodes or records follows the aligned link. */
 struct ds_hollow_chunk {
   ds_hollow_chunk_t *next;
+  bool nodes;
 };
+
+#define HH_HEADER \
+  ((sizeof(ds_hollow_chunk_t) + DS_MAX_ALIGN - 1) / DS_MAX_ALIGN * DS_MAX_ALIGN)
 
 static unsigned char *hh_item(const ds_hollow_heap_t *h, ds_hollow_node_t *n) {
   return (unsigned char *)n + h->node_offset;
@@ -55,12 +59,14 @@ static ds_hollow_node_t *hh_link(const ds_hollow_heap_t *h,
 /* ---- pools ---- */
 
 /* a new chunk of HH_CHUNK slots of the given stride, owned by h */
-static unsigned char *hh_chunk_new(ds_hollow_heap_t *h, size_t stride) {
+static unsigned char *hh_chunk_new(ds_hollow_heap_t *h, size_t stride,
+                                   bool nodes) {
   ds_hollow_chunk_t *c = (ds_hollow_chunk_t *)ds_context_alloc(
-      h->context, sizeof(ds_max_align_t) + HH_CHUNK * stride);
+      h->context, HH_HEADER + HH_CHUNK * stride);
   if (c == NULL) {
     return NULL;
   }
+  c->nodes = nodes;
   c->next = NULL;
   if (h->chunks_tail == NULL) {
     h->chunks = c;
@@ -68,7 +74,7 @@ static unsigned char *hh_chunk_new(ds_hollow_heap_t *h, size_t stride) {
     h->chunks_tail->next = c;
   }
   h->chunks_tail = c;
-  return (unsigned char *)c + sizeof(ds_max_align_t);
+  return (unsigned char *)c + HH_HEADER;
 }
 
 static void hh_spare_node(ds_hollow_heap_t *h, ds_hollow_node_t *n) {
@@ -91,7 +97,7 @@ static void hh_spare_item(ds_hollow_heap_t *h, ds_hollow_item_t *r) {
 static ds_hollow_node_t *hh_node_new(ds_hollow_heap_t *h) {
   ds_hollow_node_t *n;
   if (h->spare == NULL) {
-    unsigned char *p = hh_chunk_new(h, h->node_size);
+    unsigned char *p = hh_chunk_new(h, h->node_size, true);
     size_t i;
     if (p == NULL) {
       return NULL;
@@ -122,7 +128,7 @@ static void hh_node_free(ds_hollow_heap_t *h, ds_hollow_node_t *n) {
 static ds_hollow_item_t *hh_rec_new(ds_hollow_heap_t *h) {
   ds_hollow_item_t *r;
   if (h->spare_items == NULL) {
-    unsigned char *p = hh_chunk_new(h, sizeof(ds_hollow_item_t));
+    unsigned char *p = hh_chunk_new(h, sizeof(ds_hollow_item_t), false);
     size_t i;
     if (p == NULL) {
       return NULL;
@@ -283,7 +289,7 @@ ds_status_t ds_hollow_heap_init(ds_hollow_heap_t *h, size_t item_size,
       !ds_size_add(h->node_offset, item_size, &h->node_size) ||
       !ds_size_align(h->node_size, DS_MAX_ALIGN, &h->node_size) ||
       !ds_size_mul(h->node_size, HH_CHUNK, &chunk) ||
-      !ds_size_add(chunk, sizeof(ds_max_align_t), &chunk)) {
+      !ds_size_add(chunk, HH_HEADER, &chunk)) {
     return DS_ERR_OVERFLOW;
   }
   h->item_size = item_size;
@@ -504,4 +510,45 @@ ds_status_t ds_hollow_heap_meld(ds_hollow_heap_t *h,
   other->spare_items = NULL;
   other->spare_items_tail = NULL;
   return DS_OK;
+}
+
+static ds_status_t hollow_iter_step(ds_iter_t *it, bool reverse,
+                                 ds_iter_item_t *out) {
+  const ds_hollow_heap_t *h = it->source;
+  const ds_hollow_chunk_t *c = it->cursor.scan.block;
+  (void)reverse;
+  /* Scan node pools once. Spare and hollow nodes have no record. Walking
+   * the two-parent DAG instead could revisit the same descendants. */
+  while (c != NULL) {
+    if (c->nodes) {
+      const unsigned char *base = (const unsigned char *)c + HH_HEADER;
+      while (it->cursor.scan.offset < HH_CHUNK) {
+        size_t i = it->cursor.scan.offset++;
+        const ds_hollow_node_t *x =
+            (const ds_hollow_node_t *)(const void *)(base + i * h->node_size);
+        if (x->rec != NULL) {
+          out->value = hh_citem(h, x);
+          out->value_size = h->item_size;
+          return DS_OK;
+        }
+      }
+    }
+    c = c->next;
+    it->cursor.scan.block = c;
+    it->cursor.scan.offset = 0;
+  }
+  return DS_ERR_STATE;
+}
+
+ds_status_t ds_hollow_heap_as_iter(const ds_hollow_heap_t *h, ds_iter_t *out) {
+  ds_status_t st;
+  if (h == NULL) {
+    return DS_ERR_NULL;
+  }
+  st = ds_iter_init(out, h, NULL, hollow_iter_step, NULL, DS_ITER_SIZED, h->size);
+  if (st == DS_OK) {
+    out->cursor.scan.block = h->chunks;
+    out->cursor.scan.offset = 0;
+  }
+  return st;
 }

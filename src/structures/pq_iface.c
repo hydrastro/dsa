@@ -1694,6 +1694,175 @@ static const void *pqt_item(const void *pq, ds_pq_handle_t handle) {
   return pqt_valid(h, node) ? pq_citem(&h->b, node) : NULL;
 }
 
+/* ---- read-only traversal ---- */
+
+static ds_status_t pqh_iter(const void *pq, ds_iter_t *out) {
+  return ds_hollow_heap_as_iter((const ds_hollow_heap_t *)pq, out);
+}
+
+static ds_status_t pqr_iter(const void *pq, ds_iter_t *out) {
+  return ds_rp_heap_as_iter((const ds_rp_heap_t *)pq, out);
+}
+
+static ds_status_t pqf_iter(const void *pq, ds_iter_t *out) {
+  return ds_fib_heap_as_iter((const ds_fib_heap_t *)pq, out);
+}
+
+static ds_status_t pqs_iter(const void *pq, ds_iter_t *out) {
+  return ds_sf_heap_as_iter((const ds_sf_heap_t *)pq, out);
+}
+
+static ds_status_t pqa_step(ds_iter_t *it, bool reverse,
+                             ds_iter_item_t *out) {
+  const pqa_t *h = it->source;
+  (void)reverse;
+  out->value = pq_citem(&h->b, h->a[out->index]);
+  out->value_size = h->b.item_size;
+  return DS_OK;
+}
+
+static ds_status_t pqa_iter(const void *pq, ds_iter_t *out) {
+  return ds_iter_init(out, pq, NULL, pqa_step, NULL, DS_ITER_INDEXED,
+                      pqa_size(pq));
+}
+
+static ds_status_t pqk_step(ds_iter_t *it, bool reverse,
+                             ds_iter_item_t *out) {
+  const pqk_t *h = it->source;
+  (void)reverse;
+  out->value = pqk_slot(h, out->index) + h->b.offset;
+  out->value_size = h->b.item_size;
+  return DS_OK;
+}
+
+static ds_status_t pqk_iter(const void *pq, ds_iter_t *out) {
+  return ds_iter_init(out, pq, NULL, pqk_step, NULL, DS_ITER_INDEXED,
+                      pqk_size(pq));
+}
+
+static ds_status_t pqw_step(ds_iter_t *it, bool reverse,
+                             ds_iter_item_t *out) {
+  const pqw_t *h = it->source;
+  (void)reverse;
+  out->value = pqw_slot(h, out->index) + h->b.offset;
+  out->value_size = h->b.item_size;
+  return DS_OK;
+}
+
+static ds_status_t pqw_iter(const void *pq, ds_iter_t *out) {
+  return ds_iter_init(out, pq, NULL, pqw_step, NULL, DS_ITER_INDEXED,
+                      pqw_size(pq));
+}
+
+static ds_status_t pqt_step(ds_iter_t *it, bool reverse,
+                             ds_iter_item_t *out) {
+  const pqt_t *h = it->source;
+  (void)reverse;
+  out->value = pq_citem(&h->b, pqt_at(h, out->index));
+  out->value_size = h->b.item_size;
+  return DS_OK;
+}
+
+static ds_status_t pqt_iter(const void *pq, ds_iter_t *out) {
+  return ds_iter_init(out, pq, NULL, pqt_step, NULL, DS_ITER_INDEXED,
+                      pqt_size(pq));
+}
+
+static ds_status_t pqb_step(ds_iter_t *it, bool reverse,
+                             ds_iter_item_t *out) {
+  const pqb_t *h = it->source;
+  const ds_binomial_heap_node_t *x = it->cursor.link;
+  (void)reverse;
+  out->value = pq_citem(&h->b, x);
+  out->value_size = h->b.item_size;
+  if (x->child != NULL) {
+    x = x->child;
+  } else {
+    while (x != NULL && x->sibling == NULL) {
+      x = x->parent;
+    }
+    if (x != NULL) {
+      x = x->sibling;
+    }
+  }
+  it->cursor.link = x;
+  return DS_OK;
+}
+
+static ds_status_t pqb_iter(const void *pq, ds_iter_t *out) {
+  ds_status_t st = ds_iter_init(out, pq, NULL, pqb_step, NULL, DS_ITER_SIZED,
+                                pqb_size(pq));
+  if (st == DS_OK) {
+    out->cursor.link = ((const pqb_t *)pq)->h.head;
+  }
+  return st;
+}
+
+static ds_status_t pqm_step(ds_iter_t *it, bool reverse,
+                             ds_iter_item_t *out) {
+  const pqm_t *h = it->source;
+  const ds_meldable_heap_node_t *x = it->cursor.link;
+  (void)reverse;
+  out->value = pq_citem(&h->b, x);
+  out->value_size = h->b.item_size;
+  if (x->left != NULL) {
+    x = x->left;
+  } else if (x->right != NULL) {
+    x = x->right;
+  } else {
+    while (x->parent != NULL &&
+           (x->parent->right == x || x->parent->right == NULL)) {
+      x = x->parent;
+    }
+    x = x->parent == NULL ? NULL : x->parent->right;
+  }
+  it->cursor.link = x;
+  return DS_OK;
+}
+
+static ds_status_t pqm_iter(const void *pq, ds_iter_t *out) {
+  ds_status_t st = ds_iter_init(out, pq, NULL, pqm_step, NULL, DS_ITER_SIZED,
+                                pqm_size(pq));
+  if (st == DS_OK) {
+    out->cursor.link = ((const pqm_t *)pq)->h.root;
+  }
+  return st;
+}
+
+static ds_status_t pqp_step(ds_iter_t *it, bool reverse,
+                             ds_iter_item_t *out) {
+  const pqp_t *h = it->source;
+  const ds_pairing_heap_node_t *x = it->cursor.link;
+  (void)reverse;
+  out->value = pq_citem(&h->b, x);
+  out->value_size = h->b.item_size;
+  if (x->child != NULL) {
+    x = x->child;
+  } else {
+    /* prev points to the parent for a first child, else a sibling. */
+    while (x != NULL && x->sibling == NULL) {
+      while (x->prev != NULL && x->prev->sibling == x) {
+        x = x->prev;
+      }
+      x = x->prev;
+    }
+    if (x != NULL) {
+      x = x->sibling;
+    }
+  }
+  it->cursor.link = x;
+  return DS_OK;
+}
+
+static ds_status_t pqp_iter(const void *pq, ds_iter_t *out) {
+  ds_status_t st = ds_iter_init(out, pq, NULL, pqp_step, NULL, DS_ITER_SIZED,
+                                pqp_size(pq));
+  if (st == DS_OK) {
+    out->cursor.link = ((const pqp_t *)pq)->h.root;
+  }
+  return st;
+}
+
 /* ---- ops tables ---- */
 
 #define PQ_WL DS_PQ_WORST_LOG
@@ -1774,144 +1943,106 @@ static const void *pqt_item(const void *pq, ds_pq_handle_t handle) {
   }
 
 static const ds_pq_ops_t pq_binary_ops = {
-    "binary",      PQ_WL | DS_PQ_IMPLICIT,
-    sizeof(pqa_t), pqa_init2,
-    pqa_destroy,   pqa_push,
-    pqa_top,       pqa_pop,
-    pqa_update,    pqa_remove,
-    pqa_item,      pqa_size,
-    NULL,          pqa_reserve,
-    PQ_COSTS_ARRAY};
+    "binary",
+    PQ_WL | DS_PQ_IMPLICIT | DS_PQ_REVERSIBLE_PUSH,
+    sizeof(pqa_t), pqa_init2, pqa_destroy,
+    pqa_push, pqa_top, pqa_pop, pqa_update, pqa_remove,
+    pqa_item, pqa_size, NULL, pqa_reserve,
+    PQ_COSTS_ARRAY,
+    pqa_iter};
 static const ds_pq_ops_t pq_quaternary_ops = {
-    "quaternary",  PQ_WL | DS_PQ_IMPLICIT,
-    sizeof(pqa_t), pqa_init4,
-    pqa_destroy,   pqa_push,
-    pqa_top,       pqa_pop,
-    pqa_update,    pqa_remove,
-    pqa_item,      pqa_size,
-    NULL,          pqa_reserve,
-    PQ_COSTS_ARRAY};
+    "quaternary",
+    PQ_WL | DS_PQ_IMPLICIT | DS_PQ_REVERSIBLE_PUSH,
+    sizeof(pqa_t), pqa_init4, pqa_destroy,
+    pqa_push, pqa_top, pqa_pop, pqa_update, pqa_remove,
+    pqa_item, pqa_size, NULL, pqa_reserve,
+    PQ_COSTS_ARRAY,
+    pqa_iter};
 
-static const ds_pq_ops_t pq_packed_ops = {"packed binary heap",
-                                          PQ_WL | DS_PQ_IMPLICIT |
-                                              DS_PQ_MOVING_ITEMS,
-                                          sizeof(pqk_t),
-                                          pqk_init,
-                                          pqk_destroy,
-                                          pqk_push,
-                                          pqk_top,
-                                          pqk_pop,
-                                          pqk_update,
-                                          pqk_remove,
-                                          pqk_item,
-                                          pqk_size,
-                                          NULL,
-                                          pqk_reserve,
-                                          PQ_COSTS_ARRAY};
+static const ds_pq_ops_t pq_packed_ops = {
+    "packed binary heap",
+    PQ_WL | DS_PQ_IMPLICIT | DS_PQ_MOVING_ITEMS | DS_PQ_REVERSIBLE_PUSH,
+    sizeof(pqk_t), pqk_init, pqk_destroy,
+    pqk_push, pqk_top, pqk_pop, pqk_update, pqk_remove,
+    pqk_item, pqk_size, NULL, pqk_reserve,
+    PQ_COSTS_ARRAY,
+    pqk_iter};
 static const ds_pq_ops_t pq_weak_ops = {
-    "weak heap",   PQ_WL | DS_PQ_IMPLICIT | DS_PQ_MOVING_ITEMS,
-    sizeof(pqw_t), pqw_init,
-    pqw_destroy,   pqw_push,
-    pqw_top,       pqw_pop,
-    pqw_update,    pqw_remove,
-    pqw_item,      pqw_size,
-    NULL,          pqw_reserve,
-    PQ_COSTS_ARRAY};
+    "weak heap",
+    PQ_WL | DS_PQ_IMPLICIT | DS_PQ_MOVING_ITEMS | DS_PQ_REVERSIBLE_PUSH,
+    sizeof(pqw_t), pqw_init, pqw_destroy,
+    pqw_push, pqw_top, pqw_pop, pqw_update, pqw_remove,
+    pqw_item, pqw_size, NULL, pqw_reserve,
+    PQ_COSTS_ARRAY,
+    pqw_iter};
 static const ds_pq_ops_t pq_minmax_ops = {
-    "min-max heap", PQ_WL | DS_PQ_IMPLICIT,
-    sizeof(pqt_t),  pqt_init_minmax,
-    pqt_destroy,    pqt_push,
-    pqt_top,        pqt_pop,
-    pqt_update,     pqt_remove,
-    pqt_item,       pqt_size,
-    NULL,           pqt_reserve,
-    PQ_COSTS_ARRAY};
+    "min-max heap",
+    PQ_WL | DS_PQ_IMPLICIT | DS_PQ_REVERSIBLE_PUSH,
+    sizeof(pqt_t), pqt_init_minmax, pqt_destroy,
+    pqt_push, pqt_top, pqt_pop, pqt_update, pqt_remove,
+    pqt_item, pqt_size, NULL, pqt_reserve,
+    PQ_COSTS_ARRAY,
+    pqt_iter};
 /* Conservative bounds for the automatic logarithmic shadow threshold.
  * Folding a shadow visits O(log n) affected nodes per level. */
-static const ds_pq_ops_t pq_shadow_ops = {"shadow heap",
-                                          DS_PQ_IMPLICIT | DS_PQ_AMORTIZED |
-                                              DS_PQ_TOP_LOG,
-                                          sizeof(pqt_t),
-                                          pqt_init_shadow,
-                                          pqt_destroy,
-                                          pqt_push,
-                                          pqt_top,
-                                          pqt_pop,
-                                          pqt_update,
-                                          pqt_remove,
-                                          pqt_item,
-                                          pqt_size,
-                                          NULL,
-                                          pqt_reserve,
-                                          {{C_N, C_LOG},
-                                           {C_LOG2, C_LOG2},
-                                           {C_LOG, C_LOG},
-                                           {C_LOG, C_LOG},
-                                           {C_LOG2, C_LOG2},
-                                           {C_NONE, C_NONE}}};
+static const ds_pq_ops_t pq_shadow_ops = {
+    "shadow heap",
+    DS_PQ_IMPLICIT | DS_PQ_AMORTIZED | DS_PQ_TOP_LOG | DS_PQ_REVERSIBLE_PUSH,
+    sizeof(pqt_t), pqt_init_shadow, pqt_destroy,
+    pqt_push, pqt_top, pqt_pop, pqt_update, pqt_remove,
+    pqt_item, pqt_size, NULL, pqt_reserve,
+    {{C_N, C_LOG}, {C_LOG2, C_LOG2}, {C_LOG, C_LOG}, {C_LOG, C_LOG},
+        {C_LOG2, C_LOG2}, {C_NONE, C_NONE}},
+    pqt_iter};
 static const ds_pq_ops_t pq_binomial_ops = {
-    "binomial", PQ_ML,    sizeof(pqb_t), pqb_init,   pqb_destroy,
-    pqb_push,   pqb_top,  pqb_pop,       pqb_update, pqb_remove,
-    pqb_item,   pqb_size, pqb_meld,      NULL,       PQ_COSTS_BINOMIAL};
+    "binomial",
+    PQ_ML | DS_PQ_REVERSIBLE_PUSH,
+    sizeof(pqb_t), pqb_init, pqb_destroy,
+    pqb_push, pqb_top, pqb_pop, pqb_update, pqb_remove,
+    pqb_item, pqb_size, pqb_meld, NULL,
+    PQ_COSTS_BINOMIAL,
+    pqb_iter};
 static const ds_pq_ops_t pq_leftist_ops = {
-    "leftist",   PQ_WL | PQ_ML, sizeof(pqm_t),   pqm_init_leftist,
-    pqm_destroy, pqm_push,      pqm_top,         pqm_pop,
-    pqm_update,  pqm_remove,    pqm_item,        pqm_size,
-    pqm_meld,    NULL,          PQ_COSTS_LEFTIST};
-static const ds_pq_ops_t pq_weight_ops = {"weight-biased leftist",
-                                          PQ_ML,
-                                          sizeof(pqm_t),
-                                          pqm_init_weight,
-                                          pqm_destroy,
-                                          pqm_push,
-                                          pqm_top,
-                                          pqm_pop,
-                                          pqm_update,
-                                          pqm_remove,
-                                          pqm_item,
-                                          pqm_size,
-                                          pqm_meld,
-                                          NULL,
-                                          PQ_COSTS_WEIGHT};
-static const ds_pq_ops_t pq_skew_ops = {"skew",        DS_PQ_AMORTIZED | PQ_ML,
-                                        sizeof(pqm_t), pqm_init_skew,
-                                        pqm_destroy,   pqm_push,
-                                        pqm_top,       pqm_pop,
-                                        pqm_update,    pqm_remove,
-                                        pqm_item,      pqm_size,
-                                        pqm_meld,      NULL,
-                                        PQ_COSTS_SKEW};
-static const ds_pq_ops_t pq_random_ops = {"randomized meldable",
-                                          DS_PQ_RANDOMIZED | PQ_ML,
-                                          sizeof(pqm_t),
-                                          pqm_init_random,
-                                          pqm_destroy,
-                                          pqm_push,
-                                          pqm_top,
-                                          pqm_pop,
-                                          pqm_update,
-                                          pqm_remove,
-                                          pqm_item,
-                                          pqm_size,
-                                          pqm_meld,
-                                          NULL,
-                                          PQ_COSTS_RANDOM};
+    "leftist",
+    PQ_WL | PQ_ML | DS_PQ_REVERSIBLE_PUSH,
+    sizeof(pqm_t), pqm_init_leftist, pqm_destroy,
+    pqm_push, pqm_top, pqm_pop, pqm_update, pqm_remove,
+    pqm_item, pqm_size, pqm_meld, NULL,
+    PQ_COSTS_LEFTIST,
+    pqm_iter};
+static const ds_pq_ops_t pq_weight_ops = {
+    "weight-biased leftist",
+    PQ_ML | DS_PQ_REVERSIBLE_PUSH,
+    sizeof(pqm_t), pqm_init_weight, pqm_destroy,
+    pqm_push, pqm_top, pqm_pop, pqm_update, pqm_remove,
+    pqm_item, pqm_size, pqm_meld, NULL,
+    PQ_COSTS_WEIGHT,
+    pqm_iter};
+static const ds_pq_ops_t pq_skew_ops = {
+    "skew",
+    DS_PQ_AMORTIZED | PQ_ML | DS_PQ_REVERSIBLE_PUSH,
+    sizeof(pqm_t), pqm_init_skew, pqm_destroy,
+    pqm_push, pqm_top, pqm_pop, pqm_update, pqm_remove,
+    pqm_item, pqm_size, pqm_meld, NULL,
+    PQ_COSTS_SKEW,
+    pqm_iter};
+static const ds_pq_ops_t pq_random_ops = {
+    "randomized meldable",
+    DS_PQ_RANDOMIZED | PQ_ML | DS_PQ_REVERSIBLE_PUSH,
+    sizeof(pqm_t), pqm_init_random, pqm_destroy,
+    pqm_push, pqm_top, pqm_pop, pqm_update, pqm_remove,
+    pqm_item, pqm_size, pqm_meld, NULL,
+    PQ_COSTS_RANDOM,
+    pqm_iter};
 static const ds_pq_ops_t pq_pairing_ops = {
     "pairing",
-    DS_PQ_AMORTIZED | PQ_ML | DS_PQ_FAST_DECREASE | DS_PQ_MELD_ANY_CONTEXT,
-    sizeof(pqp_t),
-    pqp_init,
-    pqp_destroy,
-    pqp_push,
-    pqp_top,
-    pqp_pop,
-    pqp_update,
-    pqp_remove,
-    pqp_item,
-    pqp_size,
-    pqp_meld,
-    NULL,
-    PQ_COSTS_PAIRING};
+    DS_PQ_AMORTIZED | PQ_ML | DS_PQ_FAST_DECREASE | DS_PQ_MELD_ANY_CONTEXT |
+        DS_PQ_REVERSIBLE_PUSH,
+    sizeof(pqp_t), pqp_init, pqp_destroy,
+    pqp_push, pqp_top, pqp_pop, pqp_update, pqp_remove,
+    pqp_item, pqp_size, pqp_meld, NULL,
+    PQ_COSTS_PAIRING,
+    pqp_iter};
 
 const ds_pq_ops_t *ds_pq_binary_ops(void) { return &pq_binary_ops; }
 const ds_pq_ops_t *ds_pq_quaternary_ops(void) { return &pq_quaternary_ops; }
@@ -1927,88 +2058,49 @@ const ds_pq_ops_t *ds_pq_skew_ops(void) { return &pq_skew_ops; }
 const ds_pq_ops_t *ds_pq_random_ops(void) { return &pq_random_ops; }
 static const ds_pq_ops_t pq_hollow_ops = {
     "hollow",
-    DS_PQ_AMORTIZED | PQ_ML | DS_PQ_FAST_DECREASE | DS_PQ_MOVING_ITEMS,
-    sizeof(ds_hollow_heap_t),
-    pqh_init,
-    pqh_destroy,
-    pqh_push,
-    pqh_top,
-    pqh_pop,
-    pqh_update,
-    pqh_remove,
-    pqh_item,
-    pqh_size,
-    pqh_meld,
-    NULL,
-    PQ_COSTS_HOLLOW};
+    DS_PQ_AMORTIZED | PQ_ML | DS_PQ_FAST_DECREASE | DS_PQ_MOVING_ITEMS |
+        DS_PQ_REVERSIBLE_PUSH,
+    sizeof(ds_hollow_heap_t), pqh_init, pqh_destroy,
+    pqh_push, pqh_top, pqh_pop, pqh_update, pqh_remove,
+    pqh_item, pqh_size, pqh_meld, NULL,
+    PQ_COSTS_HOLLOW,
+    pqh_iter};
 
-static const ds_pq_ops_t pq_rank_pairing_ops = {"rank-pairing",
-                                                DS_PQ_AMORTIZED | PQ_ML |
-                                                    DS_PQ_FAST_DECREASE,
-                                                sizeof(ds_rp_heap_t),
-                                                pqr_init1,
-                                                pqr_destroy,
-                                                pqr_push,
-                                                pqr_top,
-                                                pqr_pop,
-                                                pqr_update,
-                                                pqr_remove,
-                                                pqr_item,
-                                                pqr_size,
-                                                pqr_meld,
-                                                NULL,
-                                                PQ_COSTS_RANK_PAIRING};
+static const ds_pq_ops_t pq_rank_pairing_ops = {
+    "rank-pairing",
+    DS_PQ_AMORTIZED | PQ_ML | DS_PQ_FAST_DECREASE | DS_PQ_REVERSIBLE_PUSH,
+    sizeof(ds_rp_heap_t), pqr_init1, pqr_destroy,
+    pqr_push, pqr_top, pqr_pop, pqr_update, pqr_remove,
+    pqr_item, pqr_size, pqr_meld, NULL,
+    PQ_COSTS_RANK_PAIRING,
+    pqr_iter};
 
-static const ds_pq_ops_t pq_rank_pairing2_ops = {"rank-pairing type 2",
-                                                 DS_PQ_AMORTIZED | PQ_ML |
-                                                     DS_PQ_FAST_DECREASE,
-                                                 sizeof(ds_rp_heap_t),
-                                                 pqr_init2,
-                                                 pqr_destroy,
-                                                 pqr_push,
-                                                 pqr_top,
-                                                 pqr_pop,
-                                                 pqr_update,
-                                                 pqr_remove,
-                                                 pqr_item,
-                                                 pqr_size,
-                                                 pqr_meld,
-                                                 NULL,
-                                                 PQ_COSTS_RANK_PAIRING};
+static const ds_pq_ops_t pq_rank_pairing2_ops = {
+    "rank-pairing type 2",
+    DS_PQ_AMORTIZED | PQ_ML | DS_PQ_FAST_DECREASE | DS_PQ_REVERSIBLE_PUSH,
+    sizeof(ds_rp_heap_t), pqr_init2, pqr_destroy,
+    pqr_push, pqr_top, pqr_pop, pqr_update, pqr_remove,
+    pqr_item, pqr_size, pqr_meld, NULL,
+    PQ_COSTS_RANK_PAIRING,
+    pqr_iter};
 
-static const ds_pq_ops_t pq_fibonacci_ops = {"fibonacci",
-                                             DS_PQ_AMORTIZED | PQ_ML |
-                                                 DS_PQ_FAST_DECREASE,
-                                             sizeof(ds_fib_heap_t),
-                                             pqf_init,
-                                             pqf_destroy,
-                                             pqf_push,
-                                             pqf_top,
-                                             pqf_pop,
-                                             pqf_update,
-                                             pqf_remove,
-                                             pqf_item,
-                                             pqf_size,
-                                             pqf_meld,
-                                             NULL,
-                                             PQ_COSTS_HOLLOW};
+static const ds_pq_ops_t pq_fibonacci_ops = {
+    "fibonacci",
+    DS_PQ_AMORTIZED | PQ_ML | DS_PQ_FAST_DECREASE | DS_PQ_REVERSIBLE_PUSH,
+    sizeof(ds_fib_heap_t), pqf_init, pqf_destroy,
+    pqf_push, pqf_top, pqf_pop, pqf_update, pqf_remove,
+    pqf_item, pqf_size, pqf_meld, NULL,
+    PQ_COSTS_HOLLOW,
+    pqf_iter};
 
-static const ds_pq_ops_t pq_strict_fibonacci_ops = {"strict-fibonacci",
-                                                    PQ_WL | PQ_ML |
-                                                        DS_PQ_FAST_DECREASE,
-                                                    sizeof(ds_sf_heap_t),
-                                                    pqs_init,
-                                                    pqs_destroy,
-                                                    pqs_push,
-                                                    pqs_top,
-                                                    pqs_pop,
-                                                    pqs_update,
-                                                    pqs_remove,
-                                                    pqs_item,
-                                                    pqs_size,
-                                                    pqs_meld,
-                                                    NULL,
-                                                    PQ_COSTS_STRICT_FIBONACCI};
+static const ds_pq_ops_t pq_strict_fibonacci_ops = {
+    "strict-fibonacci",
+    PQ_WL | PQ_ML | DS_PQ_FAST_DECREASE | DS_PQ_REVERSIBLE_PUSH,
+    sizeof(ds_sf_heap_t), pqs_init, pqs_destroy,
+    pqs_push, pqs_top, pqs_pop, pqs_update, pqs_remove,
+    pqs_item, pqs_size, pqs_meld, NULL,
+    PQ_COSTS_STRICT_FIBONACCI,
+    pqs_iter};
 
 const ds_pq_ops_t *ds_pq_pairing_ops(void) { return &pq_pairing_ops; }
 const ds_pq_ops_t *ds_pq_hollow_ops(void) { return &pq_hollow_ops; }
@@ -2163,6 +2255,80 @@ ds_status_t ds_pq_reserve(ds_pq_t *pq, size_t count) {
              : ds_callback_status(pq->ops->reserve(pq->impl, count));
 }
 
+ds_status_t ds_pq_as_iter(const ds_pq_t *pq, ds_iter_t *out) {
+  if (pq == NULL || pq->ops == NULL || out == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (pq->ops->iter == NULL) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  return ds_callback_status(pq->ops->iter(pq->impl, out));
+}
+
+/* Defer source removal until every push has succeeded. Replacing the
+ * source with an empty instance makes commit independent of fallible pop. */
+static ds_status_t pq_copy_atomic(ds_pq_t *dst, ds_pq_t *src, size_t count,
+                                  size_t *out_moved) {
+  ds_pq_handle_t *log;
+  ds_iter_t it;
+  ds_pq_t empty;
+  ds_status_t st;
+  size_t added = 0;
+  if (count > (size_t)-1 / sizeof(*log)) {
+    return DS_ERR_OVERFLOW;
+  }
+  st = ds_pq_as_iter(src, &it);
+  if (st != DS_OK) {
+    return st;
+  }
+  st = ds_pq_init(&empty, src->ops, src->item_size, src->compare, src->user,
+                  src->context);
+  if (st != DS_OK) {
+    (void)ds_iter_destroy(&it);
+    return st;
+  }
+  log = (ds_pq_handle_t *)ds_context_alloc_array(dst->context, count,
+                                                sizeof(*log));
+  st = log == NULL ? DS_ERR_ALLOC : ds_pq_reserve(dst, count);
+  while (st == DS_OK) {
+    st = ds_iter_next(&it);
+    if (st == DS_STOP) {
+      st = added == count ? DS_OK : DS_ERR_CALLBACK;
+      break;
+    }
+    if (st != DS_OK) {
+      break;
+    }
+    if (added == count || it.item.value == NULL ||
+        it.item.value_size != dst->item_size) {
+      st = DS_ERR_CALLBACK;
+      break;
+    }
+    st = ds_pq_push(dst, it.item.value, &log[added]);
+    if (st == DS_OK) {
+      added++;
+    }
+  }
+  (void)ds_iter_destroy(&it);
+  if (st == DS_OK) {
+    ds_pq_t old = *src;
+    *src = empty;
+    ds_pq_destroy(&old);
+    if (out_moved != NULL) {
+      *out_moved = count;
+    }
+  } else {
+    while (added > 0) {
+      if (ds_pq_remove(dst, log[--added], NULL) != DS_OK) {
+        st = DS_ERR_INTERNAL;
+      }
+    }
+    ds_pq_destroy(&empty);
+  }
+  ds_context_free(dst->context, log);
+  return st;
+}
+
 ds_status_t ds_pq_meld_ex(ds_pq_t *pq, ds_pq_t *other,
                           ds_pq_meld_mode_t mode, size_t *out_moved) {
   size_t count, moved;
@@ -2176,7 +2342,7 @@ ds_status_t ds_pq_meld_ex(ds_pq_t *pq, ds_pq_t *other,
   if (pq == other || pq->impl == other->impl ||
       pq->item_size != other->item_size ||
       (mode != DS_PQ_MELD_AUTO && mode != DS_PQ_MELD_NATIVE &&
-       mode != DS_PQ_MELD_COPY)) {
+       mode != DS_PQ_MELD_COPY && mode != DS_PQ_MELD_ATOMIC)) {
     return DS_ERR_INVALID;
   }
   count = ds_pq_size(other);
@@ -2202,6 +2368,12 @@ ds_status_t ds_pq_meld_ex(ds_pq_t *pq, ds_pq_t *other,
   }
   if (pq->ops->remove == NULL) {
     return DS_ERR_UNSUPPORTED;
+  }
+  if (mode == DS_PQ_MELD_ATOMIC) {
+    if ((pq->ops->traits & DS_PQ_REVERSIBLE_PUSH) == 0) {
+      return DS_ERR_UNSUPPORTED;
+    }
+    return pq_copy_atomic(pq, other, count, out_moved);
   }
   st = ds_pq_reserve(pq, count);
   if (st != DS_OK) {

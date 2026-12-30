@@ -68,8 +68,8 @@ typedef ds_status_t (*ds_ost_visit_fn)(ds_ost_node_t *, void *);
 typedef ds_status_t (*ds_ost_clone_fn)(ds_ost_node_t *, ds_ost_node_t **,
                                        void *);
 typedef void (*ds_ost_destroy_fn)(ds_ost_node_t *, void *);
-/* Checked access preserves out on absence/error. Splay lookup/insertion can
- * change shape even on absence/DS_EXISTS. Insertions require detached records.
+/* Checked access preserves out on absence/error. Insertions require
+ * detached records.
  * Walk propagates the first non-DS_OK visitor status. Callbacks may not mutate
  * or destroy the container or retain borrowed views. */
 ds_status_t ds_ost_insert_ex(ds_ost_t *container, ds_ost_node_t *node);

@@ -346,7 +346,7 @@ ds_status_t ds_ett_init(ds_ett_t *t, size_t n, const void *elems,
 }
 
 void ds_ett_destroy(ds_ett_t *t) {
-  size_t cursor = 0;
+  ds_map_cursor_t cursor = DS_MAP_CURSOR_INIT;
   const void *key;
   void *val;
   if (t == NULL || t->vertices == NULL) {

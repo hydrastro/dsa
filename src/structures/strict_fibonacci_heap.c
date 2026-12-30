@@ -1362,3 +1362,27 @@ void ds_sf_heap_measures(const ds_sf_heap_t *h, size_t *out_active_roots,
     *out_max_degree = maxd;
   }
 }
+
+static ds_status_t sf_iter_step(ds_iter_t *it, bool reverse,
+                                 ds_iter_item_t *out) {
+  const ds_sf_heap_t *h = it->source;
+  const ds_sf_node_t *x = it->cursor.link;
+  (void)reverse;
+  out->value = sf_citem(x->cell);
+  out->value_size = h->item_size;
+  /* The repair queue contains every non-root exactly once. */
+  it->cursor.link = x == h->root ? h->queue : x->qnext;
+  return DS_OK;
+}
+
+ds_status_t ds_sf_heap_as_iter(const ds_sf_heap_t *h, ds_iter_t *out) {
+  ds_status_t st;
+  if (h == NULL) {
+    return DS_ERR_NULL;
+  }
+  st = ds_iter_init(out, h, NULL, sf_iter_step, NULL, DS_ITER_SIZED, h->size);
+  if (st == DS_OK) {
+    out->cursor.link = h->root;
+  }
+  return st;
+}

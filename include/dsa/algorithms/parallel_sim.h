@@ -114,6 +114,21 @@ ds_status_t ds_pram_expr_eval_on(const ds_executor_t *ex, const size_t *left,
                                  double *out_value, size_t *out_rounds,
                                  ds_context_t *context);
 
+/* Workspace counts and capacities are in size_t elements. Use disjoint
+ * storage and the same executor settings as the query. These calls never
+ * allocate. DS_ERR_RANGE means the workspace is too small. On error the
+ * caller's results and round count are unchanged. */
+ds_status_t ds_pram_list_rank_workspace_size(
+    const ds_executor_t *ex, size_t n, size_t *out_count);
+ds_status_t ds_pram_list_rank_with_workspace(
+    const ds_executor_t *ex, const size_t *next, size_t n, size_t *rank,
+    size_t *out_rounds, size_t *workspace, size_t capacity);
+ds_status_t ds_pram_find_roots_workspace_size(
+    const ds_executor_t *ex, size_t n, size_t *out_count);
+ds_status_t ds_pram_find_roots_with_workspace(
+    const ds_executor_t *ex, const size_t *parent, size_t n, size_t *root,
+    size_t *out_rounds, size_t *workspace, size_t capacity);
+
 #ifdef __cplusplus
 }
 #endif

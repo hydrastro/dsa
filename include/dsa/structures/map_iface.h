@@ -46,13 +46,11 @@
  *               is placed; a failed growth may leave a larger, equivalent
  *               table); remove of a present key always succeeds (linear
  *               hashing may then try to contract, and ignores a failure)
- *   cursors     start at 0; valid until the next put or remove (any
- *               modification may move entries). The linear and extendible
- *               adapters pack (bucket, index) into the size_t, with the
- *               bucket taking the bits the current bucket count needs; a
- *               position that does not fit ends the iteration with the
- *               cursor set to DS_MAP_CURSOR_OVERFLOW (ds_map_next_status
- *               reports DS_ERR_OVERFLOW) instead of silently stopping
+ *   cursors     zero both words before the first call. The coordinates
+ *               are private to the backend. Even a heavily skewed bucket
+ *               has a full size_t for its index. Iteration is infallible
+ *               on a valid, unchanged map and needs no allocation. Discard
+ *               the cursor after any put, remove or destruction.
  *   values      get returns a pointer to the stored bytes, valid until the
  *               next modification unless DS_MAP_STABLE_VALUES. Alignment:
  *               Robin Hood, Swiss, coalesced, cuckoo and open tables
@@ -68,6 +66,7 @@
  *               on general realloc must set DS_MAP_REQUIRES_REALLOC.
  */
 
+#include <dsa/core/iter.h>
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
 #include <dsa/core/boolean.h>
@@ -86,8 +85,12 @@ typedef bool (*ds_map_equal_fn)(const void *a, const void *b, void *user);
 #define DS_MAP_REQUIRES_REALLOC 0x8u
 #define DS_MAP_CONCURRENT_GET 0x10u
 
-/* the cursor value of an iteration ended by a position it cannot hold */
-#define DS_MAP_CURSOR_OVERFLOW ((size_t) - 1)
+typedef struct ds_map_cursor {
+  size_t bucket;
+  size_t index;
+} ds_map_cursor_t;
+
+#define DS_MAP_CURSOR_INIT {0, 0}
 
 typedef struct ds_map_ops {
   const char *name;
@@ -102,14 +105,16 @@ typedef struct ds_map_ops {
   /* DS_NOT_FOUND when absent; out_value (optional) gets the value */
   ds_status_t (*remove)(void *map, const void *key, void *out_value);
   size_t (*size)(const void *map);
-  bool (*next)(const void *map, size_t *cursor, const void **key,
-               void **value);
+  bool (*next)(const void *map, ds_map_cursor_t *cursor,
+               const void **key, void **value);
 } ds_map_ops_t;
 
 typedef struct ds_map {
   const ds_map_ops_t *ops;
   void *impl;
   ds_context_t *context;
+  size_t key_size;
+  size_t value_size;
 } ds_map_t;
 
 const ds_map_ops_t *ds_map_rh_ops(void);
@@ -136,16 +141,19 @@ ds_status_t ds_map_put(ds_map_t *map, const void *key, const void *value);
 void *ds_map_get(const ds_map_t *map, const void *key);
 ds_status_t ds_map_remove(ds_map_t *map, const void *key, void *out_value);
 size_t ds_map_size(const ds_map_t *map);
-bool ds_map_next(const ds_map_t *map, size_t *cursor, const void **key,
-                 void **value);
-/* the same, telling the end of the map (DS_NOT_FOUND) from a position the
- * cursor cannot hold (DS_ERR_OVERFLOW); DS_OK with the entry */
-ds_status_t ds_map_next_status(const ds_map_t *map, size_t *cursor,
+bool ds_map_next(const ds_map_t *map, ds_map_cursor_t *cursor,
+                 const void **key, void **value);
+/* DS_OK with an entry, DS_NOT_FOUND at the end. Key and value are
+ * optional borrowed views. Outputs are assigned only on DS_OK. */
+ds_status_t ds_map_next_status(const ds_map_t *map, ds_map_cursor_t *cursor,
                                const void **key, void **value);
 
 /* hash/equality for keys that are one unsigned long */
 unsigned long ds_map_hash_ulong(const void *key, void *user);
 bool ds_map_equal_ulong(const void *a, const void *b, void *user);
+
+/* Forward walk over borrowed entries in backend order. */
+ds_status_t ds_map_iter_init(const ds_map_t *map, ds_iter_t *it);
 
 #ifdef __cplusplus
 }

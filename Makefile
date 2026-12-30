@@ -31,9 +31,26 @@ PREFIX ?= /usr/local
 INCLUDEDIR ?= $(PREFIX)/include
 LIBDIR ?= $(PREFIX)/lib
 PKGCONFIGDIR ?= $(LIBDIR)/pkgconfig
+PYTHON ?= python3
+MODULES ?=
+quote_arg = '$(subst ','"'"',$(1))'
+ifeq ($(strip $(MODULES)),)
 BUILD_DIR ?= build
-
 LIB_SRC := $(sort $(wildcard src/core/*.c src/structures/*.c src/algorithms/*.c))
+else
+# A partial archive never replaces the system shared library.
+BUILD_DIR ?= build/selected
+ifneq ($(filter install uninstall check-headers examples check-modules,$(MAKECMDGOALS)),)
+$(error installation, all examples and full-library checks require the complete build)
+endif
+SELECTED := $(shell $(PYTHON) tools/modules.py select $(call quote_arg,$(MODULES)))
+ifneq ($(.SHELLSTATUS),0)
+$(error could not select DSA modules)
+endif
+LIB_SRC := $(addprefix src/,$(addsuffix .c,$(SELECTED)))
+endif
+FLAGS_DIR := $(BUILD_DIR)/.flags
+SINGLE_HEADER := $(BUILD_DIR)/dsa_single.h
 LIB_OBJ := $(patsubst src/%.c,$(BUILD_DIR)/obj/%.o,$(LIB_SRC))
 PUBLIC_HEADERS := $(sort $(wildcard include/*.h include/dsa/core/*.h \
                     include/dsa/structures/*.h include/dsa/algorithms/*.h))
@@ -92,7 +109,8 @@ EMBEDDED_CFLAGS ?= $(filter-out -O% -fPIC,$(CFLAGS)) -Os -ffreestanding \
                    -ffunction-sections -fdata-sections
 EMBEDDED_CPPFLAGS ?= -DDS_BITS_PORTABLE -DDS_CRC32_SMALL -DDS_CRC32C_SMALL
 EMBEDDED_EXAMPLES := frame_checksum sparse_wavelet sensor_window signal_bands \
-                     meld_queues persistent_trie versioned_limits
+                     meld_queues persistent_trie versioned_limits \
+                     stream_totals scan_workspace
 
 EXAMPLE_SRC := $(sort $(wildcard examples/*.c))
 EXAMPLE_BIN := $(patsubst examples/%.c,$(BUILD_DIR)/examples/%,$(EXAMPLE_SRC))
@@ -102,8 +120,20 @@ UCD_FILES := data/UnicodeData.txt data/CaseFolding.txt \
 
 .PHONY: all static examples succinct succinct-examples embedded embedded-examples \
         unicode-data install uninstall clean check-headers \
-        check-noinline check-o3 format format-check lint
+        check-noinline check-o3 format format-check lint \
+        modules single-header check-modules
+ifeq ($(strip $(MODULES)),)
 all: $(LIB_STATIC) $(LIB_SHARED)
+else
+all: $(LIB_STATIC) single-header
+endif
+modules:
+	@printf '%s\n' $(patsubst src/%.c,%,$(LIB_SRC))
+single-header: $(SINGLE_HEADER)
+$(SINGLE_HEADER): $(PUBLIC_HEADERS) tools/modules.py tools/modules.txt $(FLAGS_DIR)/sources
+	$(PYTHON) tools/modules.py header "$@" $(call quote_arg,$(MODULES))
+check-modules: static
+	$(PYTHON) tools/modules.py check "$(BUILD_DIR)"
 static: $(LIB_STATIC)
 embedded: $(LIB_EMBEDDED)
 embedded-examples: $(addprefix $(BUILD_DIR)/embedded/,$(EMBEDDED_EXAMPLES))
@@ -115,9 +145,7 @@ unicode-data: $(GEN_C) $(GEN_H)
 # Changing a compiler option need not change a source file. Update each
 # group's timestamp only when its settings change. Quote apostrophes too,
 # so a definition such as -DNAME='"a b"' is recorded verbatim.
-FLAGS_DIR := $(BUILD_DIR)/.flags
 FLAGS := $(addprefix $(FLAGS_DIR)/,generator hosted embedded archive sources link examples)
-quote_arg = '$(subst ','"'"',$(1))'
 $(FLAGS_DIR)/generator: private settings := $(HOSTCC) $(GEN_CFLAGS)
 $(FLAGS_DIR)/hosted: private settings := $(CC) $(CPPFLAGS) $(CFLAGS) $(FP_STRICT_CFLAGS)
 $(FLAGS_DIR)/embedded: private settings := $(CC) $(CPPFLAGS) $(EMBEDDED_CPPFLAGS) $(EMBEDDED_CFLAGS)
@@ -158,9 +186,13 @@ $(BUILD_DIR)/obj/%.o: src/%.c Makefile $(FLAGS_DIR)/hosted | $(GEN_DIR)
 $(BUILD_DIR)/obj/structures/unicode_runtime.o: $(GEN_H)
 $(BUILD_DIR)/obj/algorithms/robust_predicates.o: override CFLAGS += $(FP_STRICT_CFLAGS)
 
+ifneq ($(filter src/structures/unicode_runtime.c,$(LIB_SRC)),)
 $(GEN_OBJ): $(GEN_C) $(GEN_H) Makefile $(FLAGS_DIR)/hosted
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(INCLUDES) -MMD -MP -c -o $@ $(GEN_C)
+else
+GEN_OBJ :=
+endif
 
 $(BUILD_DIR)/embedded/obj/%.o: src/%.c Makefile $(FLAGS_DIR)/embedded
 	@mkdir -p $(@D)
@@ -190,12 +222,14 @@ $(BUILD_DIR)/succinct/%: examples/%.c $(LIB_SUCCINCT) Makefile $(FLAGS_DIR)/exam
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(EXAMPLE_CFLAGS) -Iinclude $(LDFLAGS) -o $@ $< $(LIB_SUCCINCT) $(LDLIBS)
 
+ifeq ($(strip $(MODULES)),)
 $(BUILD_DIR)/$(LIB_SONAME): $(LIB_OBJ) $(GEN_OBJ) Makefile $(VERSION_HEADER) \
                          $(FLAGS_DIR)/link $(FLAGS_DIR)/sources
 	$(CC) $(CFLAGS) $(LDFLAGS) -shared $(SONAME_FLAGS) -o $@ $(LIB_OBJ) $(GEN_OBJ) $(LDLIBS)
 
 $(LIB_SHARED): $(BUILD_DIR)/$(LIB_SONAME)
 	ln -sfn $(LIB_SONAME) $@
+endif
 
 $(BUILD_DIR)/examples/%: examples/%.c $(LIB_STATIC) Makefile $(FLAGS_DIR)/examples
 	@mkdir -p $(@D)
@@ -203,19 +237,35 @@ $(BUILD_DIR)/examples/%: examples/%.c $(LIB_STATIC) Makefile $(FLAGS_DIR)/exampl
 
 # Keep the C boolean representation consistent in installed consumers.
 BOOL_CPPFLAGS := $(filter -DDS_NO_STDBOOL -DDS_NO_STDBOOL=%,$(CPPFLAGS))
+CMAKE_DIR := $(LIBDIR)/cmake/dsa
+ifeq ($(abspath $(INCLUDEDIR)),$(abspath $(LIBDIR)/../include))
+CMAKE_INCLUDE := $${CMAKE_CURRENT_LIST_DIR}/../../../include
+else
+CMAKE_INCLUDE := $(abspath $(INCLUDEDIR))
+endif
 install: all
 	@set -e; for h in $(PUBLIC_HEADERS); do \
 	  target=$(DESTDIR)$(INCLUDEDIR)/$${h#include/}; \
 	  $(INSTALL) -d "$${target%/*}"; \
 	  $(INSTALL) -m 0644 "$$h" "$$target"; \
 	done
-	$(INSTALL) -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(PKGCONFIGDIR)
+	$(INSTALL) -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(PKGCONFIGDIR) $(DESTDIR)$(CMAKE_DIR)
 	$(INSTALL) -m 0644 $(LIB_STATIC) $(DESTDIR)$(LIBDIR)/libdsa.a
 	$(INSTALL) -m 0755 $(BUILD_DIR)/$(LIB_SONAME) $(DESTDIR)$(LIBDIR)/$(LIB_SONAME)
 	ln -sfn $(LIB_SONAME) $(DESTDIR)$(LIBDIR)/libdsa.so
 	printf 'prefix=%s\nincludedir=%s\nlibdir=%s\n\nName: dsa\nDescription: Data structures and algorithms in C\nVersion: %s\nCflags: -I$${includedir}%s\nLibs: -L$${libdir} -ldsa\nLibs.private: -lm\n' '$(PREFIX)' '$(INCLUDEDIR)' '$(LIBDIR)' '$(DSA_VERSION)' '$(if $(BOOL_CPPFLAGS), $(BOOL_CPPFLAGS))' > $(DESTDIR)$(PKGCONFIGDIR)/dsa.pc
 
+	printf '%s\n' 'if(NOT TARGET dsa::dsa)' \
+	  '  add_library(dsa::dsa STATIC IMPORTED)' \
+	  '  set_target_properties(dsa::dsa PROPERTIES' \
+	  '    IMPORTED_LOCATION "$${CMAKE_CURRENT_LIST_DIR}/../../libdsa.a"' \
+	  '    INTERFACE_INCLUDE_DIRECTORIES "$(CMAKE_INCLUDE)"' \
+	  '    INTERFACE_COMPILE_DEFINITIONS "$(if $(BOOL_CPPFLAGS),DS_NO_STDBOOL)"' \
+	  '    INTERFACE_LINK_LIBRARIES "m")' 'endif()' \
+	  > $(DESTDIR)$(CMAKE_DIR)/dsaConfig.cmake
+
 uninstall:
+	rm -f $(DESTDIR)$(CMAKE_DIR)/dsaConfig.cmake
 	rm -f $(addprefix $(DESTDIR)$(INCLUDEDIR)/,$(PUBLIC_HEADERS:include/%=%))
 	-rmdir $(addprefix $(DESTDIR)$(INCLUDEDIR)/dsa/,core structures algorithms) $(DESTDIR)$(INCLUDEDIR)/dsa 2>/dev/null
 	rm -f $(DESTDIR)$(LIBDIR)/libdsa.a $(DESTDIR)$(LIBDIR)/libdsa.so $(DESTDIR)$(LIBDIR)/$(LIB_SONAME) $(DESTDIR)$(PKGCONFIGDIR)/dsa.pc

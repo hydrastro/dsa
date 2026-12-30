@@ -1,6 +1,7 @@
 #ifndef DS_LIST_H
 #define DS_LIST_H
 
+#include <dsa/core/iter.h>
 #include <dsa/core/common.h>
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
@@ -100,6 +101,9 @@ ds_status_t ds_list_remove_ex(ds_list_t *container, ds_list_node_t *target);
  * restored even on a visitor stop/error. */
 ds_status_t ds_list_walk_reverse_with(ds_list_t *container,
                                       ds_list_visit_fn visit, void *user);
+
+/* Both item.node and item.value borrow the intrusive node. */
+ds_status_t ds_list_iter_init(const ds_list_t *list, ds_iter_t *it);
 
 #ifdef __cplusplus
 }

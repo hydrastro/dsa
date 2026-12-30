@@ -516,7 +516,7 @@ ds_status_t ds_dc_delete(ds_dynconn_t *g, size_t u, size_t v) {
 /* ---- queries ---- */
 
 bool ds_dc_connected(const ds_dynconn_t *g, size_t u, size_t v) {
-  if (g == NULL || u >= g->n || v >= g->n) {
+  if (g == NULL || g->broken || u >= g->n || v >= g->n) {
     return false;
   }
   return u == v || ds_ett_connected(&g->forest[0], u, v);
@@ -528,7 +528,7 @@ bool ds_dc_has_edge(const ds_dynconn_t *g, size_t u, size_t v) {
 
 bool ds_dc_is_tree_edge(const ds_dynconn_t *g, size_t u, size_t v) {
   size_t e;
-  if (g == NULL || u >= g->n || v >= g->n) {
+  if (g == NULL || g->broken || u >= g->n || v >= g->n) {
     return false;
   }
   e = dc_find(g, u, v);
@@ -536,71 +536,61 @@ bool ds_dc_is_tree_edge(const ds_dynconn_t *g, size_t u, size_t v) {
 }
 
 size_t ds_dc_component_size(const ds_dynconn_t *g, size_t v) {
-  if (g == NULL || v >= g->n) {
+  if (g == NULL || g->broken || v >= g->n) {
     return 0;
   }
   return ds_ett_component_size(&g->forest[0], v);
 }
 
 size_t ds_dc_components(const ds_dynconn_t *g) {
-  return g == NULL ? 0 : g->n - g->tree_edges;
+  return g == NULL || g->broken ? 0 : g->n - g->tree_edges;
 }
 
 size_t ds_dc_edges(const ds_dynconn_t *g) { return g == NULL ? 0 : g->edges; }
 
 bool ds_dc_broken(const ds_dynconn_t *g) { return g != NULL && g->broken; }
 
-ds_status_t ds_dc_rebuild(ds_dynconn_t *g) {
-  ds_map_t heads;
+static ds_status_t dc_stage(const ds_dynconn_t *g, ds_dynconn_t *copy) {
   size_t e;
-  unsigned i;
+  ds_status_t st = ds_dc_init(copy, g->n, g->context);
+  if (st != DS_OK) {
+    return st;
+  }
+  for (e = 0; e < g->edge_slots; e++) {
+    const ds_dc_edge_t *edge = &g->edge[e];
+    if (edge->live) {
+      st = ds_dc_insert(copy, edge->end[0], edge->end[1]);
+      if (st != DS_OK) {
+        ds_dc_destroy(copy);
+        return st;
+      }
+    }
+  }
+  copy->promotions = g->promotions;
+  copy->replacements = g->replacements;
+  return DS_OK;
+}
+
+static void dc_publish(ds_dynconn_t *g, const ds_dynconn_t *copy) {
+  ds_dynconn_t old = *g;
+  *g = *copy;
+  ds_dc_destroy(&old);
+}
+
+ds_status_t ds_dc_rebuild(ds_dynconn_t *g) {
+  ds_dynconn_t copy;
   ds_status_t st;
   if (g == NULL) {
     return DS_ERR_NULL;
   }
-  g->broken = true;
-  /* fresh lists and forests; the edges keep their records */
-  st = ds_map_init(&heads, NULL, sizeof(dc_key_t), sizeof(size_t), dc_hash,
-                   dc_equal, NULL, g->context);
-  if (st != DS_OK) {
-    return st;
+  if (!g->maps_ready) {
+    return DS_ERR_STATE;
   }
-  ds_map_destroy(&g->heads);
-  g->heads = heads;
-  dc_forests_destroy(g);
-  for (i = 0; i < g->levels; i++) {
-    st = dc_forest_init(g, i);
-    if (st != DS_OK) {
-      return st;
-    }
+  st = dc_stage(g, &copy);
+  if (st == DS_OK) {
+    dc_publish(g, &copy);
   }
-  g->tree_edges = 0;
-  for (e = 0; e < g->edge_slots; e++) {
-    unsigned kind;
-    size_t a;
-    size_t b;
-    if (!g->edge[e].live) {
-      continue;
-    }
-    a = g->edge[e].end[0];
-    b = g->edge[e].end[1];
-    g->edge[e].level = 0;
-    kind = ds_ett_connected(&g->forest[0], a, b) ? DC_NONTREE : DC_TREE;
-    st = dc_ensure_both(g, e, 0, kind);
-    if (st == DS_OK && kind == DC_TREE) {
-      st = ds_ett_link(&g->forest[0], a, b);
-    }
-    if (st != DS_OK) {
-      return st;
-    }
-    g->edge[e].tree = kind == DC_TREE ? 1 : 0;
-    dc_push_both(g, e, 0, kind);
-    if (kind == DC_TREE) {
-      g->tree_edges++;
-    }
-  }
-  g->broken = false;
-  return DS_OK;
+  return st;
 }
 
 /* ---- invariants ---- */
@@ -673,4 +663,80 @@ bool ds_dc_check(ds_dynconn_t *g) {
     }
   }
   return true;
+}
+
+ds_status_t ds_dc_apply_atomic(
+    ds_dynconn_t *g, const ds_edge_edit_t *edits, size_t count,
+    size_t *failed_index) {
+  ds_dynconn_t copy;
+  size_t i;
+  ds_status_t st;
+  if (failed_index != NULL) {
+    *failed_index = count;
+  }
+  if (g == NULL || (count != 0 && edits == NULL)) {
+    return DS_ERR_NULL;
+  }
+  if (!g->maps_ready || g->broken) {
+    return DS_ERR_STATE;
+  }
+  if (count == 0) {
+    return DS_OK;
+  }
+  if (count > (size_t)-1 / sizeof(*edits)) {
+    return DS_ERR_OVERFLOW;
+  }
+  st = dc_stage(g, &copy);
+  if (st != DS_OK) {
+    return st;
+  }
+  for (i = 0; i < count; i++) {
+    const ds_edge_edit_t *e = &edits[i];
+    if (e->action == DS_EDGE_INSERT) {
+      st = ds_dc_insert(&copy, e->u, e->v);
+    } else if (e->action == DS_EDGE_DELETE) {
+      st = ds_dc_delete(&copy, e->u, e->v);
+    } else {
+      st = DS_ERR_INVALID;
+    }
+    if (st != DS_OK) {
+      ds_dc_destroy(&copy);
+      if (failed_index != NULL) {
+        *failed_index = i;
+      }
+      return st;
+    }
+  }
+  dc_publish(g, &copy);
+  return DS_OK;
+}
+
+ds_status_t ds_dc_connected_checked(
+    const ds_dynconn_t *g, size_t u, size_t v, bool *out) {
+  if (g == NULL || out == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (!g->maps_ready || g->broken) {
+    return DS_ERR_STATE;
+  }
+  if (u >= g->n || v >= g->n) {
+    return DS_ERR_RANGE;
+  }
+  *out = ds_dc_connected(g, u, v);
+  return DS_OK;
+}
+
+ds_status_t ds_dc_component_size_checked(
+    const ds_dynconn_t *g, size_t v, size_t *out) {
+  if (g == NULL || out == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (!g->maps_ready || g->broken) {
+    return DS_ERR_STATE;
+  }
+  if (v >= g->n) {
+    return DS_ERR_RANGE;
+  }
+  *out = ds_dc_component_size(g, v);
+  return DS_OK;
 }

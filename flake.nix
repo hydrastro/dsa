@@ -13,7 +13,9 @@
         in rec {
           dsa = pkgs.stdenv.mkDerivation {
             pname = "dsa";
-            version = "0.0.0";
+            version = builtins.head (builtins.match
+              ''.*#define DSA_VERSION_STRING "([^"]+)".*''
+              (builtins.readFile ./include/dsa/core/version.h));
             src = ./.;
 
             nativeBuildInputs = [ pkgs.gnumake ];

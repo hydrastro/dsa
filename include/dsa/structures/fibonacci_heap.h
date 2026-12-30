@@ -4,6 +4,7 @@
 #include <dsa/core/common.h>
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
+#include <dsa/core/iter.h>
 #include <limits.h>
 #include <dsa/core/boolean.h>
 #include <stddef.h>
@@ -163,6 +164,10 @@ ds_status_t ds_fibonacci_heap_clone_with(const ds_fibonacci_heap_t *heap,
 void ds_fibonacci_heap_destroy_with(ds_fibonacci_heap_t *heap,
                                     ds_fibonacci_heap_destroy_fn destroy,
                                     void *user);
+
+/* Borrow live values in unspecified order. No mutation during traversal.
+ * A full traversal takes linear time. */
+ds_status_t ds_fib_heap_as_iter(const ds_fib_heap_t *h, ds_iter_t *out);
 
 #ifdef __cplusplus
 }

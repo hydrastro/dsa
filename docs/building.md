@@ -20,6 +20,98 @@ generated Unicode tables and example executables all live under `build/`.
 `make clean` removes that directory. You can choose a separate output directory
 with `BUILD_DIR=build/debug`; use the same setting for each command in that build.
 
+## Selecting modules
+
+If a program needs just a vector and a prefix scan, ask Make for the
+implementation modules by filename stem. The selection step uses Python
+3.7 or newer. The regular Make build and the fixed embedded and succinct
+profiles have no Python dependency.
+
+```sh
+make MODULES="vec scan" modules
+make -j4 MODULES="vec scan"
+```
+
+The first command prints the selected modules and their dependencies.
+The second writes `build/selected/libdsa.a` and `build/selected/dsa_single.h`.
+Use the archive with that header, or with the corresponding individual
+headers. A small consumer can include `<dsa_single.h>` and link with
+
+```sh
+cc -std=c89 -Ibuild/selected main.c build/selected/libdsa.a -lm -o demo
+```
+
+Both `structures/vec` and `vec` select the vector. Separate names with
+spaces or commas. Unknown names stop the build. `core/version` and `core/platform`
+are always included. On machines with wider bytes or unusual integer widths,
+a macro can need a library call even when it compiles to a constant on the
+build host. Unicode tables are generated only if the selection requires
+`unicode_runtime`. Changing the selection in the same output directory
+replaces the archive. Give concurrent builds distinct `BUILD_DIR` values.
+
+`make modules` prints the complete list. `make single-header` produces
+`build/dsa_single.h` for the full library. This header bundles declarations
+and still needs a matching library at link time. A macro such as
+`DSA_MODULE_STRUCTURES_VEC` identifies an included implementation. A
+transitive include can declare additional functions. For example, `crc32c`
+uses the public hash header but provides only the CRC-32C portion. Select
+`hash` for the entire module.
+
+Use the complete build for `make install` and `make examples`. To ship a
+subset, distribute its header and archive together. The selection is by
+translation unit. Choosing a generic interface can pull in several backends.
+For example, `map_iface` includes all built-in maps, while `swiss_map`
+selects the concrete implementation.
+
+### Maintaining the dependency list
+
+`tools/modules.txt` records direct implementation dependencies.
+`make check-modules` uses `nm` to check them against the built objects.
+After changing dependencies, generate the list from complete, non-LTO
+builds. Include configurations that can expose different references.
+
+```sh
+make -j4 static
+make -j4 BUILD_DIR=build/plain CFLAGS="-std=c89 -O0 -fPIC" static
+python3 tools/modules.py refresh build build/plain
+make check-modules
+```
+
+Set `NM` to the matching symbol reader for cross-compiled objects.
+Generation reads symbols without executing target programs. A dependency
+that only appears on a different architecture needs that configuration
+included when refreshing the list.
+
+## CMake
+
+With CMake 3.16 or later, use a separate build directory.
+
+```sh
+cmake -S . -B build/cmake -DCMAKE_BUILD_TYPE=Release
+cmake --build build/cmake --parallel 4
+cmake --install build/cmake --prefix "$HOME/.local"
+```
+
+The full build creates a static library by default. Use `-DBUILD_SHARED_LIBS=ON`
+for a shared one. `-DDSA_NO_STDBOOL=ON` propagates the fallback boolean
+definition to C consumers. `-DDSA_NO_DEFAULT_HEAP=ON` disables the default
+allocator. It does not remove hosted modules or their runtime dependencies.
+For cross compilation that needs Unicode, set `DSA_HOST_GEN_UCD` to a
+host executable built from `tools/gen_ucd.c`.
+
+To build a static subset, configure with `'-DDSA_MODULES=vec;scan'`.
+In a parent project, use `add_subdirectory` followed by
+`target_link_libraries(app PRIVATE dsa::dsa)`. For a full installation,
+point `CMAKE_PREFIX_PATH` at its prefix and use
+
+```cmake
+find_package(dsa CONFIG REQUIRED)
+target_link_libraries(app PRIVATE dsa::dsa)
+```
+
+The package installed by GNU Make imports the static archive. A CMake
+installation exports the target type selected when configuring the library.
+
 ## Boolean support in C89
 
 GCC and Clang provide `<stdbool.h>` even in C89 mode. For a C toolchain
@@ -45,7 +137,9 @@ for the full library carries the flag when supplied in `CPPFLAGS`.
 The corresponding library functions are `ds_version_string()` and
 `ds_abi_version()`. The source version also appears in `pkg-config --modversion dsa`.
 A program loading a library dynamically can compare the ABI value with its
-compiled header before passing any structs across the boundary.
+compiled header before passing any structs across the boundary. The
+[compatibility guide](compatibility.md) shows how to compare layouts with
+`ds_abi_matches` and inspect the library's build settings.
 
 The ELF build installs `libdsa.so` as a relative link to
 `libdsa.so.<ABI>`. The dynamic loader looks up that ABI-specific filename.

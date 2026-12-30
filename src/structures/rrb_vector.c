@@ -1251,3 +1251,32 @@ bool ds_rrb_check(const ds_rrb_t *vec) {
   return rb_check_node(vec->config, vec->root, vec->height, &s) &&
          s == vec->size && (vec->height == 0 || vec->root->count > 1);
 }
+
+static ds_status_t rrb_step(ds_iter_t *it, bool reverse, ds_iter_item_t *item) {
+  const ds_rrb_t *v = (const ds_rrb_t *)it->source;
+  ds_rrb_iter_t *cache = (ds_rrb_iter_t *)it->user;
+  (void)reverse;
+  if (cache != NULL) {
+    cache->index = item->index;
+    item->value = ds_rrb_iter_next(cache);
+  } else {
+    item->value = ds_rrb_get(v, item->index);
+  }
+  item->value_size = v->config->elem_size;
+  return item->value != NULL ? DS_OK : DS_ERR_STATE;
+}
+
+ds_status_t ds_rrb_as_iter(const ds_rrb_t *vec, ds_rrb_iter_t *cache,
+                            ds_iter_t *it) {
+  if (vec == NULL || it == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (vec->config == NULL) {
+    return DS_ERR_STATE;
+  }
+  if (cache != NULL) {
+    ds_rrb_iter_init(cache, vec, 0);
+  }
+  return ds_iter_init(it, vec, cache, rrb_step, NULL, DS_ITER_INDEXED,
+                      vec->size);
+}

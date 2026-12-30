@@ -45,6 +45,7 @@
  * is rejected. Memory comes from the context; no locking.
  */
 
+#include <dsa/core/iter.h>
 #include <dsa/core/context.h>
 #include <dsa/core/schema.h>
 #include <dsa/core/status.h>
@@ -135,6 +136,11 @@ const void *ds_rrb_iter_next(ds_rrb_iter_t *it);
 /* sizes tables, balance flags, counts and heights consistent (O(nodes),
  * for tests and debugging) */
 bool ds_rrb_check(const ds_rrb_t *vec);
+
+/* Indexed view of an unchanged version. Optional caller storage caches
+ * the current leaf. Reserve it exclusively until the view is destroyed. */
+ds_status_t ds_rrb_as_iter(const ds_rrb_t *vec, ds_rrb_iter_t *cache,
+                            ds_iter_t *it);
 
 #ifdef __cplusplus
 }

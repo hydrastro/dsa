@@ -39,6 +39,7 @@
 
 #include <dsa/core/context.h>
 #include <dsa/core/executor.h>
+#include <dsa/core/iter.h>
 #include <dsa/core/status.h>
 #include <dsa/core/boolean.h>
 #include <stddef.h>
@@ -99,6 +100,30 @@ ds_status_t ds_scan_hillis_steele_with(const ds_monoid_t *m, const void *in,
 ds_status_t ds_scan_blelloch_with(const ds_monoid_t *m, void *data,
                                   size_t count, void *out_total,
                                   const ds_executor_t *executor);
+/* Size queries return counts of monoid elements, as in the FFT API.
+ * Supply a properly aligned array of that many elements, disjoint from
+ * inputs, outputs and identity. The workspace calls never allocate or
+ * fall back to the context. Short storage returns DS_ERR_RANGE before
+ * the first callback. Use the same executor settings for both calls.
+ * NULL storage is valid when the requested size is zero. */
+ds_status_t ds_scan_hillis_steele_workspace_size(
+    const ds_monoid_t *m, size_t count, const ds_executor_t *executor,
+    size_t *out_count);
+ds_status_t ds_scan_hillis_steele_with_workspace(
+    const ds_monoid_t *m, const void *in, void *out, size_t count,
+    const ds_executor_t *executor, void *workspace, size_t capacity);
+ds_status_t ds_scan_blelloch_workspace_size(
+    const ds_monoid_t *m, size_t count, const ds_executor_t *executor,
+    size_t *out_count);
+ds_status_t ds_scan_blelloch_with_workspace(
+    const ds_monoid_t *m, void *data, size_t count, void *out_total,
+    const ds_executor_t *executor, void *workspace, size_t capacity);
+
+/* Consume the rest of a cursor in order. Each non-NULL value must have
+ * exactly elem_size bytes. Empty input yields identity. Errors preserve
+ * the destination but may consume a prefix. Use separate output storage. */
+ds_status_t ds_reduce_iter(const ds_monoid_t *m, ds_iter_t *it, void *out);
+
 ds_status_t ds_reduce(const ds_monoid_t *m, const void *in, size_t count,
                       void *out);
 

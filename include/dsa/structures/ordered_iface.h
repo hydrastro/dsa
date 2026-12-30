@@ -33,6 +33,7 @@
 
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
+#include <dsa/core/iter.h>
 #include <dsa/core/boolean.h>
 #include <stddef.h>
 
@@ -90,6 +91,7 @@ typedef struct ds_ordered {
   const ds_ordered_ops_t *ops;
   void *impl;
   ds_context_t *context;
+  size_t value_size;
 } ds_ordered_t;
 
 const ds_ordered_ops_t *ds_ordered_array_ops(void);
@@ -133,6 +135,11 @@ ds_status_t ds_ordered_split(ds_ordered_t *s, unsigned long key,
 ds_status_t ds_ordered_join(ds_ordered_t *s, ds_ordered_t *upper);
 bool ds_ordered_next(const ds_ordered_t *s, size_t *cursor, unsigned long *key,
                      void **value);
+/* Borrow entries in increasing key order using the backend's next operation.
+ * In set mode the value is the unsigned long key. Keys live in the cursor.
+ * Use for_each below when its specialized walk is faster. */
+ds_status_t ds_ordered_iter_init(const ds_ordered_t *s, ds_iter_t *it);
+
 /* Every entry in key order; the treap uses parent links in O(n) with no
  * allocation. Treap updates/split/join also use constant C-stack space.
  * Returns the visitor's first

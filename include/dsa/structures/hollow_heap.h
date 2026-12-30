@@ -46,6 +46,7 @@
 
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
+#include <dsa/core/iter.h>
 #include <dsa/core/boolean.h>
 #include <stddef.h>
 
@@ -116,6 +117,10 @@ ds_status_t ds_hollow_heap_meld(ds_hollow_heap_t *h,
                                 ds_hollow_heap_t *other);
 /* free every hollow node now, in O(N) without allocating */
 void ds_hollow_heap_rebuild(ds_hollow_heap_t *h);
+
+/* Borrow live values in unspecified order. No mutation during traversal.
+ * Scans allocated slots, skipping spare and hollow nodes. */
+ds_status_t ds_hollow_heap_as_iter(const ds_hollow_heap_t *h, ds_iter_t *out);
 
 #ifdef __cplusplus
 }

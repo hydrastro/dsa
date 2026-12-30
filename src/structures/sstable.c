@@ -1938,3 +1938,33 @@ ds_status_t ds_sstable_merge_opts(const ds_sstable_t *tables, size_t n,
   ds_sstable_builder_destroy(&b);
   return st;
 }
+
+static ds_status_t sst_step(ds_iter_t *it, bool reverse, ds_iter_item_t *item) {
+  ds_sstable_iter_t *cursor = (ds_sstable_iter_t *)it->user;
+  ds_status_t st;
+  (void)reverse;
+  st = item->index == 0 ? ds_sstable_iter_first(cursor)
+                        : ds_sstable_iter_next(cursor);
+  if (st != DS_OK) {
+    return st;
+  }
+  if (!ds_sstable_iter_valid(cursor)) {
+    return DS_STOP;
+  }
+  item->node = cursor;
+  item->key = cursor->key;
+  item->key_size = cursor->key_len;
+  item->value = cursor->value;
+  item->value_size = cursor->value_len;
+  return DS_OK;
+}
+
+ds_status_t ds_sstable_as_iter(ds_sstable_iter_t *cursor, ds_iter_t *it) {
+  if (cursor == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (cursor->busy || !sst_is_open(cursor->table)) {
+    return DS_ERR_STATE;
+  }
+  return ds_iter_init(it, cursor->table, cursor, sst_step, NULL, 0, 0);
+}

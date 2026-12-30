@@ -1127,6 +1127,7 @@ ds_status_t ds_ordered_init(ds_ordered_t *s, const ds_ordered_ops_t *ops,
     return st;
   }
   s->ops = ops;
+  s->value_size = value_size;
   s->context = context != NULL ? context : ds_default_context();
   return DS_OK;
 }
@@ -1239,6 +1240,38 @@ bool ds_ordered_next(const ds_ordered_t *s, size_t *cursor, unsigned long *key,
     return false;
   }
   return s->ops->next(s->impl, cursor, key, value);
+}
+
+static ds_status_t ordered_step(ds_iter_t *it, bool reverse,
+                                 ds_iter_item_t *item) {
+  const ds_ordered_t *s = it->source;
+  void *value = NULL;
+  (void)reverse;
+  if (!ds_ordered_next(s, &it->cursor.ordered.position,
+                       &it->cursor.ordered.key, &value)) {
+    return DS_STOP;
+  }
+  item->key = &it->cursor.ordered.key;
+  item->key_size = sizeof(it->cursor.ordered.key);
+  item->value = s->value_size != 0 ? value : item->key;
+  item->value_size = s->value_size != 0 ? s->value_size : item->key_size;
+  return DS_OK;
+}
+
+ds_status_t ds_ordered_iter_init(const ds_ordered_t *s, ds_iter_t *it) {
+  ds_status_t st;
+  if (s == NULL || it == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (s->ops == NULL) {
+    return DS_ERR_STATE;
+  }
+  st = ds_iter_init(it, s, NULL, ordered_step, NULL, DS_ITER_SIZED,
+                    ds_ordered_size(s));
+  if (st == DS_OK) {
+    it->cursor.ordered.position = 0;
+  }
+  return st;
 }
 
 ds_status_t ds_ordered_for_each(const ds_ordered_t *s,

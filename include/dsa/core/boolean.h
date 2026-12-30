@@ -16,10 +16,15 @@
 #if defined(bool) || defined(true) || defined(false)
 #error "Use one boolean representation throughout the DSA build"
 #endif
+#define DSA_BOOL_IS_UCHAR 1
 typedef unsigned char bool;
 #define true 1
 #define false 0
 #endif
+#endif
+
+#ifndef DSA_BOOL_IS_UCHAR
+#define DSA_BOOL_IS_UCHAR 0
 #endif
 
 #endif /* DSA_CORE_BOOLEAN_H */

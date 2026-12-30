@@ -35,6 +35,7 @@
  * must remain unchanged. Memory comes from the context. No locking.
  */
 
+#include <dsa/core/iter.h>
 #include <dsa/core/context.h>
 #include <dsa/core/schema.h>
 #include <dsa/core/status.h>
@@ -100,6 +101,11 @@ ds_status_t ds_pvec_set(const ds_pvec_t *vec, size_t index, const void *elem,
 ds_status_t ds_pvec_truncate(const ds_pvec_t *vec, size_t n, ds_pvec_t *out);
 void ds_pvec_iter_init(ds_pvec_iter_t *it, const ds_pvec_t *vec, size_t start);
 const void *ds_pvec_iter_next(ds_pvec_iter_t *it);
+
+/* Indexed view of an unchanged version. Optional caller storage caches
+ * the current leaf. Reserve it exclusively until the view is destroyed. */
+ds_status_t ds_pvec_as_iter(const ds_pvec_t *vec, ds_pvec_iter_t *cache,
+                            ds_iter_t *it);
 
 #ifdef __cplusplus
 }

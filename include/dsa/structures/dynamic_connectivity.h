@@ -39,15 +39,17 @@
  *
  * Failure: insert is all or nothing. A delete that runs out of memory
  * while recording a replacement edge or promoting a non-tree edge leaves
- * the structure broken (ds_dc_broken): queries are then meaningless and
- * updates return DS_ERR_STATE until ds_dc_rebuild, which rebuilds every
- * level from the current edges in O(m log n) and can be retried. A
+ * the structure broken (ds_dc_broken). Checked connectivity queries and
+ * updates return DS_ERR_STATE until ds_dc_rebuild succeeds. A rebuild
+ * initializes fresh forests and reinserts the live edges. It can be retried.
+ * Use ds_dc_apply_atomic to require rollback for a deletion. A
  * promotion of a tree edge that cannot get memory is simply skipped
  * (only the amortized bound suffers). Memory comes from the context.
  */
 
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
+#include <dsa/structures/edge_edit.h>
 #include <dsa/structures/euler_tour_tree.h>
 #include <dsa/structures/map_iface.h>
 #include <dsa/core/boolean.h>
@@ -93,6 +95,21 @@ void ds_dc_destroy(ds_dynconn_t *g);
 ds_status_t ds_dc_insert(ds_dynconn_t *g, size_t u, size_t v);
 /* DS_NOT_FOUND when the edge is not there */
 ds_status_t ds_dc_delete(ds_dynconn_t *g, size_t u, size_t v);
+/* Apply a batch under exclusive access. Only DS_OK commits. On any other
+ * status the original object is unchanged. Optional failed_index receives
+ * the rejected edit's index or count on preparation failure or success.
+ * Keep this output separate from all inputs. Empty batches allocate nothing.
+ * Staging builds a second graph from live edges. Success may change the
+ * spanning forest and resets the initial edge levels before the batch. */
+ds_status_t ds_dc_apply_atomic(
+    ds_dynconn_t *g, const ds_edge_edit_t *edits, size_t count,
+    size_t *failed_index);
+/* Checked queries leave *out unchanged on error. DS_ERR_STATE indicates
+ * a broken or uninitialized (zeroed) object, DS_ERR_RANGE a bad vertex. */
+ds_status_t ds_dc_connected_checked(
+    const ds_dynconn_t *g, size_t u, size_t v, bool *out);
+ds_status_t ds_dc_component_size_checked(
+    const ds_dynconn_t *g, size_t v, size_t *out);
 bool ds_dc_connected(const ds_dynconn_t *g, size_t u, size_t v);
 bool ds_dc_has_edge(const ds_dynconn_t *g, size_t u, size_t v);
 /* whether the edge is in the spanning forest F_0 */
@@ -102,7 +119,7 @@ size_t ds_dc_components(const ds_dynconn_t *g);
 size_t ds_dc_edges(const ds_dynconn_t *g);
 bool ds_dc_broken(const ds_dynconn_t *g);
 /* every edge back to level 0 and every forest rebuilt; the way out of a
- * broken state (DS_ERR_ALLOC leaves it broken and can be retried) */
+ * broken state. Uses a second graph and preserves the original on error */
 ds_status_t ds_dc_rebuild(ds_dynconn_t *g);
 /* the invariants: forests nested and spanning their levels' edges, tree
  * sizes bounded by n / 2^i, lists and counts consistent. O((n + m) L log n)

@@ -4,6 +4,7 @@
 #include <dsa/core/common.h>
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
+#include <dsa/core/iter.h>
 #include <dsa/core/boolean.h>
 #include <stddef.h>
 
@@ -106,8 +107,8 @@ typedef ds_status_t (*ds_bplus_tree_visit_fn)(ds_bplus_tree_node_t *, void *);
 typedef ds_status_t (*ds_bplus_tree_clone_fn)(ds_bplus_tree_node_t *,
                                               ds_bplus_tree_node_t **, void *);
 typedef void (*ds_bplus_tree_destroy_fn)(ds_bplus_tree_node_t *, void *);
-/* Checked access preserves out on absence/error. Splay lookup/insertion can
- * change shape even on absence/DS_EXISTS. Insertions require detached records.
+/* Checked access preserves out on absence/error. Insertions require
+ * detached records.
  * Walk propagates the first non-DS_OK visitor status. Callbacks may not mutate
  * or destroy the container or retain borrowed views. */
 ds_status_t ds_bplus_tree_find_ex(ds_bplus_tree_t *container,
@@ -132,6 +133,10 @@ ds_status_t ds_bplus_tree_clone_with(const ds_bplus_tree_t *container,
                                      ds_bplus_tree_t **out);
 void ds_bplus_tree_destroy_with(ds_bplus_tree_t *container,
                                 ds_bplus_tree_destroy_fn destroy, void *user);
+
+/* Borrow intrusive records through the leaf chain, in comparison order.
+ * Each step takes constant time in either direction. */
+ds_status_t ds_bplus_tree_iter_init(const ds_bplus_tree_t *tree, ds_iter_t *it);
 
 /* Inclusive range in the configured comparison order; low > high is invalid.
  */

@@ -29,6 +29,7 @@
  * Concurrency: a vector may be used by one thread at a time.
  */
 
+#include <dsa/core/iter.h>
 #include <dsa/core/common.h>
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
@@ -97,6 +98,11 @@ ds_status_t ds_vec_find(const ds_vec_t *vec, const void *key,
                         size_t *out_index);
 ds_status_t ds_vec_copy(ds_vec_t *dst, const ds_vec_t *src,
                         ds_context_t *context);
+
+/* Indexed views. Keep the vector alive at a fixed size and capacity.
+ * The mutable form permits in-place changes to element bytes only. */
+ds_status_t ds_vec_iter_init(const ds_vec_t *vec, ds_iter_t *it);
+ds_status_t ds_vec_iter_mut(ds_vec_t *vec, ds_iter_t *it);
 
 #ifdef __cplusplus
 }

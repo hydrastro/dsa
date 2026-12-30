@@ -255,45 +255,50 @@ static void scan_hillis_task(size_t task, void *arg) {
   }
 }
 
-ds_status_t ds_scan_hillis_steele_with(const ds_monoid_t *m, const void *in,
-                                       void *out, size_t count, void *scratch,
-                                       const ds_executor_t *executor) {
-  const unsigned char *src;
-  unsigned char *dst;
-  unsigned char *extra = NULL;
-  unsigned char *alternate = (unsigned char *)out;
-  size_t bytes, d;
-  ds_executor_t schedule;
-  scan_round_t round;
-  ds_status_t st = scan_args(m, in, out, count);
-  if (st != DS_OK || count == 0) {
-    return st;
-  }
-  if (scratch == NULL) {
+static bool scan_needs_extra(const ds_executor_t *executor, size_t count) {
+  return count > 2 && executor != NULL && executor->run != NULL &&
+         executor->run != ds_executor_sequential()->run;
+}
+
+ds_status_t ds_scan_hillis_steele_workspace_size(
+    const ds_monoid_t *m, size_t count, const ds_executor_t *executor,
+    size_t *out_count) {
+  ds_status_t st = scan_check(m);
+  size_t need = count > 1 ? count : 0;
+  if (out_count == NULL) {
     return DS_ERR_NULL;
   }
-  schedule = executor != NULL ? *executor : *ds_executor_sequential();
-  bytes = count * m->elem_size;
-  /* Only a fallible executor needs a second private array. The first
-   * round reads the original input directly, including in-place calls. */
-  if (count > 2 && schedule.run != NULL &&
-      schedule.run != ds_executor_sequential()->run) {
-    extra = (unsigned char *)ds_context_alloc(m->context, bytes);
-    if (extra == NULL) {
-      return DS_ERR_ALLOC;
-    }
-    alternate = extra;
+  if (st != DS_OK) {
+    return st;
   }
+  if ((scan_needs_extra(executor, count) && !ds_size_add(need, count, &need)) ||
+      need > (size_t)-1 / m->elem_size) {
+    return DS_ERR_OVERFLOW;
+  }
+  *out_count = need;
+  return DS_OK;
+}
+
+static ds_status_t scan_hillis_run(const ds_monoid_t *m, const void *in,
+                                   void *out, size_t count, void *scratch,
+                                   unsigned char *alternate,
+                                   const ds_executor_t *schedule) {
+  const unsigned char *src;
+  unsigned char *dst;
+  size_t bytes = count * m->elem_size;
+  size_t d;
+  scan_round_t round;
+  ds_status_t st = DS_OK;
   src = (const unsigned char *)in;
   dst = (unsigned char *)scratch;
   round.monoid = m;
   round.count = count;
-  round.tasks = ds_executor_tasks(&schedule, count);
+  round.tasks = ds_executor_tasks(schedule, count);
   for (d = 1; d < count; d *= 2) {
     round.stride = d;
     round.src = src;
     round.dst = dst;
-    st = ds_executor_run(&schedule, round.tasks, scan_hillis_task, &round);
+    st = ds_executor_run(schedule, round.tasks, scan_hillis_task, &round);
     if (st != DS_OK) {
       break;
     }
@@ -306,6 +311,58 @@ ds_status_t ds_scan_hillis_steele_with(const ds_monoid_t *m, const void *in,
   if (st == DS_OK && src != out) {
     memcpy(out, src, bytes);
   }
+  return st;
+}
+
+ds_status_t ds_scan_hillis_steele_with_workspace(
+    const ds_monoid_t *m, const void *in, void *out, size_t count,
+    const ds_executor_t *executor, void *workspace, size_t capacity) {
+  ds_executor_t ex;
+  size_t need;
+  unsigned char *alternate = (unsigned char *)out;
+  ds_status_t st = scan_args(m, in, out, count);
+  if (st != DS_OK || count == 0) {
+    return st;
+  }
+  ex = executor == NULL ? *ds_executor_sequential() : *executor;
+  st = ds_scan_hillis_steele_workspace_size(m, count, &ex, &need);
+  if (st != DS_OK) {
+    return st;
+  }
+  if (capacity < need) {
+    return DS_ERR_RANGE;
+  }
+  if (need != 0 && workspace == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (need > count) {
+    alternate = AT(workspace, count, m->elem_size);
+  }
+  return scan_hillis_run(m, in, out, count, workspace, alternate, &ex);
+}
+
+ds_status_t ds_scan_hillis_steele_with(const ds_monoid_t *m, const void *in,
+                                       void *out, size_t count, void *scratch,
+                                       const ds_executor_t *executor) {
+  ds_executor_t ex;
+  unsigned char *extra = NULL;
+  ds_status_t st = scan_args(m, in, out, count);
+  if (st != DS_OK || count == 0) {
+    return st;
+  }
+  if (count > 1 && scratch == NULL) {
+    return DS_ERR_NULL;
+  }
+  ex = executor == NULL ? *ds_executor_sequential() : *executor;
+  if (scan_needs_extra(&ex, count)) {
+    extra = (unsigned char *)ds_context_alloc_array(m->context, count,
+                                                    m->elem_size);
+    if (extra == NULL) {
+      return DS_ERR_ALLOC;
+    }
+  }
+  st = scan_hillis_run(m, in, out, count, scratch,
+                       extra != NULL ? extra : (unsigned char *)out, &ex);
   ds_context_free(m->context, extra);
   return st;
 }
@@ -334,13 +391,52 @@ static void scan_blelloch_task(size_t task, void *arg) {
   }
 }
 
-ds_status_t ds_scan_blelloch_with(const ds_monoid_t *m, void *data,
-                                  size_t count, void *out_total,
-                                  const ds_executor_t *executor) {
+static ds_status_t scan_blelloch_layout(const ds_monoid_t *m, size_t count,
+                                        const ds_executor_t *executor,
+                                        size_t *width, size_t *need) {
+  size_t padded = 1, tasks, slots;
+  ds_status_t st = scan_check(m);
+  if (st != DS_OK) {
+    return st;
+  }
+  if (count == 0) {
+    *width = *need = 0;
+    return DS_OK;
+  }
+  while (padded < count) {
+    if (padded > (size_t)-1 / 2) {
+      return DS_ERR_OVERFLOW;
+    }
+    padded *= 2;
+  }
+  tasks = ds_executor_tasks(executor, padded / 2);
+  if (!ds_size_add(padded, tasks, &slots) || !ds_size_add(slots, 1, &slots) ||
+      slots > (size_t)-1 / m->elem_size) {
+    return DS_ERR_OVERFLOW;
+  }
+  *width = padded;
+  *need = slots;
+  return DS_OK;
+}
+
+ds_status_t ds_scan_blelloch_workspace_size(
+    const ds_monoid_t *m, size_t count, const ds_executor_t *executor,
+    size_t *out_count) {
+  size_t width;
+  if (out_count == NULL) {
+    return DS_ERR_NULL;
+  }
+  return scan_blelloch_layout(m, count, executor, &width, out_count);
+}
+
+static ds_status_t scan_blelloch_run(
+    const ds_monoid_t *m, void *data, size_t count, void *out_total,
+    const ds_executor_t *executor, void *workspace, size_t capacity,
+    bool allocate) {
   scan_round_t r;
   ds_executor_t schedule;
-  unsigned char *storage;
-  size_t padded = 1, tasks, slots, bytes, i, d, es;
+  unsigned char *storage = (unsigned char *)workspace;
+  size_t padded, slots, i, d, es;
   ds_status_t st = scan_args(m, data, data, count);
   if (st != DS_OK) {
     return st;
@@ -352,26 +448,21 @@ ds_status_t ds_scan_blelloch_with(const ds_monoid_t *m, void *data,
     }
     return DS_OK;
   }
-  while (padded < count) {
-    if (padded > (size_t)-1 / 2) {
-      return DS_ERR_OVERFLOW;
-    }
-    padded *= 2;
-  }
   schedule = executor != NULL ? *executor : *ds_executor_sequential();
   executor = &schedule;
-  tasks = ds_executor_tasks(executor, padded / 2);
-  if (padded > (size_t)-1 - tasks || padded + tasks == (size_t)-1) {
-    return DS_ERR_OVERFLOW;
+  st = scan_blelloch_layout(m, count, executor, &padded, &slots);
+  if (st != DS_OK) {
+    return st;
   }
-  slots = padded + tasks + 1;
-  if (slots > (size_t)-1 / es) {
-    return DS_ERR_OVERFLOW;
-  }
-  bytes = slots * es;
-  storage = (unsigned char *)ds_context_alloc(m->context, bytes);
-  if (storage == NULL) {
-    return DS_ERR_ALLOC;
+  if (allocate) {
+    storage = (unsigned char *)ds_context_alloc_array(m->context, slots, es);
+    if (storage == NULL) {
+      return DS_ERR_ALLOC;
+    }
+  } else if (capacity < slots) {
+    return DS_ERR_RANGE;
+  } else if (storage == NULL) {
+    return DS_ERR_NULL;
   }
   memcpy(storage, data, count * es);
   for (i = count; i < padded; i++) {
@@ -387,8 +478,7 @@ ds_status_t ds_scan_blelloch_with(const ds_monoid_t *m, void *data,
     r.tasks = ds_executor_tasks(executor, r.count);
     st = ds_executor_run(executor, r.tasks, scan_blelloch_task, &r);
     if (st != DS_OK) {
-      ds_context_free(m->context, storage);
-      return st;
+      goto done;
     }
   }
   memcpy(AT(storage, padded, es), CAT(storage, padded - 1, es), es);
@@ -400,16 +490,31 @@ ds_status_t ds_scan_blelloch_with(const ds_monoid_t *m, void *data,
     r.tasks = ds_executor_tasks(executor, r.count);
     st = ds_executor_run(executor, r.tasks, scan_blelloch_task, &r);
     if (st != DS_OK) {
-      ds_context_free(m->context, storage);
-      return st;
+      goto done;
     }
   }
   memmove(data, storage, count * es);
   if (out_total != NULL) {
     memmove(out_total, CAT(storage, padded, es), es);
   }
-  ds_context_free(m->context, storage);
-  return DS_OK;
+done:
+  if (allocate) {
+    ds_context_free(m->context, storage);
+  }
+  return st;
+}
+
+ds_status_t ds_scan_blelloch_with_workspace(
+    const ds_monoid_t *m, void *data, size_t count, void *out_total,
+    const ds_executor_t *executor, void *workspace, size_t capacity) {
+  return scan_blelloch_run(m, data, count, out_total, executor, workspace,
+                           capacity, false);
+}
+
+ds_status_t ds_scan_blelloch_with(const ds_monoid_t *m, void *data,
+                                  size_t count, void *out_total,
+                                  const ds_executor_t *executor) {
+  return scan_blelloch_run(m, data, count, out_total, executor, NULL, 0, true);
 }
 
 /* Exclusive Blelloch scan of a power-of-two block [s, s + len). */
@@ -490,6 +595,48 @@ ds_status_t ds_scan_blelloch(const ds_monoid_t *m, void *data, size_t count,
   }
   scan_temps_release(m, &tt);
   return DS_OK;
+}
+
+typedef struct scan_accumulator {
+  const ds_monoid_t *m;
+  unsigned char *value;
+} scan_accumulator_t;
+
+static ds_status_t scan_consume(const ds_iter_item_t *item, void *user) {
+  scan_accumulator_t *a = (scan_accumulator_t *)user;
+  size_t es = a->m->elem_size;
+  if (item->value == NULL || item->value_size != es) {
+    return DS_ERR_INVALID;
+  }
+  /* A source may store a record at an unaligned address. */
+  memcpy(a->value + es, item->value, es);
+  a->m->combine(a->value, a->value, a->value + es, a->m->user);
+  return DS_OK;
+}
+
+ds_status_t ds_reduce_iter(const ds_monoid_t *m, ds_iter_t *it, void *out) {
+  scan_temps_t tt;
+  scan_accumulator_t a;
+  ds_status_t st = scan_check(m);
+  if (st != DS_OK) {
+    return st;
+  }
+  if (it == NULL || out == NULL) {
+    return DS_ERR_NULL;
+  }
+  st = scan_temps_get(m, &tt);
+  if (st != DS_OK) {
+    return st;
+  }
+  a.m = m;
+  a.value = tt.t;
+  memcpy(a.value, m->identity, m->elem_size);
+  st = ds_iter_for_each(it, scan_consume, &a);
+  if (st == DS_OK) {
+    memcpy(out, a.value, m->elem_size);
+  }
+  scan_temps_release(m, &tt);
+  return st;
 }
 
 ds_status_t ds_reduce(const ds_monoid_t *m, const void *in, size_t count,

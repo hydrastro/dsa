@@ -236,7 +236,10 @@ and destroy callbacks, user data and a representation id.
   `ds_pq_meld` selects `DS_PQ_MELD_AUTO`, which copies when the queues
   cannot use native meld. The checked count reports completed transfers
   even if a later push or pop fails. Native callback failures propagate
-  directly and must leave both queues unchanged.
+  directly and must leave both queues unchanged. `DS_PQ_MELD_ATOMIC`
+  stages a reversible copy when native transfer is unavailable. See
+  [transfer policies and rollback requirements](choosing.md#transferring-jobs).
+  A custom destination opts in with `DS_PQ_REVERSIBLE_PUSH`.
 - **Ordered maps.** The ordered capability's `compatible` operation checks
   layout and memory before `split` and `join`.
 
@@ -339,8 +342,8 @@ says what remains:
 | `dsa/structures/btree.h` | insert stages every required split node before mutation; removal never allocates and clears the removed node owner; equal keys are allowed as distinct intrusive nodes |
 | `dsa/structures/treap.h` | insertion never allocates and reports duplicate keys; checked clones preserve topology and release accepted clones on failure |
 | `dsa/structures/paged_btree.h` | put and remove prepare every page (splits, borrows, merges) before changing any; pages a failed put took return to the free list |
-| `dsa/structures/topology_tree.h` | reserves cluster slots and work lists for the per-level bound before committing, so a committed update does not allocate; a failed commit still leaves an explicit broken state, and `ds_topology_tree_rebuild` repairs it |
-| `dsa/structures/pq_iface.h` | a copying meld stops at the failing item, with both queues valid and every item in exactly one of them |
+| `dsa/structures/topology_tree.h` | Direct updates reserve before changing adjacency. A failed reclustering can leave a broken tree. Atomic batches and rebuilds preserve the original object on failure. |
+| `dsa/structures/pq_iface.h` | Incremental copying reports completed transfers. Atomic meld preserves both item sets and existing handles on failure. |
 | `dsa/structures/pager.h` | `ds_pager_close` keeps dirty pages and can be retried; `ds_pager_discard` drops them |
 | `dsa/structures/map_iface.h` | put is all or nothing; removing a present key always succeeds |
 | `dsa/structures/yfast_trie.h` | a skipped rebalance leaves a bucket outside its bounds until a later update retries it |
@@ -350,7 +353,7 @@ says what remains:
 | `dsa/structures/sstable.h`, `dsa/structures/paged_btree.h` | malformed stored data gives `DS_ERR_INVALID`, never a read outside the data; each also has a separate full verification call |
 | `dsa/structures/spiral_storage.h` | a put whose growth fails (memory or slot numbers) keeps the key; the table only gets fuller |
 | `dsa/structures/inverted_index.h` | a failed add restores every posting list it touched, bits and skip tables included, and removes the terms it created; compaction builds every new list before freeing an old one, so it is all or nothing |
-| `dsa/structures/dynamic_connectivity.h` | insert is all or nothing; a delete that runs out of memory while recording a replacement leaves an explicit broken state (`ds_dc_broken`), repaired by `ds_dc_rebuild`, which can be retried |
+| `dsa/structures/dynamic_connectivity.h` | Direct insertion is all or nothing. A direct deletion can leave a broken graph during replacement. Atomic batches and rebuilds use a second graph and commit only on DS_OK. |
 | `dsa/structures/rrb_vector.h` | every update builds a new version; on failure the inputs are unchanged and no clone leaks |
 | `dsa/algorithms/delaunay.h` constraints | memory is reserved before any flip; a failure leaves a valid constrained triangulation of the segments already inserted, which are counted; a crossing segment is refused before anything changes |
 | `dsa/structures/rank_pairing_heap.h` | update and remove never allocate, so they cannot fail on a queued item |
@@ -427,7 +430,7 @@ A short buffer returns `DS_ERR_RANGE` before any write to that buffer.
 
 | Kind | Valid until | Notes |
 |---|---|---|
-| map cursors | the next put or remove | a position a packed cursor cannot hold is reported (`DS_ERR_OVERFLOW` from `ds_map_next_status`) instead of ending the iteration silently |
+| map cursors | the next put or remove | initialize both coordinates with `DS_MAP_CURSOR_INIT`. A cursor stores the bucket and entry independently |
 | priority-queue handles | their item is popped or removed | |
 | priority-queue item pointers (`top`, `item`) | the item leaves; for `DS_PQ_MOVING_ITEMS` backends (packed, weak, hollow), the next modification | |
 | ordered-map cursors | the next modification | `ds_ordered_for_each` walks in linear time without allocating a cursor per step |
@@ -621,7 +624,8 @@ not guess them from diagnostics.
 
 - **Found, absent, could not finish.** Finger-tree lookup returns `DS_OK`,
   `DS_NOT_FOUND` or `DS_ERR_ALLOC` instead of NULL for both of the last two.
-  Map iteration separates its end from a cursor overflow.
+  `ds_map_next_status` reports `DS_NOT_FOUND` at the end of a full-width
+  map cursor. The [generic iterator](composition.md) uses `DS_STOP` at a boundary.
 - **Committed or not.** Prepare-then-commit operations either change
   everything or nothing. Operations that cannot promise that say what
   remains (see the table above).

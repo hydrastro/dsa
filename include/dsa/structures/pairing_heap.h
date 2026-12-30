@@ -63,8 +63,8 @@ typedef ds_status_t (*ds_pairing_heap_clone_fn)(ds_pairing_heap_node_t *,
                                                 ds_pairing_heap_node_t **,
                                                 void *);
 typedef void (*ds_pairing_heap_destroy_fn)(ds_pairing_heap_node_t *, void *);
-/* Checked access preserves out on absence/error. Splay lookup/insertion can
- * change shape even on absence/DS_EXISTS. Insertions require detached records.
+/* Checked access preserves out on absence/error. Insertions require
+ * detached records.
  * Walk propagates the first non-DS_OK visitor status. Callbacks may not mutate
  * or destroy the container or retain borrowed views. */
 ds_status_t ds_pairing_heap_insert_ex(ds_pairing_heap_t *container,

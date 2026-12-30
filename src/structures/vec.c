@@ -507,3 +507,17 @@ ds_status_t ds_vec_copy(ds_vec_t *dst, const ds_vec_t *src,
   dst->size = src->size;
   return DS_OK;
 }
+
+ds_status_t ds_vec_iter_init(const ds_vec_t *vec, ds_iter_t *it) {
+  if (vec == NULL) {
+    return DS_ERR_NULL;
+  }
+  return ds_iter_array(it, vec->data, vec->size, vec->elem_size);
+}
+
+ds_status_t ds_vec_iter_mut(ds_vec_t *vec, ds_iter_t *it) {
+  if (vec == NULL) {
+    return DS_ERR_NULL;
+  }
+  return ds_iter_array_mut(it, vec->data, vec->size, vec->elem_size);
+}

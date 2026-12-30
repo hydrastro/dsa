@@ -1,5 +1,4 @@
 #include "core/callback.h"
-#include <dsa/core/platform.h>
 #include <dsa/structures/coalesced_map.h>
 #include <dsa/structures/cuckoo_map.h>
 #include <dsa/structures/extendible_hash.h>
@@ -8,7 +7,6 @@
 #include <dsa/structures/open_map.h>
 #include <dsa/structures/rh_map.h>
 #include <dsa/structures/swiss_map.h>
-#include <limits.h>
 #include <string.h>
 
 /* put through the backend's insert, so every backend reports DS_EXISTS on
@@ -58,9 +56,10 @@ static size_t mi_rh_size(const void *map) {
   return ds_rh_map_size((const ds_rh_map_t *)map);
 }
 
-static bool mi_rh_next(const void *map, size_t *cursor, const void **key,
-                       void **value) {
-  return ds_rh_map_next((const ds_rh_map_t *)map, cursor, key, value);
+static bool mi_rh_next(const void *map, ds_map_cursor_t *cursor,
+                       const void **key, void **value) {
+  return ds_rh_map_next((const ds_rh_map_t *)map,
+                            &cursor->index, key, value);
 }
 
 static const ds_map_ops_t mi_rh_ops = {
@@ -109,9 +108,10 @@ static size_t mi_sw_size(const void *map) {
   return ds_swiss_map_size((const ds_swiss_map_t *)map);
 }
 
-static bool mi_sw_next(const void *map, size_t *cursor, const void **key,
-                       void **value) {
-  return ds_swiss_map_next((const ds_swiss_map_t *)map, cursor, key, value);
+static bool mi_sw_next(const void *map, ds_map_cursor_t *cursor,
+                       const void **key, void **value) {
+  return ds_swiss_map_next((const ds_swiss_map_t *)map,
+                            &cursor->index, key, value);
 }
 
 static const ds_map_ops_t mi_sw_ops = {
@@ -161,9 +161,10 @@ static size_t mi_ck_size(const void *map) {
   return ds_cuckoo_map_size((const ds_cuckoo_map_t *)map);
 }
 
-static bool mi_ck_next(const void *map, size_t *cursor, const void **key,
-                       void **value) {
-  return ds_cuckoo_map_next((const ds_cuckoo_map_t *)map, cursor, key, value);
+static bool mi_ck_next(const void *map, ds_map_cursor_t *cursor,
+                       const void **key, void **value) {
+  return ds_cuckoo_map_next((const ds_cuckoo_map_t *)map,
+                            &cursor->index, key, value);
 }
 
 static const ds_map_ops_t mi_ck_ops = {"cuckoo",
@@ -178,52 +179,6 @@ static const ds_map_ops_t mi_ck_ops = {"cuckoo",
                                        mi_ck_remove,
                                        mi_ck_size,
                                        mi_ck_next};
-
-/* Two-part cursors (bucket, index) are packed into the size_t cursor with
- * a split chosen from the map's current bucket count: the bucket takes the
- * high bits its largest number needs, the index the rest. The map does
- * not change during an iteration, so every call computes the same split.
- * A position that does not fit (a bucket holding more records than the
- * remaining bits can count) ends the iteration with the cursor set to
- * DS_MAP_CURSOR_OVERFLOW, which ds_map_next_status reports. */
-#define MI_W DS_SIZE_BITS
-
-static unsigned mi_index_bits(size_t buckets) {
-  unsigned b = 0;
-  size_t last = buckets == 0 ? 0 : buckets - 1;
-  while (last != 0) {
-    b++;
-    last >>= 1;
-  }
-  return (unsigned)MI_W - b;
-}
-
-static void mi_unpack(size_t cursor, unsigned ib, size_t *bucket,
-                      size_t *index) {
-  if (ib >= MI_W) {
-    *bucket = 0;
-    *index = cursor;
-  } else {
-    *bucket = cursor >> ib;
-    *index = cursor & (((size_t)1 << ib) - 1);
-  }
-}
-
-/* false when (bucket, index) does not fit; all-ones is reserved */
-static bool mi_pack(size_t bucket, size_t index, unsigned ib, size_t *cursor) {
-  if (ib >= MI_W) {
-    if (bucket != 0 || index == (size_t)-1) {
-      return false;
-    }
-    *cursor = index;
-    return true;
-  }
-  if (index >= ((size_t)1 << ib) - 1) {
-    return false;
-  }
-  *cursor = (bucket << ib) | index;
-  return true;
-}
 
 /* ---- linear hashing backend ---- */
 
@@ -265,22 +220,18 @@ static size_t mi_lh_size(const void *map) {
   return ds_linear_hash_map_size((const ds_linear_hash_map_t *)map);
 }
 
-static bool mi_lh_next(const void *map, size_t *cursor, const void **key,
-                       void **value) {
-  const ds_linear_hash_map_t *m = (const ds_linear_hash_map_t *)map;
+static bool mi_lh_next(const void *map, ds_map_cursor_t *cursor,
+                       const void **key, void **value) {
   ds_linear_hash_map_cursor_t c;
-  unsigned ib = mi_index_bits(ds_linear_hash_map_bucket_count(m));
-  bool ok;
-  if (*cursor == DS_MAP_CURSOR_OVERFLOW) {
+  c.bucket = cursor->bucket;
+  c.index = cursor->index;
+  if (!ds_linear_hash_map_next((const ds_linear_hash_map_t *)map, &c,
+                               key, value)) {
     return false;
   }
-  mi_unpack(*cursor, ib, &c.bucket, &c.index);
-  ok = ds_linear_hash_map_next(m, &c, key, value);
-  if (ok && !mi_pack(c.bucket, c.index, ib, cursor)) {
-    *cursor = DS_MAP_CURSOR_OVERFLOW;
-    return false;
-  }
-  return ok;
+  cursor->bucket = c.bucket;
+  cursor->index = c.index;
+  return true;
 }
 
 static const ds_map_ops_t mi_lh_ops = {
@@ -330,26 +281,18 @@ static size_t mi_eh_size(const void *map) {
   return ds_extendible_hash_size((const ds_extendible_hash_t *)map);
 }
 
-static bool mi_eh_next(const void *map, size_t *cursor, const void **key,
-                       void **value) {
-  const ds_extendible_hash_t *m = (const ds_extendible_hash_t *)map;
+static bool mi_eh_next(const void *map, ds_map_cursor_t *cursor,
+                       const void **key, void **value) {
   ds_extendible_hash_cursor_t c;
-  unsigned ib;
-  bool ok;
-  if (*cursor == DS_MAP_CURSOR_OVERFLOW) {
+  c.entry = cursor->bucket;
+  c.index = cursor->index;
+  if (!ds_extendible_hash_next((const ds_extendible_hash_t *)map, &c,
+                               key, value)) {
     return false;
   }
-  /* entries index the directory of 2^global_depth pointers */
-  ib = ds_extendible_hash_global_depth(m) >= MI_W
-           ? 0
-           : mi_index_bits((size_t)1 << ds_extendible_hash_global_depth(m));
-  mi_unpack(*cursor, ib, &c.entry, &c.index);
-  ok = ds_extendible_hash_next(m, &c, key, value);
-  if (ok && !mi_pack(c.entry, c.index, ib, cursor)) {
-    *cursor = DS_MAP_CURSOR_OVERFLOW;
-    return false;
-  }
-  return ok;
+  cursor->bucket = c.entry;
+  cursor->index = c.index;
+  return true;
 }
 
 static const ds_map_ops_t mi_eh_ops = {"extendible hashing",
@@ -405,10 +348,10 @@ static size_t mi_co_size(const void *map) {
   return ds_coalesced_map_size((const ds_coalesced_map_t *)map);
 }
 
-static bool mi_co_next(const void *map, size_t *cursor, const void **key,
-                       void **value) {
-  return ds_coalesced_map_next((const ds_coalesced_map_t *)map, cursor, key,
-                               value);
+static bool mi_co_next(const void *map, ds_map_cursor_t *cursor,
+                       const void **key, void **value) {
+  return ds_coalesced_map_next((const ds_coalesced_map_t *)map,
+                            &cursor->index, key, value);
 }
 
 static const ds_map_ops_t mi_co_ops = {
@@ -461,9 +404,10 @@ static size_t mi_oa_size(const void *map) {
   return ds_open_map_size((const ds_open_map_t *)map);
 }
 
-static bool mi_oa_next(const void *map, size_t *cursor, const void **key,
-                       void **value) {
-  return ds_open_map_next((const ds_open_map_t *)map, cursor, key, value);
+static bool mi_oa_next(const void *map, ds_map_cursor_t *cursor,
+                       const void **key, void **value) {
+  return ds_open_map_next((const ds_open_map_t *)map,
+                            &cursor->index, key, value);
 }
 
 static const ds_map_ops_t mi_oa_ops = {
@@ -535,6 +479,8 @@ ds_status_t ds_map_init(ds_map_t *map, const ds_map_ops_t *ops,
     map->impl = NULL;
   } else {
     map->ops = ops;
+    map->key_size = key_size;
+    map->value_size = value_size;
   }
   return st;
 }
@@ -578,20 +524,28 @@ size_t ds_map_size(const ds_map_t *map) {
   return map != NULL && map->ops != NULL ? map->ops->size(map->impl) : 0;
 }
 
-bool ds_map_next(const ds_map_t *map, size_t *cursor, const void **key,
-                 void **value) {
+bool ds_map_next(const ds_map_t *map, ds_map_cursor_t *cursor,
+                 const void **key, void **value) {
   return ds_map_next_status(map, cursor, key, value) == DS_OK;
 }
 
-ds_status_t ds_map_next_status(const ds_map_t *map, size_t *cursor,
+ds_status_t ds_map_next_status(const ds_map_t *map, ds_map_cursor_t *cursor,
                                const void **key, void **value) {
+  const void *k = NULL;
+  void *v = NULL;
   if (map == NULL || map->ops == NULL || cursor == NULL) {
     return DS_ERR_NULL;
   }
-  if (map->ops->next(map->impl, cursor, key, value)) {
-    return DS_OK;
+  if (!map->ops->next(map->impl, cursor, &k, &v)) {
+    return DS_NOT_FOUND;
   }
-  return *cursor == DS_MAP_CURSOR_OVERFLOW ? DS_ERR_OVERFLOW : DS_NOT_FOUND;
+  if (key != NULL) {
+    *key = k;
+  }
+  if (value != NULL) {
+    *value = v;
+  }
+  return DS_OK;
 }
 
 unsigned long ds_map_hash_ulong(const void *key, void *user) {
@@ -600,4 +554,39 @@ unsigned long ds_map_hash_ulong(const void *key, void *user) {
 
 bool ds_map_equal_ulong(const void *a, const void *b, void *user) {
   return ds_rh_map_equal_ulong(a, b, user);
+}
+
+static ds_status_t mi_step(ds_iter_t *it, bool reverse, ds_iter_item_t *item) {
+  const ds_map_t *map = (const ds_map_t *)it->source;
+  ds_map_cursor_t cursor;
+  void *value;
+  (void)reverse;
+  cursor.bucket = it->cursor.coordinates[0];
+  cursor.index = it->cursor.coordinates[1];
+  if (!ds_map_next(map, &cursor, &item->key, &value)) {
+    return DS_STOP;
+  }
+  it->cursor.coordinates[0] = cursor.bucket;
+  it->cursor.coordinates[1] = cursor.index;
+  item->value = value;
+  item->key_size = map->key_size;
+  item->value_size = map->value_size;
+  return DS_OK;
+}
+
+ds_status_t ds_map_iter_init(const ds_map_t *map, ds_iter_t *it) {
+  ds_status_t st;
+  if (map == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (map->ops == NULL) {
+    return DS_ERR_STATE;
+  }
+  st = ds_iter_init(it, map, NULL, mi_step, NULL, DS_ITER_SIZED,
+                    ds_map_size(map));
+  if (st == DS_OK) {
+    it->cursor.coordinates[0] = 0;
+    it->cursor.coordinates[1] = 0;
+  }
+  return st;
 }

@@ -1301,52 +1301,32 @@ ds_hash_table_t *ds_hash_table_clone_borrowed(ds_hash_table_t *table) {
   return hash_table_clone_impl(table, true);
 }
 
-static void hash_table_iter_destroy(ds_iter_t *iter) {
-  if (iter == NULL || iter->container == NULL) {
-    return;
-  }
-  iter->container = NULL;
-  iter->state = NULL;
-  iter->key = NULL;
-  iter->value = NULL;
-  iter->node = NULL;
-}
-
-static ds_status_t hash_table_iter_next(ds_iter_t *iter) {
-  ds_hash_node_t *current;
-  if (iter == NULL) {
-    return DS_ERR_NULL;
-  }
-  current = (ds_hash_node_t *)iter->state;
-  if (current == NULL) {
-    iter->key = NULL;
-    iter->value = NULL;
-    iter->node = NULL;
-    hash_table_iter_destroy(iter);
+static ds_status_t hash_table_step(ds_iter_t *it, bool reverse,
+                                    ds_iter_item_t *item) {
+  const ds_hash_node_t *node = (const ds_hash_node_t *)it->cursor.link;
+  (void)reverse;
+  if (node == NULL) {
     return DS_STOP;
   }
-  iter->node = current;
-  iter->key = current->key;
-  iter->value = current->value;
-  iter->state = current->list_prev;
+  item->key = node->key;
+  item->value = node->value;
+  item->node = node;
+  it->cursor.link = node->list_prev;
   return DS_OK;
 }
 
-ds_status_t ds_hash_table_iter_init(ds_hash_table_t *table, ds_iter_t *iter) {
-  if (iter == NULL) {
-    return DS_ERR_NULL;
-  }
-  iter->container = table;
-  iter->state = table != NULL ? table->last_node : NULL;
-  iter->key = NULL;
-  iter->value = NULL;
-  iter->node = NULL;
-  iter->next = hash_table_iter_next;
-  iter->destroy = hash_table_iter_destroy;
+ds_status_t ds_hash_table_iter_init(const ds_hash_table_t *table,
+                                    ds_iter_t *it) {
+  ds_status_t st;
   if (table == NULL) {
     return DS_ERR_NULL;
   }
-  return DS_OK;
+  st = ds_iter_init(it, table, NULL, hash_table_step, NULL, DS_ITER_SIZED,
+                    table->size);
+  if (st == DS_OK) {
+    it->cursor.link = table->last_node;
+  }
+  return st;
 }
 
 ds_status_t ds_hash_table_walk_with(ds_hash_table_t *table,
