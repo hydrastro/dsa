@@ -3,11 +3,11 @@
 The full build needs a C compiler, GNU Make 4.3 or later and the C math library. The default
 warning flags target GCC. The library, examples and Unicode generator compile
 in C89 mode.
-The full library also uses `<stdbool.h>`, a safe `va_list` copy
-facility, and bounded formatting functions such as `snprintf`. C89 compiler
-mode does not mean the library requires only ISO C89 runtime facilities.
-POSIX file helpers use POSIX system calls; their headers document platform
-behavior. Unicode 17.0.0 input data is bundled, so building needs no download.
+The full library uses bounded formatting (`snprintf` and `vsnprintf`),
+a way to copy a `va_list`, and POSIX system calls in the POSIX page store.
+These facilities go beyond the ISO C89 runtime. If you have no system
+heap or file services, see [the embedded build](#building-without-a-system-heap).
+Unicode 17.0.0 input data is bundled, so building needs no download.
 
 ```sh
 make -j4
@@ -19,6 +19,25 @@ make examples
 generated Unicode tables and example executables all live under `build/`.
 `make clean` removes that directory. You can choose a separate output directory
 with `BUILD_DIR=build/debug`; use the same setting for each command in that build.
+
+## Boolean support in C89
+
+GCC and Clang provide `<stdbool.h>` even in C89 mode. For a C toolchain
+without that header, use the same setting for the library and every C
+file that includes its headers.
+
+```sh
+make CPPFLAGS=-DDS_NO_STDBOOL embedded
+cc -std=c89 -DDS_NO_STDBOOL -Iinclude -c device.c
+```
+
+This setting defines `bool` as `unsigned char` and supplies `true` and
+`false`. Use these two values or the result of a comparison for Boolean
+arguments, fields and callback returns. Assigning an arbitrary integer
+to an unsigned character can truncate it. In this mode, keep other
+definitions of `bool` out of the translation unit. Use the standard
+configuration for C++ and C23 applications. The installed `dsa.pc`
+for the full library carries the flag when supplied in `CPPFLAGS`.
 
 ## Source and binary versions
 
@@ -55,7 +74,7 @@ SSE4.2 at runtime on supported x86-64 compilers with a 64-bit unsigned
 long. `DS_CRC32C_PORTABLE` disables the instruction path but keeps the
 tables. For the distinct IEEE CRC-32 in `hash.c`, define `DS_CRC32_SMALL`
 to omit its lookup table. Both CRCs use bitwise updates on wider machines.
-Use a fresh `BUILD_DIR` when changing these compiler flags.
+Keep these flags in `CPPFLAGS` for every invocation of Make.
 
 ## Building without a system heap
 
@@ -63,6 +82,8 @@ Use a fresh `BUILD_DIR` when changing these compiler flags.
 [embedded header](../include/dsa_embedded.h) lists the available modules.
 They include the succinct structures, vectors, ring buffers, queues,
 Aho-Corasick, integer arithmetic, checksums, Results and diagnostics.
+The archive also contains the seven hash-map backends, the four ordered
+backends, X-fast and Y-fast tries, and invertible Bloom lookup tables.
 Use this archive on its own. The objects in `build/embedded/obj` have their
 own compiler settings, so you can also build the full library in the same
 source tree.
@@ -73,11 +94,14 @@ To try the embedded library on a development machine, run
 make -j4 embedded-examples
 ./build/embedded/sensor_window
 ./build/embedded/sparse_wavelet
+./build/embedded/signal_bands
 ```
 
 The [sensor window](../examples/sensor_window.c) uses a fixed array.
 The [device index](../examples/sparse_wavelet.c) builds a wavelet tree
-in a caller-supplied arena. The demonstration programs use stdio to
+in a caller-supplied arena. The [signal monitor](../examples/signal_bands.c)
+uses the same allocation policy with Swiss prefix tables and sorted
+Y-fast buckets. The demonstration programs use stdio to
 print their output. The archive itself has no dependency on stdio, the
 system heap, the math library, Unicode generation or POSIX services.
 
@@ -109,14 +133,23 @@ with an ARM GCC toolchain installed, use
 make BUILD_DIR=build/device CC=arm-none-eabi-gcc AR=arm-none-eabi-ar embedded
 ```
 
-The defaults use GCC in C89 mode with `-Os -ffreestanding`, portable bit
-operations and table-free CRCs. The target needs compiler support for
-`<stdbool.h>`, `<stddef.h>`, `<limits.h>` and the declarations in
-`<string.h>`. Supply `memcpy`, `memmove`, `memset`, `strcmp` and `strlen`,
-plus any arithmetic helpers required by the target compiler. Alignment
-helpers assume addresses can be represented in `size_t`. Check stack
-and arena capacity on the actual device. A fixed allocator limits heap
-use but does not bound the stack of every algorithm.
+The GCC defaults use C89 mode with `-Os -ffreestanding`, portable bit
+operations and table-free CRCs. The target needs `<stddef.h>`, `<limits.h>`
+and declarations for the string routines in `<string.h>`. The
+[Boolean configuration](#boolean-support-in-c89) covers toolchains
+without `<stdbool.h>`. To link every module, provide `memcmp`, `memcpy`,
+`memmove`, `memset`, `strcmp` and `strlen`, plus any arithmetic helpers
+the target compiler requires. The build places functions and data in
+individual sections. With GNU ld, link the application with
+`-Wl,--gc-sections` to discard unused code and data.
+
+Alignment and pointer ownership checks assume flat, linearly addressed
+memory. The address must be representable by the unsigned integer type
+used in `src/core/checked.c`. On a target with a different address width,
+you can specify that type with `DS_ADDRESS_TYPE`. See the
+[allocator contracts](contracts.md#resources) for details.
+Check stack and arena capacity on the actual device. A fixed allocator
+limits heap use but does not bound the stack of every algorithm.
 
 ## Building just the succinct structures
 
@@ -159,8 +192,8 @@ on it for a particular compiler or ABI.
 
 The umbrellas are conveniences. They do not change allocation, dispatch or
 linkage. Each module includes its own dependencies; an algorithm may naturally
-depend on a structure. The full library also supplies all the modules in the embedded header. The C
-function and type prefix is `ds_`.
+depend on a structure. The full library also supplies all the modules in
+the embedded header. The C function and type prefix is `ds_`.
 
 From a source checkout:
 
@@ -214,8 +247,11 @@ require separate floating-point operations. Do not enable fast-math for it.
 make BUILD_DIR=build/debug CFLAGS='-std=c89 -Wall -Wextra -O0 -g -fPIC'
 ```
 
-Use a fresh output directory when changing compiler flags, since Make does not
-track command-line variable changes as file dependencies.
+Make records build settings in `$(BUILD_DIR)/.flags`. Changing compiler,
+archiver or linker flags updates the targets that depend on them. Keep
+different `BUILD_DIR` values for configurations you want to retain at
+the same time. Rebuild from a clean directory when replacing a toolchain
+at the same path or changing environment settings outside Make.
 
 The optional development targets compile every installed header on its own
 (`check-headers`), compile all library sources at `-O0` or `-O3`

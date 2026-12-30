@@ -1,7 +1,7 @@
 #include "core/reset.h"
 #include <dsa/structures/confluent_list.h>
 #include <dsa/core/platform.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <string.h>
 
 #define CE DS_CONFLUENT_EMPTY

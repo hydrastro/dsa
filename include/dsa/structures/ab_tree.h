@@ -34,7 +34,7 @@
 
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -71,6 +71,9 @@ typedef struct ds_ab_tree {
   size_t spares;
   unsigned char *scratch;
   size_t node_bytes;
+  size_t child_offset;
+  size_t items_offset;
+  size_t lo_offset;
   /* restructuring done so far, for inspection */
   unsigned long splits;
   unsigned long fusions;
@@ -130,7 +133,8 @@ void ds_ab_finger_seek(const ds_ab_tree_t *t, const void *key,
 
 /* every item of `other` (all greater than this tree's) appended; other
  * is left empty. DS_ERR_INVALID if the orders overlap or the trees differ
- * in a, b, item size or comparison. O(log n) */
+ * in a, b, item size or comparison. Both join and split transfer nodes,
+ * so the allocator contexts must be compatible. O(log n) */
 ds_status_t ds_ab_join(ds_ab_tree_t *t, ds_ab_tree_t *other);
 /* the items >= key move to the empty tree `upper` (initialized like t);
  * O(log n) */

@@ -6,7 +6,7 @@
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
 #include <dsa/structures/rbt.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 
 #ifdef __cplusplus
 extern "C" {

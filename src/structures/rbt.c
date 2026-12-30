@@ -1,5 +1,5 @@
 #include <dsa/structures/rbt.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stdio.h>
 #include <stdlib.h>
 

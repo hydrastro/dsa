@@ -23,14 +23,26 @@ static unsigned long rh_mix(unsigned long h) {
   return h;
 }
 
-static size_t rh_max_size(size_t capacity) { return capacity - capacity / 8; }
+static size_t rh_max_size(size_t capacity) {
+  /* Even a two-slot fixed table needs an empty slot. */
+  return capacity - capacity / 8 - (capacity % 8 != 0);
+}
+
+static bool rh_fits(size_t capacity, size_t key_size, size_t value_size) {
+  return (size_t)(unsigned int)capacity == capacity &&
+         capacity <= RH_SIZE_MAX / sizeof(unsigned int) &&
+         capacity <= RH_SIZE_MAX / sizeof(unsigned long) &&
+         capacity <= RH_SIZE_MAX / key_size &&
+         (value_size == 0 || capacity <= RH_SIZE_MAX / value_size);
+}
 
 static unsigned char *rh_key(const ds_rh_map_t *map, size_t i) {
   return map->keys + i * map->key_size;
 }
 
 static unsigned char *rh_value(const ds_rh_map_t *map, size_t i) {
-  return map->values + i * map->value_size;
+  return map->value_size == 0 ? rh_key(map, i)
+                              : map->values + i * map->value_size;
 }
 
 static size_t rh_home(const ds_rh_map_t *map, unsigned long hash) {
@@ -112,9 +124,7 @@ static ds_status_t rh_rehash(ds_rh_map_t *map, size_t capacity,
   if (map->fixed) {
     return DS_ERR_OVERFLOW;
   }
-  if (capacity > RH_SIZE_MAX / sizeof(unsigned long) ||
-      capacity > RH_SIZE_MAX / map->key_size ||
-      (map->value_size > 0 && capacity > RH_SIZE_MAX / map->value_size)) {
+  if (!rh_fits(capacity, map->key_size, map->value_size)) {
     return DS_ERR_OVERFLOW;
   }
   next.capacity = capacity;
@@ -317,6 +327,9 @@ ds_status_t ds_rh_map_init_buffer(ds_rh_map_t *map,
   if (capacity < 2 || (capacity & (capacity - 1)) != 0) {
     return DS_ERR_INVALID; /* power of two required */
   }
+  if (!rh_fits(capacity, config->key_size, config->value_size)) {
+    return DS_ERR_OVERFLOW;
+  }
   rh_apply_config(map, config);
   map->keys = (unsigned char *)keys;
   map->values = (unsigned char *)values;
@@ -466,6 +479,9 @@ void ds_rh_map_clear(ds_rh_map_t *map) {
 ds_status_t ds_rh_map_reserve(ds_rh_map_t *map, size_t count) {
   size_t capacity =
       map->capacity < RH_MIN_CAPACITY ? RH_MIN_CAPACITY : map->capacity;
+  if (count <= rh_max_size(map->capacity)) {
+    return DS_OK;
+  }
   while (rh_max_size(capacity) < count) {
     if (capacity > RH_SIZE_MAX / 2) {
       return DS_ERR_OVERFLOW;

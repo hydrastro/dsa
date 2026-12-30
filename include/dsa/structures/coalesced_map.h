@@ -38,7 +38,7 @@
 #include <dsa/core/common.h>
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -85,6 +85,9 @@ typedef struct ds_coalesced_map {
 } ds_coalesced_map_t;
 
 void ds_coalesced_map_config_init(ds_coalesced_map_config_t *config);
+/* Required bytes including initial padding and fixed-map staging space.
+ * Returns zero for invalid dimensions or overflow. init_buffer requires
+ * at least this many bytes and returns DS_ERR_RANGE for short storage. */
 size_t ds_coalesced_map_buffer_size(const ds_coalesced_map_config_t *config,
                                     size_t capacity);
 ds_status_t ds_coalesced_map_init(ds_coalesced_map_t *map,
@@ -93,7 +96,8 @@ ds_status_t ds_coalesced_map_init(ds_coalesced_map_t *map,
 ds_status_t
 ds_coalesced_map_init_buffer(ds_coalesced_map_t *map,
                              const ds_coalesced_map_config_t *config,
-                             void *buffer, size_t capacity);
+                             void *buffer, size_t buffer_bytes,
+                             size_t capacity);
 void ds_coalesced_map_destroy(ds_coalesced_map_t *map);
 
 ds_status_t ds_coalesced_map_put(ds_coalesced_map_t *map, const void *key,

@@ -1,5 +1,6 @@
+#include "core/layout.h"
+#include "core/map_stage.h"
 #include <dsa/core/platform.h>
-#include <dsa/core/stage.h>
 #include <dsa/structures/cuckoo_map.h>
 #include <limits.h>
 #include <string.h>
@@ -7,18 +8,6 @@
 #define CK_NONE ((size_t)-1)
 #define CK_SEARCH_MAX 256U
 #define CK_MIN_BUCKETS 4U
-
-typedef union ck_max {
-  long l;
-  double d;
-  void *p;
-  long double ld;
-} ck_max_t;
-struct ck_align_probe {
-  char c;
-  ck_max_t u;
-};
-#define CK_ALIGN (offsetof(struct ck_align_probe, u))
 
 typedef struct ck_node {
   size_t bucket;
@@ -41,10 +30,6 @@ static unsigned long ck_mix(unsigned long h) {
   h ^= h >> 16;
 #endif
   return h;
-}
-
-static size_t ck_round(size_t n) {
-  return (n + CK_ALIGN - 1) / CK_ALIGN * CK_ALIGN;
 }
 
 static size_t ck_slots(const ds_cuckoo_map_t *map) {
@@ -77,28 +62,49 @@ static void ck_move(ds_cuckoo_map_t *dst, size_t to,
   dst->used[to] = 1;
 }
 
-size_t ds_cuckoo_map_buffer_size(const ds_cuckoo_map_config_t *config,
-                                 size_t bucket_count) {
-  size_t n = bucket_count * config->slots + config->stash;
-  return CK_ALIGN - 1 + ck_round(n * sizeof(unsigned long)) +
-         ck_round(n * config->key_size) + ck_round(n * config->value_size) + n;
+typedef struct ck_layout {
+  size_t slots;
+  size_t hashes;
+  size_t keys;
+  size_t values;
+  size_t used;
+} ck_layout_t;
+
+static size_t ck_layout(const ds_cuckoo_map_config_t *config,
+                        size_t bucket_count, bool fixed, ck_layout_t *l) {
+  size_t end = 0;
+  size_t entries;
+  if (config == NULL || !ds_size_is_pow2(bucket_count) ||
+      config->key_size == 0 || config->slots < 1 ||
+      config->slots > DS_CUCKOO_MAP_MAX_SLOTS ||
+      !ds_size_mul_add(bucket_count, config->slots, config->stash, &l->slots) ||
+      !ds_size_add(l->slots, fixed ? 1U : 0U, &entries) ||
+      !ds_layout_array(&end, l->slots, sizeof(unsigned long), &l->hashes) ||
+      !ds_layout_array(&end, entries, config->key_size, &l->keys) ||
+      !ds_layout_array(&end, entries, config->value_size, &l->values) ||
+      !ds_layout_array(&end, l->slots, 1, &l->used) ||
+      !ds_size_add(end, DS_MAX_ALIGN - 1, &end)) {
+    return 0;
+  }
+  return end;
 }
 
-static void ck_carve(ds_cuckoo_map_t *map, void *block, size_t bucket_count) {
+size_t ds_cuckoo_map_buffer_size(const ds_cuckoo_map_config_t *config,
+                                 size_t bucket_count) {
+  ck_layout_t layout;
+  return ck_layout(config, bucket_count, true, &layout);
+}
+
+static void ck_carve(ds_cuckoo_map_t *map, void *block, size_t bucket_count,
+                     const ck_layout_t *l) {
   unsigned char *p = (unsigned char *)block;
-  size_t misalign = (size_t)p % CK_ALIGN;
-  size_t n = bucket_count * map->config.slots + map->config.stash;
-  if (misalign != 0) {
-    p += CK_ALIGN - misalign;
-  }
-  map->hashes = (unsigned long *)(void *)p;
-  p += ck_round(n * sizeof(unsigned long));
-  map->keys = p;
-  p += ck_round(n * map->config.key_size);
-  map->values = map->config.value_size > 0 ? p : NULL;
-  p += ck_round(n * map->config.value_size);
-  map->used = p;
-  memset(map->used, 0, n);
+  p += ds_ptr_padding(block, DS_MAX_ALIGN);
+  map->hashes = (unsigned long *)(void *)(p + l->hashes);
+  map->keys = p + l->keys;
+  map->values = map->config.value_size > 0 ? p + l->values : NULL;
+  map->used = p + l->used;
+
+  memset(map->used, 0, l->slots);
   map->block = block;
   map->bucket_count = bucket_count;
   map->size = 0;
@@ -244,22 +250,17 @@ static size_t ck_place(ds_cuckoo_map_t *map, unsigned long h) {
 }
 
 static ds_status_t ck_alloc(ds_cuckoo_map_t *map, size_t bucket_count) {
+  ck_layout_t layout;
+  size_t bytes = ck_layout(&map->config, bucket_count, false, &layout);
   void *block;
-  size_t n;
-  if (bucket_count > ((size_t)-1) / 64 / DS_CUCKOO_MAP_MAX_SLOTS) {
+  if (bytes == 0) {
     return DS_ERR_OVERFLOW;
   }
-  n = bucket_count * map->config.slots + map->config.stash;
-  if (map->config.key_size + map->config.value_size > ((size_t)-1) / 2 / n) {
-    return DS_ERR_OVERFLOW;
-  }
-  block =
-      ds_context_alloc(map->config.context,
-                       ds_cuckoo_map_buffer_size(&map->config, bucket_count));
+  block = ds_context_alloc(map->config.context, bytes);
   if (block == NULL) {
     return DS_ERR_ALLOC;
   }
-  ck_carve(map, block, bucket_count);
+  ck_carve(map, block, bucket_count, &layout);
   return DS_OK;
 }
 
@@ -295,13 +296,19 @@ static ds_status_t ck_rehash(ds_cuckoo_map_t *map, size_t bucket_count) {
       return DS_OK;
     }
     ds_context_free(map->config.context, map->block);
-    bucket_count *= 2;
+    if (!ds_size_mul(bucket_count, 2, &bucket_count)) {
+      *map = old;
+      return DS_ERR_OVERFLOW;
+    }
   }
   *map = old;
   return DS_ERR_INTERNAL;
 }
 
 void ds_cuckoo_map_config_init(ds_cuckoo_map_config_t *config) {
+  if (config == NULL) {
+    return;
+  }
   config->key_size = 0;
   config->value_size = 0;
   config->hash = NULL;
@@ -348,11 +355,16 @@ static size_t ck_buckets_for(const ds_cuckoo_map_config_t *config,
   /* aim for ~50% load with 1 slot and 2 ways, ~85% otherwise */
   size_t num = config->slots == 1 && config->ways == 2 ? 2 : 6;
   size_t den = config->slots == 1 && config->ways == 2 ? 1 : 5;
-  while (b * config->slots < count / den * num + num) {
-    if (b > ((size_t)-1) / 4) {
+  size_t required;
+  if (!ds_size_mul_add(count / den, num, num, &required)) {
+    return 0;
+  }
+  /* Compare in buckets so rounding the power of two cannot wrap slots. */
+  required = (required - 1) / config->slots + 1;
+  while (b < required) {
+    if (!ds_size_mul(b, 2, &b)) {
       return 0;
     }
-    b *= 2;
   }
   return b;
 }
@@ -370,7 +382,10 @@ ds_status_t ds_cuckoo_map_init(ds_cuckoo_map_t *map,
 
 ds_status_t ds_cuckoo_map_init_buffer(ds_cuckoo_map_t *map,
                                       const ds_cuckoo_map_config_t *config,
-                                      void *buffer, size_t bucket_count) {
+                                      void *buffer, size_t buffer_bytes,
+                                      size_t bucket_count) {
+  ck_layout_t layout;
+  size_t bytes;
   ds_status_t status = ck_setup(map, config);
   if (status != DS_OK) {
     return status;
@@ -381,7 +396,14 @@ ds_status_t ds_cuckoo_map_init_buffer(ds_cuckoo_map_t *map,
   if (bucket_count == 0 || (bucket_count & (bucket_count - 1)) != 0) {
     return DS_ERR_INVALID;
   }
-  ck_carve(map, buffer, bucket_count);
+  bytes = ck_layout(config, bucket_count, true, &layout);
+  if (bytes == 0) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (buffer_bytes < bytes) {
+    return DS_ERR_RANGE;
+  }
+  ck_carve(map, buffer, bucket_count, &layout);
   map->fixed = true;
   return DS_OK;
 }
@@ -442,15 +464,21 @@ static void *ck_emplace(ds_cuckoo_map_t *map, const void *key,
   return ck_value(map, slot);
 }
 
+static ds_status_t ck_stage(const ds_cuckoo_map_t *map, ds_stage_t *stage,
+                            const void *key, const void *value) {
+  size_t scratch = ck_slots(map) + map->config.stash;
+  return ds_map_stage(stage, map->config.context, map->fixed, scratch,
+                      map->keys, map->values, key, map->config.key_size,
+                      value, map->config.value_size);
+}
+
 void *ds_cuckoo_map_emplace(ds_cuckoo_map_t *map, const void *key,
                             bool *out_inserted) {
   bool inserted = false;
   ds_status_t status;
   void *slot = NULL;
   ds_stage_t stage;
-  /* the key may be read from the map itself (see stage.h) */
-  if (ds_stage_copy(&stage, map->config.context, !map->fixed, key,
-                    map->config.key_size, NULL, 0) == DS_OK) {
+  if (map != NULL && ck_stage(map, &stage, key, NULL) == DS_OK) {
     slot = ck_emplace(map, stage.key, &inserted, &status);
     ds_stage_release(&stage);
   }
@@ -466,12 +494,11 @@ ds_status_t ds_cuckoo_map_put(ds_cuckoo_map_t *map, const void *key,
   ds_status_t status;
   void *slot;
   ds_stage_t stage;
-  if (key == NULL || (value == NULL && map->config.value_size > 0)) {
+  if (map == NULL || key == NULL ||
+      (value == NULL && map->config.value_size > 0)) {
     return DS_ERR_NULL;
   }
-  /* key and value may be read from the map itself (see stage.h) */
-  status = ds_stage_copy(&stage, map->config.context, !map->fixed, key,
-                         map->config.key_size, value, map->config.value_size);
+  status = ck_stage(map, &stage, key, value);
   if (status != DS_OK) {
     return status;
   }
@@ -492,12 +519,11 @@ ds_status_t ds_cuckoo_map_insert(ds_cuckoo_map_t *map, const void *key,
   ds_status_t status;
   void *slot;
   ds_stage_t stage;
-  if (key == NULL || (value == NULL && map->config.value_size > 0)) {
+  if (map == NULL || key == NULL ||
+      (value == NULL && map->config.value_size > 0)) {
     return DS_ERR_NULL;
   }
-  /* key and value may be read from the map itself (see stage.h) */
-  status = ds_stage_copy(&stage, map->config.context, !map->fixed, key,
-                         map->config.key_size, value, map->config.value_size);
+  status = ck_stage(map, &stage, key, value);
   if (status != DS_OK) {
     return status;
   }
@@ -514,7 +540,7 @@ ds_status_t ds_cuckoo_map_insert(ds_cuckoo_map_t *map, const void *key,
 
 void *ds_cuckoo_map_get(const ds_cuckoo_map_t *map, const void *key) {
   size_t slot;
-  if (map->size == 0) {
+  if (map == NULL || key == NULL || map->size == 0) {
     return NULL;
   }
   slot = ck_find(map, key, ck_mix(map->config.hash(key, map->config.user)));
@@ -531,6 +557,9 @@ ds_status_t ds_cuckoo_map_remove(ds_cuckoo_map_t *map, const void *key,
   size_t b;
   size_t i;
   size_t end;
+  if (map == NULL || key == NULL) {
+    return DS_ERR_NULL;
+  }
   if (map->size == 0) {
     return DS_NOT_FOUND;
   }

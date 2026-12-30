@@ -4,7 +4,7 @@
 #include <dsa/core/common.h>
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 
 #ifdef __cplusplus
 extern "C" {

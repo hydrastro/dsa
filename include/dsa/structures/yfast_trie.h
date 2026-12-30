@@ -17,8 +17,9 @@
  * (dsa/structures/ordered_iface.h) chosen at init: sorted arrays (the default;
  * updates move up to 2w elements, O(w) cache-friendly word moves) or treaps
  * (O(log w) updates, the bound of Willard's original), or any other backend.
- * The backend must provide split and join between its own instances (both
- * shipped backends do); init rejects ops without them.
+ * The backend must provide all required ds_ordered_ops_t callbacks.
+ * Init checks the table before reserving space. A bucket query that fails
+ * is reported to the caller. Only DS_NOT_FOUND advances to a neighbour.
  *
  * Failure and degraded bounds: an insertion or removal succeeds once the
  * key itself is stored or removed. Rebalancing that follows (a split
@@ -35,7 +36,7 @@
 #include <dsa/structures/map_iface.h>
 #include <dsa/structures/ordered_iface.h>
 #include <dsa/structures/xfast_trie.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 #ifdef __cplusplus

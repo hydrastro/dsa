@@ -1,12 +1,11 @@
+#ifndef _POSIX_C_SOURCE
+#define _POSIX_C_SOURCE 200112L
+#endif
+#include "core/va_copy.h"
 #include <dsa/structures/str.h>
 #include <limits.h>
-#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
-
-#ifndef DS_VA_COPY
-#error "This module needs a safe way to copy va_list. Define DS_VA_COPY."
-#endif
 
 int ds__ensure_exact(ds_str_t *s, size_t need_cap) {
   char *nbuf;

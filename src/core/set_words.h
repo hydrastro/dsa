@@ -2,7 +2,7 @@
 #define DS_INTERNAL_SET_WORDS_H
 
 #include <dsa/core/platform.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 
 /* Padding in a word is not part of the represented set or state. */
 static bool ds_words_equal(const unsigned long *a, const unsigned long *b,

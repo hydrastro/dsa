@@ -1,7 +1,7 @@
 #ifndef DS_INTERNAL_COORDINATES_H
 #define DS_INTERNAL_COORDINATES_H
 
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 /* Exact coordinate equality, independent of signed zero and padding.

@@ -14,7 +14,7 @@
  * calls, including when an element has moved.
  */
 
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 #ifdef __cplusplus

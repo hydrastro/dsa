@@ -20,7 +20,7 @@
 
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -50,14 +50,19 @@ void ds_buddy_destroy(ds_buddy_t *b);
 /* NULL when no free block is large enough (or size is 0). */
 void *ds_buddy_alloc(ds_buddy_t *b, size_t size);
 ds_status_t ds_buddy_free(ds_buddy_t *b, void *ptr);
-/* Grows or shrinks in place when the buddy allows, else moves. */
+/* Shrinks in place. Growth can merge buddies on either side or move to
+ * another block. A failed nonzero request leaves the original intact. */
 void *ds_buddy_realloc(ds_buddy_t *b, void *ptr, size_t size);
 /* Bytes of the block holding ptr (0 for an invalid pointer). */
 size_t ds_buddy_block_size(const ds_buddy_t *b, const void *ptr);
 size_t ds_buddy_free_bytes(const ds_buddy_t *b);
 /* Size of the largest free block. */
 size_t ds_buddy_largest_free(const ds_buddy_t *b);
-void ds_context_use_buddy(ds_context_t *context, ds_buddy_t *b);
+/* General context allocations need an arena aligned to DS_MAX_ALIGN
+ * with at least that many bytes. Smaller requests reserve at least that
+ * alignment. On error the context is unchanged. Direct ds_buddy_alloc
+ * calls still use the chosen minimum block size and relative alignment. */
+ds_status_t ds_context_use_buddy(ds_context_t *context, ds_buddy_t *b);
 
 #ifdef __cplusplus
 }

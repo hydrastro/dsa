@@ -23,7 +23,7 @@
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
 #include <dsa/structures/map_iface.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -50,7 +50,8 @@ ds_status_t ds_xfast_insert(ds_xfast_t *t, unsigned long key,
 ds_status_t ds_xfast_remove(ds_xfast_t *t, unsigned long key, void *out_value);
 /* value slot of key, NULL if absent. The slot is only as aligned as the
  * chosen map keeps its values (dsa/structures/map_iface.h): copy through it
- * with memcpy unless the map's alignment suffices for the value's type. */
+ * with memcpy unless the map's alignment suffices for the value's type.
+ * With no value bytes the returned pointer indicates presence only. */
 void *ds_xfast_find(const ds_xfast_t *t, unsigned long key);
 /* largest key <= x / < x, smallest key >= x / > x: DS_NOT_FOUND if none */
 ds_status_t ds_xfast_floor(const ds_xfast_t *t, unsigned long x,

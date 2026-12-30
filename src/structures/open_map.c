@@ -1,5 +1,6 @@
+#include "core/layout.h"
+#include "core/map_stage.h"
 #include <dsa/core/platform.h>
-#include <dsa/core/stage.h>
 #include <dsa/structures/open_map.h>
 #include <limits.h>
 #include <string.h>
@@ -11,38 +12,31 @@
 #define OM_NONE ((size_t)-1)
 #define OM_MIN_CAPACITY 8U
 
-typedef union om_max {
-  long l;
-  double d;
-  void *p;
-  long double ld;
-} om_max_t;
-struct om_align_probe {
-  char c;
-  om_max_t u;
-};
-#define OM_ALIGN (offsetof(struct om_align_probe, u))
-
 /* ---- probe sequences -----------------------------------------------------
  */
 
 static size_t om_linear(unsigned long hash, size_t i, size_t mask,
                         void *user) {
   (void)user;
-  return ((size_t)hash + i) & mask;
+  return (size_t)((hash + i) & mask);
 }
 
 static size_t om_quadratic(unsigned long hash, size_t i, size_t mask,
                            void *user) {
   (void)user;
-  return ((size_t)hash + (i * (i + 1)) / 2) & mask;
+  /* Divide first. Force unsigned arithmetic even when size_t promotes
+   * to int. A power-of-two mask needs only the low bits. */
+  if ((i & 1U) != 0) {
+    return (size_t)((hash + (i + 0U) * (i / 2U + 1U)) & mask);
+  }
+  return (size_t)((hash + (i / 2U) * (i + 1U)) & mask);
 }
 
 static size_t om_double(unsigned long hash, size_t i, size_t mask,
                         void *user) {
   size_t step = (size_t)((hash >> 16) ^ (hash >> 7)) | 1U;
   (void)user;
-  return ((size_t)hash + i * step) & mask;
+  return (size_t)((hash + (i + 0U) * step) & mask);
 }
 
 static const ds_open_map_probe_t om_linear_probe = {"linear", om_linear};
@@ -78,10 +72,6 @@ static unsigned long om_mix(unsigned long h) {
   h ^= h >> 16;
 #endif
   return h;
-}
-
-static size_t om_round(size_t n) {
-  return (n + OM_ALIGN - 1) / OM_ALIGN * OM_ALIGN;
 }
 
 static size_t om_max_load(size_t capacity) { return capacity - capacity / 8; }
@@ -121,30 +111,46 @@ static void om_swap_scratch(ds_open_map_t *map, size_t pos) {
   }
 }
 
-size_t ds_open_map_buffer_size(size_t capacity, size_t key_size,
-                               size_t value_size) {
-  return OM_ALIGN - 1 + om_round(capacity * sizeof(unsigned long)) +
-         om_round(capacity * sizeof(size_t)) +
-         om_round((capacity + 1) * key_size) +
-         om_round((capacity + 1) * value_size) + capacity;
+typedef struct om_layout {
+  size_t hashes;
+  size_t probes;
+  size_t keys;
+  size_t values;
+  size_t state;
+} om_layout_t;
+
+static size_t om_layout(size_t capacity, size_t key_size, size_t value_size,
+                        bool fixed, om_layout_t *l) {
+  size_t end = 0;
+  size_t entries;
+  if (capacity < OM_MIN_CAPACITY || !ds_size_is_pow2(capacity) ||
+      key_size == 0 || !ds_size_add(capacity, fixed ? 2U : 1U, &entries) ||
+      !ds_layout_array(&end, capacity, sizeof(unsigned long), &l->hashes) ||
+      !ds_layout_array(&end, capacity, sizeof(size_t), &l->probes) ||
+      !ds_layout_array(&end, entries, key_size, &l->keys) ||
+      !ds_layout_array(&end, entries, value_size, &l->values) ||
+      !ds_layout_array(&end, capacity, 1, &l->state) ||
+      !ds_size_add(end, DS_MAX_ALIGN - 1, &end)) {
+    return 0;
+  }
+  return end;
 }
 
-/* Carve a block into the per-slot arrays. */
-static void om_carve(ds_open_map_t *map, void *block, size_t capacity) {
+size_t ds_open_map_buffer_size(size_t capacity, size_t key_size,
+                               size_t value_size) {
+  om_layout_t layout;
+  return om_layout(capacity, key_size, value_size, true, &layout);
+}
+
+static void om_carve(ds_open_map_t *map, void *block, size_t capacity,
+                     const om_layout_t *l) {
   unsigned char *p = (unsigned char *)block;
-  size_t misalign = (size_t)p % OM_ALIGN;
-  if (misalign != 0) {
-    p += OM_ALIGN - misalign;
-  }
-  map->hashes = (unsigned long *)(void *)p;
-  p += om_round(capacity * sizeof(unsigned long));
-  map->probes = (size_t *)(void *)p;
-  p += om_round(capacity * sizeof(size_t));
-  map->keys = p;
-  p += om_round((capacity + 1) * map->config.key_size);
-  map->values = map->config.value_size > 0 ? p : NULL;
-  p += om_round((capacity + 1) * map->config.value_size);
-  map->state = p;
+  p += ds_ptr_padding(block, DS_MAX_ALIGN);
+  map->hashes = (unsigned long *)(void *)(p + l->hashes);
+  map->probes = (size_t *)(void *)(p + l->probes);
+  map->keys = p + l->keys;
+  map->values = map->config.value_size > 0 ? p + l->values : NULL;
+  map->state = p + l->state;
   map->block = block;
   map->capacity = capacity;
   memset(map->state, (int)OM_EMPTY, capacity);
@@ -262,20 +268,18 @@ void ds_open_map_compact(ds_open_map_t *map) {
 }
 
 static ds_status_t om_alloc(ds_open_map_t *map, size_t capacity) {
-  size_t bytes;
+  om_layout_t layout;
+  size_t bytes = om_layout(capacity, map->config.key_size,
+                           map->config.value_size, false, &layout);
   void *block;
-  if (capacity > ((size_t)-1) / 64 ||
-      (map->config.key_size + map->config.value_size) >
-          ((size_t)-1) / 2 / (capacity + 1)) {
+  if (bytes == 0) {
     return DS_ERR_OVERFLOW;
   }
-  bytes = ds_open_map_buffer_size(capacity, map->config.key_size,
-                                  map->config.value_size);
   block = ds_context_alloc(map->config.context, bytes);
   if (block == NULL) {
     return DS_ERR_ALLOC;
   }
-  om_carve(map, block, capacity);
+  om_carve(map, block, capacity, &layout);
   return DS_OK;
 }
 
@@ -332,6 +336,9 @@ static ds_status_t om_make_room(ds_open_map_t *map) {
 }
 
 void ds_open_map_config_init(ds_open_map_config_t *config) {
+  if (config == NULL) {
+    return;
+  }
   config->key_size = 0;
   config->value_size = 0;
   config->hash = NULL;
@@ -386,7 +393,10 @@ ds_status_t ds_open_map_init(ds_open_map_t *map,
 
 ds_status_t ds_open_map_init_buffer(ds_open_map_t *map,
                                     const ds_open_map_config_t *config,
-                                    void *buffer, size_t capacity) {
+                                    void *buffer, size_t buffer_bytes,
+                                    size_t capacity) {
+  om_layout_t layout;
+  size_t bytes;
   ds_status_t status = om_setup(map, config);
   if (status != DS_OK) {
     return status;
@@ -397,7 +407,15 @@ ds_status_t ds_open_map_init_buffer(ds_open_map_t *map,
   if (capacity < OM_MIN_CAPACITY || (capacity & (capacity - 1)) != 0) {
     return DS_ERR_INVALID;
   }
-  om_carve(map, buffer, capacity);
+  bytes = om_layout(capacity, config->key_size, config->value_size,
+                    true, &layout);
+  if (bytes == 0) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (buffer_bytes < bytes) {
+    return DS_ERR_RANGE;
+  }
+  om_carve(map, buffer, capacity, &layout);
   map->fixed = true;
   return DS_OK;
 }
@@ -438,15 +456,21 @@ static void *om_emplace(ds_open_map_t *map, const void *key,
   return om_value(map, pos);
 }
 
+static ds_status_t om_stage(const ds_open_map_t *map, ds_stage_t *stage,
+                            const void *key, const void *value) {
+  size_t scratch = map->capacity + 1;
+  return ds_map_stage(stage, map->config.context, map->fixed, scratch,
+                      map->keys, map->values, key, map->config.key_size,
+                      value, map->config.value_size);
+}
+
 void *ds_open_map_emplace(ds_open_map_t *map, const void *key,
                           bool *out_inserted) {
   bool inserted = false;
   ds_status_t status;
   void *slot = NULL;
   ds_stage_t stage;
-  /* the key may be read from the map itself (see stage.h) */
-  if (ds_stage_copy(&stage, map->config.context, !map->fixed, key,
-                    map->config.key_size, NULL, 0) == DS_OK) {
+  if (map != NULL && om_stage(map, &stage, key, NULL) == DS_OK) {
     slot = om_emplace(map, stage.key, &inserted, &status);
     ds_stage_release(&stage);
   }
@@ -462,12 +486,11 @@ ds_status_t ds_open_map_put(ds_open_map_t *map, const void *key,
   ds_status_t status;
   void *slot;
   ds_stage_t stage;
-  if (key == NULL || (value == NULL && map->config.value_size > 0)) {
+  if (map == NULL || key == NULL ||
+      (value == NULL && map->config.value_size > 0)) {
     return DS_ERR_NULL;
   }
-  /* key and value may be read from the map itself (see stage.h) */
-  status = ds_stage_copy(&stage, map->config.context, !map->fixed, key,
-                         map->config.key_size, value, map->config.value_size);
+  status = om_stage(map, &stage, key, value);
   if (status != DS_OK) {
     return status;
   }
@@ -488,12 +511,11 @@ ds_status_t ds_open_map_insert(ds_open_map_t *map, const void *key,
   ds_status_t status;
   void *slot;
   ds_stage_t stage;
-  if (key == NULL || (value == NULL && map->config.value_size > 0)) {
+  if (map == NULL || key == NULL ||
+      (value == NULL && map->config.value_size > 0)) {
     return DS_ERR_NULL;
   }
-  /* key and value may be read from the map itself (see stage.h) */
-  status = ds_stage_copy(&stage, map->config.context, !map->fixed, key,
-                         map->config.key_size, value, map->config.value_size);
+  status = om_stage(map, &stage, key, value);
   if (status != DS_OK) {
     return status;
   }
@@ -510,7 +532,7 @@ ds_status_t ds_open_map_insert(ds_open_map_t *map, const void *key,
 
 void *ds_open_map_get(const ds_open_map_t *map, const void *key) {
   size_t pos;
-  if (map->size == 0) {
+  if (map == NULL || key == NULL || map->size == 0) {
     return NULL;
   }
   pos = om_find(map, key, om_mix(map->config.hash(key, map->config.user)));
@@ -524,6 +546,9 @@ bool ds_open_map_contains(const ds_open_map_t *map, const void *key) {
 ds_status_t ds_open_map_remove(ds_open_map_t *map, const void *key,
                                void *out_value) {
   size_t pos;
+  if (map == NULL || key == NULL) {
+    return DS_ERR_NULL;
+  }
   if (map->size == 0) {
     return DS_NOT_FOUND;
   }

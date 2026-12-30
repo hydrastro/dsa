@@ -254,7 +254,7 @@ ds_status_t ds_fusion_init(ds_fusion_tree_t *t, size_t value_size,
   t->value_at = at;
   t->context = context != NULL ? context : ds_default_context();
   if (value_size > ((size_t)-1 - at) / (FZ_K + 1)) {
-    return DS_ERR_INVALID;
+    return DS_ERR_OVERFLOW;
   }
   t->value_size = value_size;
   return DS_OK;
@@ -375,6 +375,11 @@ ds_status_t ds_fusion_build(ds_fusion_tree_t *t, const unsigned long *keys,
   size_t i;
   if (t == NULL || (keys == NULL && n > 0)) {
     return DS_ERR_NULL;
+  }
+  if (n > (size_t)-1 / sizeof(*keys) ||
+      (values != NULL && t->value_size > 0 &&
+       n > (size_t)-1 / t->value_size)) {
+    return DS_ERR_OVERFLOW;
   }
   for (i = 1; i < n; i++) {
     if (keys[i - 1] >= keys[i]) {

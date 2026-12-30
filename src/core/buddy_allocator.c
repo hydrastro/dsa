@@ -1,5 +1,6 @@
 #include "core/reset.h"
 #include <dsa/core/buddy_allocator.h>
+#include <dsa/core/checked.h>
 #include <dsa/core/platform.h>
 #include <string.h>
 
@@ -131,13 +132,11 @@ void *ds_buddy_alloc(ds_buddy_t *b, size_t size) {
 }
 
 static bool bd_index(const ds_buddy_t *b, const void *ptr, size_t *out) {
-  const unsigned char *p = (const unsigned char *)ptr;
   size_t off;
-  if (b == NULL || p == NULL || b->arena == NULL || p < b->arena ||
-      p >= b->arena + b->blocks * b->min_block) {
+  if (b == NULL ||
+      !ds_ptr_offset(b->arena, b->blocks * b->min_block, ptr, &off)) {
     return false;
   }
-  off = (size_t)(p - b->arena);
   if (off % b->min_block != 0) {
     return false;
   }
@@ -182,6 +181,7 @@ void *ds_buddy_realloc(ds_buddy_t *b, void *ptr, size_t size) {
   size_t want;
   size_t buddy;
   size_t kk;
+  size_t start;
   void *n;
   if (b == NULL) {
     return NULL;
@@ -208,20 +208,36 @@ void *ds_buddy_realloc(ds_buddy_t *b, void *ptr, size_t size) {
     b->order[i] = (unsigned char)k;
     return ptr;
   }
-  /* grow in place while the right buddies are free and large enough */
+  /* Inspect the entire path before changing a free list. A free left
+   * buddy can also satisfy the request, with one move to the new base. */
+  start = i;
   for (kk = k; kk < want; kk++) {
-    buddy = i ^ ((size_t)1 << kk);
-    if (buddy < i || b->state[buddy] != BD_FREE || b->order[buddy] != kk) {
+    buddy = start ^ ((size_t)1 << kk);
+    if (b->state[buddy] != BD_FREE || b->order[buddy] != kk) {
       break;
+    }
+    if (buddy < start) {
+      start = buddy;
     }
   }
   if (kk == want) {
+    b->state[i] = BD_INSIDE;
+    start = i;
     for (kk = k; kk < want; kk++) {
-      buddy = i + ((size_t)1 << kk);
+      buddy = start ^ ((size_t)1 << kk);
       bd_unlink(b, buddy);
       b->free_bytes -= b->min_block << kk;
+      if (buddy < start) {
+        start = buddy;
+      }
     }
-    b->order[i] = (unsigned char)want;
+    b->state[start] = BD_USED;
+    b->order[start] = (unsigned char)want;
+    if (start != i) {
+      n = b->arena + start * b->min_block;
+      memcpy(n, ptr, b->min_block << k);
+      return n;
+    }
     return ptr;
   }
   n = ds_buddy_alloc(b, size);
@@ -258,8 +274,14 @@ size_t ds_buddy_largest_free(const ds_buddy_t *b) {
   return 0;
 }
 
+/* Each rounded buddy block starts on a multiple of its own size.
+ * Reserve at least the context alignment, including after a shrink. */
+static size_t bd_ctx_size(size_t size) {
+  return size != 0 && size < DS_MAX_ALIGN ? DS_MAX_ALIGN : size;
+}
+
 static void *bd_ctx_alloc(size_t size, void *user) {
-  return ds_buddy_alloc((ds_buddy_t *)user, size);
+  return ds_buddy_alloc((ds_buddy_t *)user, bd_ctx_size(size));
 }
 
 static void *bd_ctx_calloc(size_t count, size_t size, void *user) {
@@ -267,7 +289,7 @@ static void *bd_ctx_calloc(size_t count, size_t size, void *user) {
   if (size != 0 && count > ((size_t)-1) / size) {
     return NULL;
   }
-  p = ds_buddy_alloc((ds_buddy_t *)user, count * size);
+  p = bd_ctx_alloc(count * size, user);
   if (p != NULL) {
     memset(p, 0, count * size);
   }
@@ -275,16 +297,21 @@ static void *bd_ctx_calloc(size_t count, size_t size, void *user) {
 }
 
 static void *bd_ctx_realloc(void *ptr, size_t size, void *user) {
-  return ds_buddy_realloc((ds_buddy_t *)user, ptr, size);
+  return ds_buddy_realloc((ds_buddy_t *)user, ptr, bd_ctx_size(size));
 }
 
 static void bd_ctx_free(void *ptr, void *user) {
   (void)ds_buddy_free((ds_buddy_t *)user, ptr);
 }
 
-void ds_context_use_buddy(ds_context_t *context, ds_buddy_t *b) {
-  if (context == NULL) {
-    return;
+ds_status_t ds_context_use_buddy(ds_context_t *context, ds_buddy_t *b) {
+  if (context == NULL || b == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (b->arena == NULL || !ds_size_is_pow2(DS_MAX_ALIGN) ||
+      !ds_ptr_aligned(b->arena, DS_MAX_ALIGN) ||
+      b->blocks * b->min_block < DS_MAX_ALIGN) {
+    return DS_ERR_INVALID;
   }
   context->alloc = bd_ctx_alloc;
   context->calloc = bd_ctx_calloc;
@@ -292,4 +319,5 @@ void ds_context_use_buddy(ds_context_t *context, ds_buddy_t *b) {
   context->free = bd_ctx_free;
   context->user = b;
   context->resource = DS_RESOURCE_HEAP | DS_RESOURCE_BOUNDED;
+  return DS_OK;
 }

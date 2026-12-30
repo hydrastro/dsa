@@ -124,8 +124,10 @@ static ds_status_t ef_sel_build(ds_elias_fano_t *ef, ds_ef_select_t *s,
   }
   for (b = 0; b < s->blocks; b++) {
     s->mask[b] = 0;
-    s->is_long[b] = (unsigned char)(ef_block_end(ef, s, b) - s->start[b] >=
-                                    DS_EF_LONG_BLOCK);
+    /* A 16-bit size_t cannot span a long block. Keep the threshold in
+     * its original type, including when it exceeds the range of size_t. */
+    s->is_long[b] = (unsigned char)(
+        (ef_block_end(ef, s, b) - s->start[b]) / DS_EF_LONG_BLOCK != 0);
     if (s->is_long[b]) {
       s->dir[b] = nlong * DS_EF_SAMPLE;
       nlong++;

@@ -21,6 +21,9 @@
  * emplace may still be such pointers into the map (another entry's value, used
  * as a value or as a key): they are read before anything moves.
  *
+ * For a set (value_size == 0), get and emplace return the stored key as
+ * a presence indicator. Treat that pointer as read-only.
+ *
  * The user hash is mixed before use, so a weak hash (e.g. the identity on
  * integers) still spreads well. Ready-made hash/equal functions for
  * unsigned long, size_t and C strings (char * keys) are provided.
@@ -36,7 +39,7 @@
 #include <dsa/core/common.h>
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 #ifdef __cplusplus

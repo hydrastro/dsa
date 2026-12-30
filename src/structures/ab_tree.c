@@ -1,13 +1,10 @@
+#include "core/layout.h"
 #include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/ab_tree.h>
 #include <string.h>
 
 /* ---- nodes ---- */
-
-static size_t ab_round(size_t x) {
-  return (x + DS_MAX_ALIGN - 1) / DS_MAX_ALIGN * DS_MAX_ALIGN;
-}
 
 static int ab_cmp(const ds_ab_tree_t *t, const void *a, const void *b) {
   return t->compare(a, b, t->user);
@@ -20,12 +17,9 @@ static unsigned char *ab_item(const ds_ab_tree_t *t, const ds_ab_node_t *x,
 
 static void ab_setup(const ds_ab_tree_t *t, ds_ab_node_t *x) {
   unsigned char *base = (unsigned char *)(void *)x;
-  size_t off = ab_round(sizeof(ds_ab_node_t));
-  x->child = (ds_ab_node_t **)(void *)(base + off);
-  off += ab_round((t->b + 2) * sizeof(ds_ab_node_t *));
-  x->items = base + off;
-  off += ab_round((t->b + 1) * t->item_size);
-  x->lo = base + off;
+  x->child = (ds_ab_node_t **)(void *)(base + t->child_offset);
+  x->items = base + t->items_offset;
+  x->lo = base + t->lo_offset;
 }
 
 /* a node from the spare pool (which ab_reserve filled) */
@@ -76,20 +70,23 @@ static void ab_trim(ds_ab_tree_t *t) {
 ds_status_t ds_ab_init(ds_ab_tree_t *t, size_t a, size_t b, size_t item_size,
                        ds_ab_compare_fn compare, void *user,
                        ds_context_t *context) {
-  size_t bytes;
+  size_t bytes = sizeof(ds_ab_node_t);
+  size_t children;
   if (t == NULL || compare == NULL) {
     return DS_ERR_NULL;
   }
   DS_RESET_OBJECT(ds_ab_tree_t, *t);
-  if (a < 2 || b < 2 * a - 1 || item_size == 0) {
+  if (a < 2 || a > b / 2 + b % 2 || item_size == 0) {
     return DS_ERR_INVALID;
   }
-  if (b > ((size_t)-1 / 4) / (item_size + sizeof(void *)) - 4) {
+  /* Extra slots allow one insertion before a split. */
+  if (!ds_size_add(b, 2, &children) ||
+      !ds_layout_array(&bytes, children, sizeof(ds_ab_node_t *),
+                       &t->child_offset) ||
+      !ds_layout_array(&bytes, b + 1, item_size, &t->items_offset) ||
+      !ds_layout_array(&bytes, 1, item_size, &t->lo_offset)) {
     return DS_ERR_OVERFLOW;
   }
-  bytes = ab_round(sizeof(ds_ab_node_t)) +
-          ab_round((b + 2) * sizeof(ds_ab_node_t *)) +
-          ab_round((b + 1) * item_size) + ab_round(item_size);
   t->scratch = (unsigned char *)ds_context_alloc(context, item_size);
   if (t->scratch == NULL) {
     return DS_ERR_ALLOC;
@@ -464,9 +461,12 @@ static ds_status_t ab_insert(ds_ab_tree_t *t, const void *item, bool put) {
   i = ab_leaf_lower(t, x, item, &eq);
   if (eq) {
     if (put) {
-      memcpy(ab_item(t, x, i), item, t->item_size);
+      memmove(ab_item(t, x, i), item, t->item_size);
     }
     return DS_EXISTS;
+  }
+  if (t->size == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
   }
   for (v = x; v != NULL && v->count == t->b; v = v->parent) {
     need++;
@@ -563,6 +563,12 @@ ds_status_t ds_ab_build(ds_ab_tree_t *t, const void *items, size_t n) {
   if (t->root != NULL) {
     return DS_ERR_STATE;
   }
+  if (t->item_size == 0) {
+    return DS_ERR_STATE;
+  }
+  if (n > (size_t)-1 / t->item_size) {
+    return DS_ERR_OVERFLOW;
+  }
   for (i = 1; i < n; i++) {
     if (ab_cmp(t, src + (i - 1) * t->item_size, src + i * t->item_size) >= 0) {
       return DS_ERR_INVALID;
@@ -577,15 +583,21 @@ ds_status_t ds_ab_build(ds_ab_tree_t *t, const void *items, size_t n) {
   if (per < 2 * t->a - 1) {
     per = 2 * t->a - 1;
   }
-  for (level = n; level > 1; level = (level + per - 1) / per) {
-    nodes += (level + per - 1) / per;
+  for (level = n; level > 1;) {
+    level = (level - 1) / per + 1;
+    if (!ds_size_add(nodes, level, &nodes)) {
+      return DS_ERR_OVERFLOW;
+    }
   }
-  st = ab_reserve(t, nodes + 2);
+  if (!ds_size_add(nodes, 2, &nodes)) {
+    return DS_ERR_OVERFLOW;
+  }
+  st = ab_reserve(t, nodes);
   if (st != DS_OK) {
     return st;
   }
   /* the leaves: n items in ceil(n / per) runs of near-equal length */
-  leaves = (n + per - 1) / per;
+  leaves = (n - 1) / per + 1;
   {
     ds_ab_node_t *prev = NULL;
     size_t at = 0;
@@ -611,7 +623,7 @@ ds_status_t ds_ab_build(ds_ab_tree_t *t, const void *items, size_t n) {
   t->height = 1;
   /* level by level: groups of near-equal size */
   while (leaves > 1) {
-    size_t groups = (leaves + per - 1) / per;
+    size_t groups = (leaves - 1) / per + 1;
     ds_ab_node_t *prev = NULL;
     ds_ab_node_t *c = row;
     ds_ab_node_t *next_row = NULL;
@@ -991,7 +1003,8 @@ static void ab_join_parts(ds_ab_tree_t *t, const ab_part_t *left,
 
 static bool ab_compatible(const ds_ab_tree_t *t, const ds_ab_tree_t *o) {
   return t->a == o->a && t->b == o->b && t->item_size == o->item_size &&
-         t->compare == o->compare && t->user == o->user;
+         t->compare == o->compare && t->user == o->user &&
+         ds_context_compatible(t->context, o->context);
 }
 
 ds_status_t ds_ab_join(ds_ab_tree_t *t, ds_ab_tree_t *other) {
@@ -1005,6 +1018,9 @@ ds_status_t ds_ab_join(ds_ab_tree_t *t, ds_ab_tree_t *other) {
   }
   if (t == other || !ab_compatible(t, other)) {
     return DS_ERR_INVALID;
+  }
+  if (other->size > (size_t)-1 - t->size) {
+    return DS_ERR_OVERFLOW;
   }
   if (other->root == NULL) {
     return DS_OK;

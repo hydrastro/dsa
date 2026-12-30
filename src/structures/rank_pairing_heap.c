@@ -60,7 +60,7 @@ static ds_rp_node_t *rp_node_new(ds_rp_heap_t *h) {
   ds_rp_node_t *n;
   if (h->spare == NULL) {
     ds_rp_chunk_t *c = (ds_rp_chunk_t *)ds_context_alloc(
-        h->context, DS_MAX_ALIGN + RP_CHUNK * h->node_size);
+        h->context, sizeof(ds_max_align_t) + RP_CHUNK * h->node_size);
     unsigned char *p;
     size_t i;
     if (c == NULL) {
@@ -73,7 +73,7 @@ static ds_rp_node_t *rp_node_new(ds_rp_heap_t *h) {
       h->chunks_tail->next = c;
     }
     h->chunks_tail = c;
-    p = (unsigned char *)c + DS_MAX_ALIGN;
+    p = (unsigned char *)c + sizeof(ds_max_align_t);
     for (i = RP_CHUNK; i-- > 0;) {
       rp_spare(h, (ds_rp_node_t *)(void *)(p + i * h->node_size));
     }
@@ -142,7 +142,7 @@ ds_status_t ds_rp_heap_init(ds_rp_heap_t *h, size_t item_size,
       !ds_size_add(h->node_offset, item_size, &h->node_size) ||
       !ds_size_align(h->node_size, DS_MAX_ALIGN, &h->node_size) ||
       !ds_size_mul(h->node_size, RP_CHUNK, &chunk) ||
-      !ds_size_add(chunk, DS_MAX_ALIGN, &chunk)) {
+      !ds_size_add(chunk, sizeof(ds_max_align_t), &chunk)) {
     return DS_ERR_OVERFLOW;
   }
   h->type = type;

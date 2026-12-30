@@ -3,7 +3,7 @@
 #include <dsa/algorithms/robust_predicates.h>
 #include <dsa/algorithms/space_order.h>
 #include <dsa/core/checked.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stdlib.h>
 #include <string.h>
 

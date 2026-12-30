@@ -29,7 +29,7 @@
 #include <dsa/core/platform.h>
 #include <dsa/core/status.h>
 #include <dsa/structures/vec.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 #ifdef __cplusplus

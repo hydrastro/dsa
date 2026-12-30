@@ -1,4 +1,5 @@
 #include "core/reset.h"
+#include <dsa/core/checked.h>
 #include <dsa/core/platform.h>
 #include <dsa/structures/xfast_trie.h>
 #include <limits.h>
@@ -18,10 +19,10 @@ typedef struct xf_leaf {
   unsigned char has_next;
 } xf_leaf_t;
 
-static size_t xf_round(size_t n) {
-  size_t a = sizeof(unsigned long);
-  return (n + a - 1) / a * a;
-}
+/* The value follows a padded link header. For a set, find returns the
+ * non-NULL presence indicator at the start of the leaf. */
+#define XF_HEADER (((sizeof(xf_leaf_t) + DS_MAX_ALIGN - 1) / DS_MAX_ALIGN) * \
+                   DS_MAX_ALIGN)
 
 static unsigned long xf_prefix(const ds_xfast_t *t, unsigned long x,
                                unsigned l) {
@@ -93,7 +94,7 @@ ds_status_t ds_xfast_init(ds_xfast_t *t, unsigned bits, size_t value_size,
   if (bits == 0 || bits > XF_MAXBITS) {
     return DS_ERR_INVALID;
   }
-  if (value_size > (size_t)-1 / 2) {
+  if (!ds_size_add(XF_HEADER, value_size, &t->leaf_size)) {
     return DS_ERR_OVERFLOW;
   }
   st = ds_map_check_context(ops, context);
@@ -106,7 +107,6 @@ ds_status_t ds_xfast_init(ds_xfast_t *t, unsigned bits, size_t value_size,
   }
   t->bits = bits;
   t->value_size = value_size;
-  t->leaf_size = xf_round(sizeof(xf_leaf_t)) + value_size;
   t->context = context != NULL ? context : ds_default_context();
   for (l = 0; l <= bits && st == DS_OK; l++) {
     st = ds_map_init(&t->levels[l], ops, sizeof(unsigned long),
@@ -187,11 +187,12 @@ void *ds_xfast_find(const ds_xfast_t *t, unsigned long key) {
     return NULL;
   }
   s = xf_leaf_slot(t, key);
-  return s == NULL ? NULL : s + xf_round(sizeof(xf_leaf_t));
+  return s == NULL || t->value_size == 0 ? s : s + XF_HEADER;
 }
 
 ds_status_t ds_xfast_insert(ds_xfast_t *t, unsigned long key,
                             const void *value) {
+  unsigned char local[XF_HEADER + sizeof(unsigned long) + sizeof(size_t)];
   unsigned char *buf;
   unsigned char *s;
   bool hp;
@@ -211,9 +212,12 @@ ds_status_t ds_xfast_insert(ds_xfast_t *t, unsigned long key,
   s = xf_leaf_slot(t, key);
   if (s != NULL) {
     if (t->value_size > 0) {
-      memmove(s + xf_round(sizeof(xf_leaf_t)), value, t->value_size);
+      memmove(s + XF_HEADER, value, t->value_size);
     }
     return DS_EXISTS;
+  }
+  if (t->count == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
   }
   xf_neighbours(t, key, &hp, &pred, &hs, &succ);
   /* prefixes first, remembering what to undo */
@@ -222,8 +226,11 @@ ds_status_t ds_xfast_insert(ds_xfast_t *t, unsigned long key,
     xf_node_t n;
     if (!xf_node_get(t, l, p, &n)) {
       n.min = n.max = key;
-      created[l] = 1;
       st = ds_map_put(&t->levels[l], &p, &n);
+      if (st != DS_OK) {
+        break;
+      }
+      created[l] = 1;
     } else {
       created[l] = 0;
       old[l] = n;
@@ -237,7 +244,11 @@ ds_status_t ds_xfast_insert(ds_xfast_t *t, unsigned long key,
     }
   }
   if (st == DS_OK) {
-    buf = (unsigned char *)ds_context_alloc(t->context, t->leaf_size);
+    /* Avoid a transient allocation for small values, including Y-fast
+     * bucket IDs. An arena cannot reclaim that storage between updates. */
+    buf = t->leaf_size <= sizeof(local)
+              ? local
+              : (unsigned char *)ds_context_alloc(t->context, t->leaf_size);
     if (buf == NULL) {
       st = DS_ERR_ALLOC;
     } else {
@@ -248,18 +259,20 @@ ds_status_t ds_xfast_insert(ds_xfast_t *t, unsigned long key,
       nl.prev = pred;
       nl.next = succ;
       memcpy(buf, &nl, sizeof(nl));
+      if (XF_HEADER > sizeof(nl)) {
+        memset(buf + sizeof(nl), 0, XF_HEADER - sizeof(nl));
+      }
       if (t->value_size > 0) {
-        memcpy(buf + xf_round(sizeof(xf_leaf_t)), value, t->value_size);
+        memcpy(buf + XF_HEADER, value, t->value_size);
       }
       st = ds_map_put(&t->levels[t->bits], &key, buf);
-      ds_context_free(t->context, buf);
+      if (buf != local) {
+        ds_context_free(t->context, buf);
+      }
     }
   }
   if (st != DS_OK) {
     unsigned done = l;
-    if (done > t->bits) {
-      done = t->bits;
-    }
     /* undo levels 0 .. done-1 (a failed put changed nothing) */
     while (done-- > 0) {
       unsigned long p = xf_prefix(t, key, done);
@@ -306,7 +319,7 @@ ds_status_t ds_xfast_remove(ds_xfast_t *t, unsigned long key,
   }
   memcpy(&links, s, sizeof(links));
   if (out_value != NULL && t->value_size > 0) {
-    memcpy(out_value, s + xf_round(sizeof(xf_leaf_t)), t->value_size);
+    memcpy(out_value, s + XF_HEADER, t->value_size);
   }
   if (links.has_prev) {
     xf_leaf_t pl;

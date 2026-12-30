@@ -1,6 +1,6 @@
 #include <dsa/algorithms/geo_opt.h>
 #include <math.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stdlib.h>
 #include <string.h>
 

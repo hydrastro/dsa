@@ -31,7 +31,7 @@
 #include <dsa/structures/adj_matrix.h>
 #include <dsa/structures/hypergraph.h>
 #include <dsa/structures/pq_iface.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 #ifdef __cplusplus

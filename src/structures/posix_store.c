@@ -1,4 +1,6 @@
+#ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
+#endif
 #include "core/reset.h"
 #include <dsa/structures/posix_store.h>
 #include <errno.h>

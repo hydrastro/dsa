@@ -2,7 +2,7 @@
 #include <dsa/core/checked.h>
 #include <dsa/core/platform.h>
 #include <math.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stdlib.h>
 #include <string.h>
 

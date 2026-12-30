@@ -2,7 +2,7 @@
 #define DS_INTERNAL_DISTANCE_H
 
 #include <float.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 
 static bool ds_weight_finite(double w) {
   return w >= -DBL_MAX && w <= DBL_MAX;

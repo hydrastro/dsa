@@ -4,7 +4,7 @@
 #include <dsa/core/common.h>
 #include <dsa/core/context.h>
 #include <stdarg.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <string.h>

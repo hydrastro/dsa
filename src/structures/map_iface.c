@@ -481,6 +481,11 @@ ds_status_t ds_map_check_context(const ds_map_ops_t *ops,
   if (ops == NULL) {
     ops = ds_map_rh_ops();
   }
+  if (ops->init == NULL || ops->destroy == NULL || ops->put == NULL ||
+      ops->get == NULL || ops->remove == NULL || ops->size == NULL ||
+      ops->next == NULL) {
+    return DS_ERR_INVALID;
+  }
   if ((ops->traits & DS_MAP_REQUIRES_REALLOC) != 0) {
     if (context == NULL) {
       context = ds_default_context();
@@ -506,11 +511,6 @@ ds_status_t ds_map_init(ds_map_t *map, const ds_map_ops_t *ops,
   }
   map->ops = NULL;
   map->impl = NULL;
-  if (ops->init == NULL || ops->destroy == NULL || ops->put == NULL ||
-      ops->get == NULL || ops->remove == NULL || ops->size == NULL ||
-      ops->next == NULL) {
-    return DS_ERR_INVALID;
-  }
   st = ds_map_check_context(ops, context);
   if (st != DS_OK) {
     return st;

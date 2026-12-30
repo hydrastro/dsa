@@ -5,7 +5,7 @@
 #include <dsa/core/diagnostic.h>
 #include <dsa/structures/map_iface.h>
 #include <dsa/structures/vec.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 #ifdef __cplusplus

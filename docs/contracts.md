@@ -244,8 +244,29 @@ A `ds_context_t` describes its allocator through resource traits:
 | `DS_RESOURCE_BOUNDED` | total capacity is limited |
 | `DS_RESOURCE_FIXED_BLOCK` | only one block size is served |
 
-The C heap, arena, pool, buddy and debug contexts describe themselves; custom
-functions should be described with `ds_context_set_resource`.
+The built-in allocators set their own traits. Use `ds_context_set_resource`
+to describe a custom allocator.
+
+`DS_MAX_ALIGN` measures the offset of a suitably aligned union after one
+character. An ABI can give a 12-byte `long double` 4-byte alignment.
+Arenas and pools align the actual address inside the supplied span.
+Choose a smaller power of two only when it suffices for every stored
+object. A pool with no complete aligned block has zero capacity.
+
+Direct buddy allocations are aligned relative to the start of the arena.
+`ds_context_use_buddy` requires an aligned arena of at least `DS_MAX_ALIGN`
+bytes, returns a status and leaves the context unchanged on failure.
+A context request for fewer bytes reserves at least that alignment.
+Growing a buddy allocation may use free blocks on either side. Use the
+returned pointer after success, even when the arena has no other free run.
+
+`ds_ptr_offset` checks membership in a half-open range using integer
+addresses. It rejects the end address and pointers outside the buffer.
+These checks require a flat address space with power-of-two alignments
+and addresses expressed in C bytes. The default integer type is `size_t`
+on same-width targets. When sizes differ the compiler's `__UINTPTR_TYPE__`
+is used if available. Set `DS_ADDRESS_TYPE` to the appropriate unsigned
+type when porting to a different flat address model.
 
 - `ds_context_alloc_array` takes an element count and a byte width.
   `ds_context_resize_array` takes the live element count and the new
@@ -270,6 +291,14 @@ functions should be described with `ds_context_set_resource`.
   released through the other. Moving nodes between containers needs exactly
   that, not the same context object. Priority-queue meld and ordered
   split/join check it.
+
+The ordered interface checks the operations table before allocating.
+`for_each` is optional. Its fallback advances the in-order cursor.
+`ds_ordered_join` requires disjoint ranges with all the higher keys in
+the second map. The Y-fast trie treats only `DS_NOT_FOUND` as a reason
+to ask the next bucket. A failed bucket query returns its error. Once
+an update has stored or removed a key, a failed rebalance can affect
+the cost of later queries without undoing that update.
 
 ## Graph distances and callbacks
 
@@ -361,13 +390,14 @@ The Swiss map writes borrowed inputs into a vacant slot before moving
 entries or releasing the old arrays. This works for any key and value
 size, even during compaction in caller-owned buffers.
 
-Other hash maps use `dsa/core/stage.h` to copy arguments before a move.
-The public `ds_stage_t` reserves 256 C bytes (`DS_STAGE_BYTES`) including
-alignment padding. This size is fixed by the ABI. Larger
-arguments use the context in dynamic maps. The fixed coalesced map can
-read its arguments in place. In fixed cuckoo and open-addressing maps,
-displacement can overwrite an input, so arguments that do not fit in the
-stage must come from outside the map.
+Dynamic maps can use `dsa/core/stage.h` to copy arguments before a move.
+The public `ds_stage_t` holds 256 C bytes including alignment padding.
+Larger arguments use the context. The fixed coalesced, cuckoo and open
+maps reserve an extra entry in their buffer so they can stage large keys
+and values without allocating. Their `_buffer_size` functions include
+this space and worst-case initial alignment padding. Pass the buffer's
+actual size in C bytes immediately after the pointer to `_init_buffer`.
+A short buffer returns `DS_ERR_RANGE` before any write to that buffer.
 
 | Module | Operations |
 |---|---|

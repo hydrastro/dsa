@@ -1,20 +1,9 @@
+#include <dsa/core/checked.h>
 #include <dsa/core/platform.h>
 #include <dsa/core/stage.h>
 #include <dsa/structures/linear_hash_map.h>
 #include <limits.h>
 #include <string.h>
-
-typedef union lh_max {
-  long l;
-  double d;
-  void *p;
-  long double ld;
-} lh_max_t;
-struct lh_align_probe {
-  char c;
-  lh_max_t u;
-};
-#define LH_ALIGN (offsetof(struct lh_align_probe, u))
 
 static unsigned long lh_mix(unsigned long h) {
 #if DS_ULONG_AT_LEAST_64
@@ -33,10 +22,6 @@ static unsigned long lh_mix(unsigned long h) {
   return h;
 }
 
-static size_t lh_round(size_t n) {
-  return (n + LH_ALIGN - 1) / LH_ALIGN * LH_ALIGN;
-}
-
 static ds_vec_t *lh_bucket(const ds_linear_hash_map_t *map, size_t i) {
   return (ds_vec_t *)(void *)(map->buckets.data + i * sizeof(ds_vec_t));
 }
@@ -50,7 +35,7 @@ static size_t lh_round_size(const ds_linear_hash_map_t *map) {
 }
 
 static size_t lh_address(const ds_linear_hash_map_t *map, unsigned long h) {
-  unsigned long m = (unsigned long)lh_round_size(map);
+  size_t m = lh_round_size(map);
   size_t a = (size_t)(h % m);
   if (a < map->split) {
     a = (size_t)(h % (2 * m));
@@ -110,13 +95,16 @@ static ds_status_t lh_split(ds_linear_hash_map_t *map) {
   size_t keep;
   unsigned long h;
   ds_status_t status;
+  if (m > (size_t)-1 / 2) {
+    return DS_ERR_OVERFLOW;
+  }
   status = ds_vec_init(&fresh, map->record_size, map->config.context);
   if (status != DS_OK) {
     return status;
   }
   src = lh_bucket(map, s);
   for (i = 0; i < src->size; i++) {
-    if ((size_t)(lh_rec_hash(lh_rec(src, i)) % (2 * (unsigned long)m)) != s) {
+    if ((size_t)(lh_rec_hash(lh_rec(src, i)) % (2 * m)) != s) {
       movers++;
     }
   }
@@ -133,7 +121,7 @@ static ds_status_t lh_split(ds_linear_hash_map_t *map) {
   keep = 0;
   for (i = 0; i < src->size; i++) {
     h = lh_rec_hash(lh_rec(src, i));
-    if ((size_t)(h % (2 * (unsigned long)m)) != s) {
+    if ((size_t)(h % (2 * m)) != s) {
       (void)ds_vec_push(dst, lh_rec(src, i));
     } else {
       if (keep != i) {
@@ -214,11 +202,21 @@ ds_linear_hash_map_init(ds_linear_hash_map_t *map,
   map->level = 0;
   map->split = 0;
   map->size = 0;
-  map->key_offset = lh_round(sizeof(unsigned long));
-  map->value_offset = lh_round(map->key_offset + config->key_size);
-  map->record_size = lh_round(map->value_offset + config->value_size);
+  if (!ds_size_align(sizeof(unsigned long), DS_MAX_ALIGN, &map->key_offset) ||
+      !ds_size_add(map->key_offset, config->key_size, &map->value_offset) ||
+      !ds_size_align(map->value_offset, DS_MAX_ALIGN, &map->value_offset) ||
+      !ds_size_add(map->value_offset, config->value_size, &map->record_size) ||
+      !ds_size_align(map->record_size, DS_MAX_ALIGN, &map->record_size) ||
+      config->initial_buckets > (size_t)-1 / sizeof(ds_vec_t)) {
+    return DS_ERR_OVERFLOW;
+  }
   status = ds_vec_init(&map->buckets, sizeof(ds_vec_t), config->context);
   if (status != DS_OK) {
+    return status;
+  }
+  status = ds_vec_reserve(&map->buckets, config->initial_buckets);
+  if (status != DS_OK) {
+    ds_vec_destroy(&map->buckets);
     return status;
   }
   for (i = 0; i < config->initial_buckets; i++) {

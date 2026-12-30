@@ -1,12 +1,6 @@
 #ifndef DS_COMMON_H
 #define DS_COMMON_H
 
-#ifndef _WIN32
-#ifndef _XOPEN_SOURCE
-#define _XOPEN_SOURCE 700
-#endif
-#endif
-
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -25,23 +19,6 @@ extern "C" {
   ((type *)((unsigned char *)(node) - offsetof(type, member)))
 #define DS_CONTAINER_OF_CONST(node, type, member)                             \
   ((const type *)((const unsigned char *)(node) - offsetof(type, member)))
-
-#ifndef DS_VA_COPY
-#if defined(__has_builtin)
-#if __has_builtin(__builtin_va_copy)
-#define DS_VA_COPY(dst, src) __builtin_va_copy((dst), (src))
-#endif
-#endif
-#ifndef DS_VA_COPY
-#ifdef __builtin_va_copy
-#define DS_VA_COPY(dst, src) __builtin_va_copy((dst), (src))
-#elif defined(__va_copy)
-#define DS_VA_COPY(dst, src) __va_copy((dst), (src))
-#elif defined(va_copy)
-#define DS_VA_COPY(dst, src) va_copy((dst), (src))
-#endif
-#endif
-#endif
 
 /* printf format checking for a function's format argument fmt and its
  * first variadic argument first (0 for a va_list), where the compiler

@@ -1,7 +1,7 @@
 #ifndef DS_INTERNAL_ARRAY_SPAN_H
 #define DS_INTERNAL_ARRAY_SPAN_H
 
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 /* Check a whole array before computing offsets or invoking a callback. */

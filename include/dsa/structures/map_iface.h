@@ -51,11 +51,11 @@
  *               reports DS_ERR_OVERFLOW) instead of silently stopping
  *   values      get returns a pointer to the stored bytes, valid until the
  *               next modification unless DS_MAP_STABLE_VALUES. Alignment:
- *               Robin Hood, Swiss, coalesced and open-addressing tables
+ *               Robin Hood, Swiss, coalesced, cuckoo and open tables
  *               keep values in an array with stride value_size, so a value
  *               is aligned to the largest power of two dividing
- *               value_size; cuckoo, linear and extendible hashing round
- *               records to DS_MAX_ALIGN. Copy
+ *               value_size up to DS_MAX_ALIGN. Linear and extendible
+ *               hashing round records to DS_MAX_ALIGN. Copy
  *               with memcpy, or choose value sizes that are multiples of
  *               the alignment a stored type needs
  *   resources   built-in maps work without DS_RESOURCE_REALLOC.
@@ -66,7 +66,7 @@
 
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -115,8 +115,9 @@ const ds_map_ops_t *ds_map_extendible_ops(void);
 const ds_map_ops_t *ds_map_coalesced_ops(void);
 const ds_map_ops_t *ds_map_open_ops(void);
 
-/* Check declared requirements without allocating. DS_ERR_UNSUPPORTED
- * means the context lacks a required capability. NULL selects defaults. */
+/* Check requirements without allocating. Missing callbacks return
+ * DS_ERR_INVALID and missing context capabilities return DS_ERR_UNSUPPORTED.
+ * NULL selects defaults. */
 ds_status_t ds_map_check_context(const ds_map_ops_t *ops,
                                  const ds_context_t *context);
 

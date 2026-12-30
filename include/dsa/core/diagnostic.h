@@ -2,7 +2,7 @@
 #define DS_DIAGNOSTIC_H
 
 #include <dsa/core/status.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 #ifdef __cplusplus

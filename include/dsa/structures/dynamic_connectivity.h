@@ -50,7 +50,7 @@
 #include <dsa/core/status.h>
 #include <dsa/structures/euler_tour_tree.h>
 #include <dsa/structures/map_iface.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 #ifdef __cplusplus

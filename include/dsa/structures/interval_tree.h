@@ -20,7 +20,7 @@
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
 #include <dsa/structures/aug_treap.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 #ifdef __cplusplus

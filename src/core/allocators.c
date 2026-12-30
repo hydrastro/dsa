@@ -154,48 +154,53 @@ void ds_context_use_arena(ds_context_t *context, ds_arena_t *arena) {
   context->resource = DS_RESOURCE_FALLIBLE | DS_RESOURCE_BOUNDED;
 }
 
-/* A free block holds its free-list link and, when the stride has room
- * after it, a mark: the pool's address. Blocks lose the mark when handed
- * out, so freeing a block without it is O(1); only a block that has it (a
- * double free, or data that happen to match) is looked for in the list. */
-static int pool_has_mark_room(const ds_pool_t *pool) {
-  return pool->block_size >= sizeof(ds_pool_free_node_t) + sizeof(void *);
-}
-
-static void pool_set_mark(ds_pool_t *pool, unsigned char *block, int on) {
-  const void *mark = on ? (const void *)pool : NULL;
-  if (pool_has_mark_room(pool)) {
-    memcpy(block + sizeof(ds_pool_free_node_t), (const void *)&mark,
-           sizeof(mark));
+/* The free list lives in caller storage, possibly a character array.
+ * Only decode a link on a block known to be free. A live block may
+ * contain any byte pattern, including an invalid pointer representation.
+ * A one-byte hint avoids walking the list on most valid frees. */
+static void pool_set_mark(const ds_pool_t *pool, unsigned char *block, int on) {
+  if (pool->block_size > sizeof(ds_pool_free_node_t)) {
+    block[sizeof(ds_pool_free_node_t)] = (unsigned char)(on ? 0xD5U : 0U);
   }
 }
 
 static int pool_has_mark(const ds_pool_t *pool, const unsigned char *block) {
-  const void *mark;
-  if (!pool_has_mark_room(pool)) {
-    return 1; /* no room: every free looks in the list */
-  }
-  memcpy((void *)&mark, block + sizeof(ds_pool_free_node_t), sizeof(mark));
-  return mark == (const void *)pool;
+  return pool->block_size == sizeof(ds_pool_free_node_t) ||
+         block[sizeof(ds_pool_free_node_t)] == 0xD5U;
+}
+
+static ds_pool_free_node_t *pool_next(const ds_pool_free_node_t *node) {
+  ds_pool_free_node_t link;
+  memcpy(&link, node, sizeof(link));
+  return link.next;
+}
+
+static void pool_push(ds_pool_t *pool, unsigned char *block) {
+  ds_pool_free_node_t link;
+  link.next = pool->free_list;
+  memcpy(block, &link, sizeof(link));
+  pool->free_list = (ds_pool_free_node_t *)(void *)block;
+  pool_set_mark(pool, block, 1);
 }
 
 static void pool_build_free_list(ds_pool_t *pool) {
   size_t i;
   unsigned char *block;
-  ds_pool_free_node_t *node;
 
   pool->free_list = NULL;
   for (i = 0U; i < pool->block_count; i++) {
     block = pool->buffer + (i * pool->block_size);
-    node = (ds_pool_free_node_t *)(void *)block;
-    node->next = pool->free_list;
-    pool->free_list = node;
-    pool_set_mark(pool, block, 1);
+    pool_push(pool, block);
   }
 }
 
 static ds_status_t pool_stride(size_t block_size, size_t *alignment,
                                size_t *stride) {
+  struct pool_probe {
+    char byte;
+    ds_pool_free_node_t link;
+  };
+  size_t link_alignment = offsetof(struct pool_probe, link);
   if (*alignment == 0U) {
     *alignment = DS_MAX_ALIGN;
   }
@@ -206,8 +211,8 @@ static ds_status_t pool_stride(size_t block_size, size_t *alignment,
     block_size = sizeof(ds_pool_free_node_t);
   }
   /* blocks also hold free-list links: keep at least pointer alignment */
-  if (*alignment < sizeof(void *) && ds_size_is_pow2(sizeof(void *))) {
-    *alignment = sizeof(void *);
+  if (*alignment < link_alignment) {
+    *alignment = link_alignment;
   }
   return ds_size_align(block_size, *alignment, stride) ? DS_OK
                                                        : DS_ERR_OVERFLOW;
@@ -247,7 +252,7 @@ ds_status_t ds_pool_init_buffer(ds_pool_t *pool, void *buffer,
       buffer == NULL || buffer_bytes < padding ? 0U : buffer_bytes - padding;
   pool->base = (unsigned char *)buffer;
   pool->alignment = alignment;
-  pool->buffer = (unsigned char *)buffer + (buffer == NULL ? 0U : padding);
+  pool->buffer = usable < stride ? NULL : pool->base + padding;
   pool->block_size = stride;
   /* only whole aligned blocks inside the caller's bytes */
   pool->block_count = usable / stride;
@@ -272,7 +277,10 @@ ds_status_t ds_pool_init_aligned(ds_pool_t *pool, void *buffer,
 
 void ds_pool_init(ds_pool_t *pool, void *buffer, size_t block_size,
                   size_t block_count) {
-  (void)ds_pool_init_aligned(pool, buffer, block_size, block_count, 0U);
+  if (pool != NULL &&
+      ds_pool_init_aligned(pool, buffer, block_size, block_count, 0U) != DS_OK) {
+    DS_RESET_OBJECT(ds_pool_t, *pool);
+  }
 }
 
 ds_status_t ds_pool_create(ds_pool_t *pool, size_t block_size,
@@ -308,13 +316,7 @@ void ds_pool_destroy(ds_pool_t *pool, ds_context_t *context) {
   if (pool->owns_buffer) {
     ds_context_free(context, pool->base);
   }
-  pool->buffer = NULL;
-  pool->base = NULL;
-  pool->block_size = 0U;
-  pool->block_count = 0U;
-  pool->free_list = NULL;
-  pool->available_count = 0U;
-  pool->owns_buffer = 0;
+  DS_RESET_OBJECT(ds_pool_t, *pool);
 }
 
 size_t ds_pool_available(const ds_pool_t *pool) {
@@ -322,20 +324,11 @@ size_t ds_pool_available(const ds_pool_t *pool) {
 }
 
 static int pool_owns_pointer(const ds_pool_t *pool, const void *ptr) {
-  const unsigned char *bytes;
   size_t offset;
-
-  if (pool == NULL || pool->buffer == NULL || ptr == NULL ||
-      pool->block_size == 0U) {
-    return 0;
-  }
-  bytes = (const unsigned char *)ptr;
-  if (bytes < pool->buffer ||
-      bytes >= pool->buffer + (pool->block_size * pool->block_count)) {
-    return 0;
-  }
-  offset = (size_t)(bytes - pool->buffer);
-  return offset % pool->block_size == 0U;
+  return pool != NULL && pool->block_size != 0U &&
+         ds_ptr_offset(pool->buffer, pool->block_size * pool->block_count,
+                       ptr, &offset) &&
+         offset % pool->block_size == 0U;
 }
 
 static int pool_is_free_pointer(const ds_pool_t *pool, const void *ptr) {
@@ -349,7 +342,7 @@ static int pool_is_free_pointer(const ds_pool_t *pool, const void *ptr) {
     if ((const void *)node == ptr) {
       return 1;
     }
-    node = node->next;
+    node = pool_next(node);
   }
   return 0;
 }
@@ -363,7 +356,7 @@ static void *pool_alloc(size_t size, void *user) {
     return NULL;
   }
   node = pool->free_list;
-  pool->free_list = node->next;
+  pool->free_list = pool_next(node);
   if (pool->available_count != 0U) {
     pool->available_count--;
   }
@@ -395,7 +388,6 @@ static void *pool_realloc(void *ptr, size_t size, void *user) {
 
 static void pool_free(void *ptr, void *user) {
   ds_pool_t *pool;
-  ds_pool_free_node_t *node;
 
   if (ptr == NULL || user == NULL) {
     return;
@@ -406,11 +398,8 @@ static void pool_free(void *ptr, void *user) {
        pool_is_free_pointer(pool, ptr))) {
     return;
   }
-  node = (ds_pool_free_node_t *)ptr;
-  node->next = pool->free_list;
-  pool->free_list = node;
+  pool_push(pool, (unsigned char *)ptr);
   pool->available_count++;
-  pool_set_mark(pool, (unsigned char *)ptr, 1);
 }
 
 void ds_context_use_pool(ds_context_t *context, ds_pool_t *pool) {

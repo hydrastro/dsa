@@ -24,7 +24,7 @@ struct ds_hollow_node {
   unsigned rank;
 };
 
-/* a block of HH_CHUNK nodes or records, from DS_MAX_ALIGN on */
+/* A block of HH_CHUNK nodes or records follows the aligned link. */
 struct ds_hollow_chunk {
   ds_hollow_chunk_t *next;
 };
@@ -57,7 +57,7 @@ static ds_hollow_node_t *hh_link(const ds_hollow_heap_t *h,
 /* a new chunk of HH_CHUNK slots of the given stride, owned by h */
 static unsigned char *hh_chunk_new(ds_hollow_heap_t *h, size_t stride) {
   ds_hollow_chunk_t *c = (ds_hollow_chunk_t *)ds_context_alloc(
-      h->context, DS_MAX_ALIGN + HH_CHUNK * stride);
+      h->context, sizeof(ds_max_align_t) + HH_CHUNK * stride);
   if (c == NULL) {
     return NULL;
   }
@@ -68,7 +68,7 @@ static unsigned char *hh_chunk_new(ds_hollow_heap_t *h, size_t stride) {
     h->chunks_tail->next = c;
   }
   h->chunks_tail = c;
-  return (unsigned char *)c + DS_MAX_ALIGN;
+  return (unsigned char *)c + sizeof(ds_max_align_t);
 }
 
 static void hh_spare_node(ds_hollow_heap_t *h, ds_hollow_node_t *n) {
@@ -282,7 +282,7 @@ ds_status_t ds_hollow_heap_init(ds_hollow_heap_t *h, size_t item_size,
       !ds_size_add(h->node_offset, item_size, &h->node_size) ||
       !ds_size_align(h->node_size, DS_MAX_ALIGN, &h->node_size) ||
       !ds_size_mul(h->node_size, HH_CHUNK, &chunk) ||
-      !ds_size_add(chunk, DS_MAX_ALIGN, &chunk)) {
+      !ds_size_add(chunk, sizeof(ds_max_align_t), &chunk)) {
     return DS_ERR_OVERFLOW;
   }
   h->item_size = item_size;

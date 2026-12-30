@@ -2,7 +2,7 @@
 #define DS_INTERNAL_IMAGE64_H
 
 #include "image32.h"
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 
 /* Split the 32-bit shifts for machines with 32-bit unsigned long. */
 static void image_put64(unsigned char *p, unsigned long v) {

@@ -9,6 +9,7 @@ The source is deliberately small enough to read alongside its public headers.
 | Example | Demonstrates |
 |---|---|
 | [sensor_window.c](sensor_window.c) | Keep a fixed ring of readings and compute their mean without allocating. |
+| [signal_bands.c](signal_bands.c) | Match a reading to a threshold with a Y-fast trie, Swiss tables and an arena. |
 | [fft_workspace.c](fft_workspace.c) | Reuse caller-owned memory for a forward and inverse FFT. |
 | [arena_text.c](arena_text.c) | Unicode normalization using a fixed arena, including scratch buffers. |
 | [getting_started.c](getting_started.c) | A growable vector, ordering and cleanup. |

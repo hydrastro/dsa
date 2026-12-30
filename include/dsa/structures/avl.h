@@ -5,7 +5,7 @@
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
 #include <dsa/structures/tree_walk.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 
 #ifdef __cplusplus
 extern "C" {

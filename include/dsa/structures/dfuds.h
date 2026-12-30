@@ -32,7 +32,7 @@
 #include <dsa/core/status.h>
 #include <dsa/structures/bp_tree.h>
 #include <dsa/structures/rank_select.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 #ifdef __cplusplus

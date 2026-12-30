@@ -1,5 +1,5 @@
 #include <dsa/structures/persistent_rbt.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stdlib.h>
 
 #define PRBT_RED true

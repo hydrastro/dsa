@@ -75,13 +75,17 @@ EMBEDDED_CORE := $(SUCCINCT_CORE) diagnostic_log iter result schema stage
 EMBEDDED_ALGO := $(SUCCINCT_ALGO) combinatorics elem hash numeric sequence
 EMBEDDED_STRUCTURES := $(SUCCINCT_STRUCTURES) aho_corasick array_deque \
                        circular_buffer deque dlist fenwick_tree list queue \
-                       ring_list rrb_vector segment_tree stack vec
+                       ring_list rrb_vector segment_tree stack vec \
+                       ab_tree coalesced_map cuckoo_map extendible_hash \
+                       fusion_tree iblt linear_hash_map map_iface open_map \
+                       ordered_iface rh_map swiss_map xfast_trie yfast_trie
 EMBEDDED_OBJ := $(addprefix $(BUILD_DIR)/embedded/obj/core/,$(addsuffix .o,$(EMBEDDED_CORE))) \
                 $(addprefix $(BUILD_DIR)/embedded/obj/algorithms/,$(addsuffix .o,$(EMBEDDED_ALGO))) \
                 $(addprefix $(BUILD_DIR)/embedded/obj/structures/,$(addsuffix .o,$(EMBEDDED_STRUCTURES)))
-EMBEDDED_CFLAGS ?= $(filter-out -O% -fPIC,$(CFLAGS)) -Os -ffreestanding
+EMBEDDED_CFLAGS ?= $(filter-out -O% -fPIC,$(CFLAGS)) -Os -ffreestanding \
+                   -ffunction-sections -fdata-sections
 EMBEDDED_CPPFLAGS ?= -DDS_BITS_PORTABLE -DDS_CRC32_SMALL -DDS_CRC32C_SMALL
-EMBEDDED_EXAMPLES := frame_checksum sparse_wavelet sensor_window
+EMBEDDED_EXAMPLES := frame_checksum sparse_wavelet sensor_window signal_bands
 
 EXAMPLE_SRC := $(sort $(wildcard examples/*.c))
 EXAMPLE_BIN := $(patsubst examples/%.c,$(BUILD_DIR)/examples/%,$(EXAMPLE_SRC))
@@ -101,7 +105,28 @@ succinct: $(LIB_SUCCINCT)
 succinct-examples: $(addprefix $(BUILD_DIR)/succinct/,$(SUCCINCT_EXAMPLES))
 unicode-data: $(GEN_C) $(GEN_H)
 
-$(GEN_BIN): tools/gen_ucd.c Makefile
+# Changing a compiler option need not change a source file. Update each
+# group's timestamp only when its settings change. Quote apostrophes too,
+# so a definition such as -DNAME='"a b"' is recorded verbatim.
+FLAGS_DIR := $(BUILD_DIR)/.flags
+FLAGS := $(addprefix $(FLAGS_DIR)/,generator hosted embedded archive sources link examples)
+quote_arg = '$(subst ','"'"',$(1))'
+$(FLAGS_DIR)/generator: private settings := $(HOSTCC) $(GEN_CFLAGS)
+$(FLAGS_DIR)/hosted: private settings := $(CC) $(CPPFLAGS) $(CFLAGS) $(FP_STRICT_CFLAGS)
+$(FLAGS_DIR)/embedded: private settings := $(CC) $(CPPFLAGS) $(EMBEDDED_CPPFLAGS) $(EMBEDDED_CFLAGS)
+$(FLAGS_DIR)/archive: private settings := $(AR) $(ARFLAGS)
+$(FLAGS_DIR)/sources: private settings := $(LIB_SRC)
+$(FLAGS_DIR)/link: private settings := $(LDFLAGS) $(SONAME_FLAGS) $(LDLIBS)
+$(FLAGS_DIR)/examples: private settings := $(EXAMPLE_CFLAGS) $(LDFLAGS) $(LDLIBS)
+.PHONY: FORCE
+FORCE:
+$(FLAGS): FORCE
+	@mkdir -p $(@D)
+	@set -e; temp="$@.$$$$"; \
+	  printf '%s\n' $(call quote_arg,$(settings)) > "$$temp"; \
+	  if cmp -s "$$temp" "$@"; then rm -f "$$temp"; else mv -f "$$temp" "$@"; fi
+
+$(GEN_BIN): tools/gen_ucd.c Makefile $(FLAGS_DIR)/generator
 	@mkdir -p $(@D)
 	$(HOSTCC) $(GEN_CFLAGS) -o $@ $<
 
@@ -119,54 +144,58 @@ $(GEN_C) $(GEN_H) &: $(GEN_BIN) $(UCD_FILES)
 $(GEN_DIR):
 	@mkdir -p $@
 
-$(BUILD_DIR)/obj/%.o: src/%.c Makefile | $(GEN_DIR)
+$(BUILD_DIR)/obj/%.o: src/%.c Makefile $(FLAGS_DIR)/hosted | $(GEN_DIR)
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(INCLUDES) -MMD -MP -c -o $@ $<
 
 $(BUILD_DIR)/obj/structures/unicode_runtime.o: $(GEN_H)
 $(BUILD_DIR)/obj/algorithms/robust_predicates.o: override CFLAGS += $(FP_STRICT_CFLAGS)
 
-$(GEN_OBJ): $(GEN_C) $(GEN_H) Makefile
+$(GEN_OBJ): $(GEN_C) $(GEN_H) Makefile $(FLAGS_DIR)/hosted
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(INCLUDES) -MMD -MP -c -o $@ $(GEN_C)
 
-$(BUILD_DIR)/embedded/obj/%.o: src/%.c Makefile
+$(BUILD_DIR)/embedded/obj/%.o: src/%.c Makefile $(FLAGS_DIR)/embedded
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(EMBEDDED_CPPFLAGS) -DDS_NO_DEFAULT_HEAP \
 	  $(EMBEDDED_CFLAGS) -Iinclude -Isrc -MMD -MP -c -o $@ $<
 
 -include $(LIB_OBJ:.o=.d) $(GEN_OBJ:.o=.d) $(EMBEDDED_OBJ:.o=.d)
 
-$(LIB_STATIC): $(LIB_OBJ) $(GEN_OBJ) Makefile
+$(LIB_STATIC): $(LIB_OBJ) $(GEN_OBJ) Makefile $(FLAGS_DIR)/archive $(FLAGS_DIR)/sources
 	@rm -f $@
 	$(AR) $(ARFLAGS) $@ $(LIB_OBJ) $(GEN_OBJ)
 
-$(LIB_EMBEDDED): $(EMBEDDED_OBJ) Makefile
+$(LIB_EMBEDDED): $(EMBEDDED_OBJ) Makefile $(FLAGS_DIR)/archive
 	@rm -f $@
 	$(AR) $(ARFLAGS) $@ $(EMBEDDED_OBJ)
 
-$(BUILD_DIR)/embedded/%: examples/%.c $(LIB_EMBEDDED) Makefile
+$(BUILD_DIR)/embedded/%: examples/%.c $(LIB_EMBEDDED) Makefile $(FLAGS_DIR)/examples
 	@mkdir -p $(@D)
-	$(CC) $(CPPFLAGS) $(EXAMPLE_CFLAGS) -Iinclude $(LDFLAGS) -o $@ $< $(LIB_EMBEDDED)
+	$(CC) $(CPPFLAGS) $(EMBEDDED_CPPFLAGS) $(EXAMPLE_CFLAGS) -Iinclude \
+	  $(LDFLAGS) -o $@ $< $(LIB_EMBEDDED)
 
-$(LIB_SUCCINCT): $(SUCCINCT_OBJ) Makefile
+$(LIB_SUCCINCT): $(SUCCINCT_OBJ) Makefile $(FLAGS_DIR)/archive
 	@rm -f $@
 	$(AR) $(ARFLAGS) $@ $(SUCCINCT_OBJ)
 
-$(BUILD_DIR)/succinct/%: examples/%.c $(LIB_SUCCINCT) Makefile
+$(BUILD_DIR)/succinct/%: examples/%.c $(LIB_SUCCINCT) Makefile $(FLAGS_DIR)/examples
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(EXAMPLE_CFLAGS) -Iinclude $(LDFLAGS) -o $@ $< $(LIB_SUCCINCT) $(LDLIBS)
 
-$(BUILD_DIR)/$(LIB_SONAME): $(LIB_OBJ) $(GEN_OBJ) Makefile $(VERSION_HEADER)
+$(BUILD_DIR)/$(LIB_SONAME): $(LIB_OBJ) $(GEN_OBJ) Makefile $(VERSION_HEADER) \
+                         $(FLAGS_DIR)/link $(FLAGS_DIR)/sources
 	$(CC) $(CFLAGS) $(LDFLAGS) -shared $(SONAME_FLAGS) -o $@ $(LIB_OBJ) $(GEN_OBJ) $(LDLIBS)
 
 $(LIB_SHARED): $(BUILD_DIR)/$(LIB_SONAME)
 	ln -sfn $(LIB_SONAME) $@
 
-$(BUILD_DIR)/examples/%: examples/%.c $(LIB_STATIC) Makefile
+$(BUILD_DIR)/examples/%: examples/%.c $(LIB_STATIC) Makefile $(FLAGS_DIR)/examples
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(EXAMPLE_CFLAGS) -Iinclude $(LDFLAGS) -o $@ $< $(LIB_STATIC) $(LDLIBS)
 
+# Keep the C boolean representation consistent in installed consumers.
+BOOL_CPPFLAGS := $(filter -DDS_NO_STDBOOL -DDS_NO_STDBOOL=%,$(CPPFLAGS))
 install: all
 	@set -e; for h in $(PUBLIC_HEADERS); do \
 	  target=$(DESTDIR)$(INCLUDEDIR)/$${h#include/}; \
@@ -177,7 +206,7 @@ install: all
 	$(INSTALL) -m 0644 $(LIB_STATIC) $(DESTDIR)$(LIBDIR)/libdsa.a
 	$(INSTALL) -m 0755 $(BUILD_DIR)/$(LIB_SONAME) $(DESTDIR)$(LIBDIR)/$(LIB_SONAME)
 	ln -sfn $(LIB_SONAME) $(DESTDIR)$(LIBDIR)/libdsa.so
-	printf 'prefix=%s\nincludedir=%s\nlibdir=%s\n\nName: dsa\nDescription: Data structures and algorithms in C\nVersion: %s\nCflags: -I$${includedir}\nLibs: -L$${libdir} -ldsa\nLibs.private: -lm\n' '$(PREFIX)' '$(INCLUDEDIR)' '$(LIBDIR)' '$(DSA_VERSION)' > $(DESTDIR)$(PKGCONFIGDIR)/dsa.pc
+	printf 'prefix=%s\nincludedir=%s\nlibdir=%s\n\nName: dsa\nDescription: Data structures and algorithms in C\nVersion: %s\nCflags: -I$${includedir}%s\nLibs: -L$${libdir} -ldsa\nLibs.private: -lm\n' '$(PREFIX)' '$(INCLUDEDIR)' '$(LIBDIR)' '$(DSA_VERSION)' '$(if $(BOOL_CPPFLAGS), $(BOOL_CPPFLAGS))' > $(DESTDIR)$(PKGCONFIGDIR)/dsa.pc
 
 uninstall:
 	rm -f $(addprefix $(DESTDIR)$(INCLUDEDIR)/,$(PUBLIC_HEADERS:include/%=%))
@@ -192,7 +221,7 @@ check-headers: all
 	@set -e; for h in $(PUBLIC_HEADERS:include/%=%); do \
 	  printf '#include <%s>\nint main(void) { return 0; }\n' "$$h" > $(HDR_CHECK_DIR)/header.c; \
 	  $(CC) -std=c89 -pedantic-errors -Wall -Wextra -Werror \
-	    -I$(HDR_CHECK_DIR)/usr/include -c $(HDR_CHECK_DIR)/header.c -o $(HDR_CHECK_DIR)/header.o; \
+	    -I$(HDR_CHECK_DIR)/usr/include $(CPPFLAGS) -c $(HDR_CHECK_DIR)/header.c -o $(HDR_CHECK_DIR)/header.o; \
 	done
 	@echo 'Every installed header compiles on its own.'
 

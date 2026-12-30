@@ -2,7 +2,7 @@
 #include <dsa/core/platform.h>
 #include <dsa/algorithms/weighted_matching.h>
 #include <math.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stdlib.h>
 #include <string.h>
 

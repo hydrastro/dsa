@@ -1,6 +1,6 @@
 #include "core/reset.h"
 #include <dsa/algorithms/parallel_sim.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <string.h>
 
 #define PR_NONE DS_PRAM_NONE

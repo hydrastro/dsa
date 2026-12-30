@@ -26,28 +26,42 @@
 #include <dsa/algorithms/numeric.h>
 #include <dsa/algorithms/sequence.h>
 
+#include <dsa/structures/ab_tree.h>
 #include <dsa/structures/aho_corasick.h>
 #include <dsa/structures/array_deque.h>
 #include <dsa/structures/bitset.h>
 #include <dsa/structures/bitvector.h>
 #include <dsa/structures/bp_tree.h>
 #include <dsa/structures/circular_buffer.h>
+#include <dsa/structures/coalesced_map.h>
+#include <dsa/structures/cuckoo_map.h>
 #include <dsa/structures/deque.h>
 #include <dsa/structures/dfuds.h>
 #include <dsa/structures/dlist.h>
 #include <dsa/structures/elias_fano.h>
+#include <dsa/structures/extendible_hash.h>
 #include <dsa/structures/fenwick_tree.h>
+#include <dsa/structures/fusion_tree.h>
+#include <dsa/structures/iblt.h>
+#include <dsa/structures/linear_hash_map.h>
 #include <dsa/structures/list.h>
 #include <dsa/structures/louds.h>
+#include <dsa/structures/map_iface.h>
+#include <dsa/structures/open_map.h>
+#include <dsa/structures/ordered_iface.h>
 #include <dsa/structures/packed_array.h>
 #include <dsa/structures/queue.h>
 #include <dsa/structures/rank_select.h>
+#include <dsa/structures/rh_map.h>
 #include <dsa/structures/ring_list.h>
 #include <dsa/structures/rrb_vector.h>
 #include <dsa/structures/segment_tree.h>
 #include <dsa/structures/stack.h>
+#include <dsa/structures/swiss_map.h>
 #include <dsa/structures/vec.h>
 #include <dsa/structures/wavelet_matrix.h>
 #include <dsa/structures/wavelet_tree.h>
+#include <dsa/structures/xfast_trie.h>
+#include <dsa/structures/yfast_trie.h>
 
 #endif /* DSA_EMBEDDED_H */

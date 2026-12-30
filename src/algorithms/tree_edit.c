@@ -2,7 +2,7 @@
 #include <dsa/algorithms/tree_edit.h>
 #include <dsa/core/checked.h>
 #include <math.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <string.h>
 
 typedef struct te_tree {

@@ -1,23 +1,12 @@
+#include "core/layout.h"
+#include "core/map_stage.h"
 #include <dsa/core/platform.h>
-#include <dsa/core/stage.h>
 #include <dsa/structures/coalesced_map.h>
 #include <limits.h>
 #include <string.h>
 
 #define CM_NONE ((size_t)-1)
 #define CM_MIN_CAPACITY 8U
-
-typedef union cm_max {
-  long l;
-  double d;
-  void *p;
-  long double ld;
-} cm_max_t;
-struct cm_align_probe {
-  char c;
-  cm_max_t u;
-};
-#define CM_ALIGN (offsetof(struct cm_align_probe, u))
 
 static unsigned long cm_mix(unsigned long h) {
 #if DS_ULONG_AT_LEAST_64
@@ -36,10 +25,6 @@ static unsigned long cm_mix(unsigned long h) {
   return h;
 }
 
-static size_t cm_round(size_t n) {
-  return (n + CM_ALIGN - 1) / CM_ALIGN * CM_ALIGN;
-}
-
 static unsigned char *cm_key(const ds_coalesced_map_t *map, size_t i) {
   return map->keys + i * map->config.key_size;
 }
@@ -51,7 +36,7 @@ static unsigned char *cm_value(const ds_coalesced_map_t *map, size_t i) {
 }
 
 static size_t cm_home(const ds_coalesced_map_t *map, unsigned long h) {
-  return (size_t)(h % (unsigned long)map->address);
+  return (size_t)(h % map->address);
 }
 
 static void cm_copy(ds_coalesced_map_t *dst, size_t to,
@@ -62,31 +47,49 @@ static void cm_copy(ds_coalesced_map_t *dst, size_t to,
   }
 }
 
-size_t ds_coalesced_map_buffer_size(const ds_coalesced_map_config_t *config,
-                                    size_t capacity) {
-  return CM_ALIGN - 1 + 2 * cm_round(capacity * sizeof(size_t)) +
-         cm_round(capacity * sizeof(unsigned long)) +
-         cm_round((capacity + 1) * config->key_size) +
-         cm_round((capacity + 1) * config->value_size) + capacity;
+typedef struct cm_layout {
+  size_t next;
+  size_t prev;
+  size_t hashes;
+  size_t keys;
+  size_t values;
+  size_t used;
+} cm_layout_t;
+
+static size_t cm_layout(const ds_coalesced_map_config_t *config,
+                        size_t capacity, bool fixed, cm_layout_t *l) {
+  size_t end = 0;
+  size_t entries;
+  if (config == NULL || capacity == 0 || config->key_size == 0 ||
+      !ds_size_add(capacity, fixed ? 2U : 1U, &entries) ||
+      !ds_layout_array(&end, capacity, sizeof(size_t), &l->next) ||
+      !ds_layout_array(&end, capacity, sizeof(size_t), &l->prev) ||
+      !ds_layout_array(&end, capacity, sizeof(unsigned long), &l->hashes) ||
+      !ds_layout_array(&end, entries, config->key_size, &l->keys) ||
+      !ds_layout_array(&end, entries, config->value_size, &l->values) ||
+      !ds_layout_array(&end, capacity, 1, &l->used) ||
+      !ds_size_add(end, DS_MAX_ALIGN - 1, &end)) {
+    return 0;
+  }
+  return end;
 }
 
-static void cm_carve(ds_coalesced_map_t *map, void *block, size_t capacity) {
+size_t ds_coalesced_map_buffer_size(const ds_coalesced_map_config_t *config,
+                                    size_t capacity) {
+  cm_layout_t layout;
+  return cm_layout(config, capacity, true, &layout);
+}
+
+static void cm_carve(ds_coalesced_map_t *map, void *block, size_t capacity,
+                     const cm_layout_t *l) {
   unsigned char *p = (unsigned char *)block;
-  size_t misalign = (size_t)p % CM_ALIGN;
-  if (misalign != 0) {
-    p += CM_ALIGN - misalign;
-  }
-  map->next = (size_t *)(void *)p;
-  p += cm_round(capacity * sizeof(size_t));
-  map->prev = (size_t *)(void *)p;
-  p += cm_round(capacity * sizeof(size_t));
-  map->hashes = (unsigned long *)(void *)p;
-  p += cm_round(capacity * sizeof(unsigned long));
-  map->keys = p;
-  p += cm_round((capacity + 1) * map->config.key_size);
-  map->values = map->config.value_size > 0 ? p : NULL;
-  p += cm_round((capacity + 1) * map->config.value_size);
-  map->used = p;
+  p += ds_ptr_padding(block, DS_MAX_ALIGN);
+  map->next = (size_t *)(void *)(p + l->next);
+  map->prev = (size_t *)(void *)(p + l->prev);
+  map->hashes = (unsigned long *)(void *)(p + l->hashes);
+  map->keys = p + l->keys;
+  map->values = map->config.value_size > 0 ? p + l->values : NULL;
+  map->used = p + l->used;
   memset(map->used, 0, capacity);
   map->block = block;
   map->capacity = capacity;
@@ -184,19 +187,17 @@ static size_t cm_find(const ds_coalesced_map_t *map, const void *key,
 }
 
 static ds_status_t cm_alloc(ds_coalesced_map_t *map, size_t capacity) {
+  cm_layout_t layout;
+  size_t bytes = cm_layout(&map->config, capacity, false, &layout);
   void *block;
-  if (capacity > ((size_t)-1) / 64 ||
-      map->config.key_size + map->config.value_size >
-          ((size_t)-1) / 2 / (capacity + 1)) {
+  if (bytes == 0) {
     return DS_ERR_OVERFLOW;
   }
-  block =
-      ds_context_alloc(map->config.context,
-                       ds_coalesced_map_buffer_size(&map->config, capacity));
+  block = ds_context_alloc(map->config.context, bytes);
   if (block == NULL) {
     return DS_ERR_ALLOC;
   }
-  cm_carve(map, block, capacity);
+  cm_carve(map, block, capacity, &layout);
   return DS_OK;
 }
 
@@ -224,6 +225,9 @@ static ds_status_t cm_resize(ds_coalesced_map_t *map, size_t capacity) {
 }
 
 void ds_coalesced_map_config_init(ds_coalesced_map_config_t *config) {
+  if (config == NULL) {
+    return;
+  }
   config->key_size = 0;
   config->value_size = 0;
   config->hash = NULL;
@@ -282,7 +286,10 @@ ds_status_t ds_coalesced_map_init(ds_coalesced_map_t *map,
 ds_status_t
 ds_coalesced_map_init_buffer(ds_coalesced_map_t *map,
                              const ds_coalesced_map_config_t *config,
-                             void *buffer, size_t capacity) {
+                             void *buffer, size_t buffer_bytes,
+                             size_t capacity) {
+  cm_layout_t layout;
+  size_t bytes;
   ds_status_t status = cm_setup(map, config);
   if (status != DS_OK) {
     return status;
@@ -293,7 +300,14 @@ ds_coalesced_map_init_buffer(ds_coalesced_map_t *map,
   if (capacity == 0) {
     return DS_ERR_INVALID;
   }
-  cm_carve(map, buffer, capacity);
+  bytes = cm_layout(config, capacity, true, &layout);
+  if (bytes == 0) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (buffer_bytes < bytes) {
+    return DS_ERR_RANGE;
+  }
+  cm_carve(map, buffer, capacity, &layout);
   map->fixed = true;
   return DS_OK;
 }
@@ -344,15 +358,21 @@ static void *cm_emplace(ds_coalesced_map_t *map, const void *key,
   return cm_value(map, slot);
 }
 
+static ds_status_t cm_stage(const ds_coalesced_map_t *map, ds_stage_t *stage,
+                            const void *key, const void *value) {
+  size_t scratch = map->capacity + 1;
+  return ds_map_stage(stage, map->config.context, map->fixed, scratch,
+                      map->keys, map->values, key, map->config.key_size,
+                      value, map->config.value_size);
+}
+
 void *ds_coalesced_map_emplace(ds_coalesced_map_t *map, const void *key,
                                bool *out_inserted) {
   bool inserted = false;
   ds_status_t status;
   void *slot = NULL;
   ds_stage_t stage;
-  /* the key may be read from the map itself (see stage.h) */
-  if (ds_stage_copy(&stage, map->config.context, !map->fixed, key,
-                    map->config.key_size, NULL, 0) == DS_OK) {
+  if (map != NULL && cm_stage(map, &stage, key, NULL) == DS_OK) {
     slot = cm_emplace(map, stage.key, &inserted, &status);
     ds_stage_release(&stage);
   }
@@ -368,12 +388,11 @@ ds_status_t ds_coalesced_map_put(ds_coalesced_map_t *map, const void *key,
   ds_status_t status;
   void *slot;
   ds_stage_t stage;
-  if (key == NULL || (value == NULL && map->config.value_size > 0)) {
+  if (map == NULL || key == NULL ||
+      (value == NULL && map->config.value_size > 0)) {
     return DS_ERR_NULL;
   }
-  /* key and value may be read from the map itself (see stage.h) */
-  status = ds_stage_copy(&stage, map->config.context, !map->fixed, key,
-                         map->config.key_size, value, map->config.value_size);
+  status = cm_stage(map, &stage, key, value);
   if (status != DS_OK) {
     return status;
   }
@@ -394,12 +413,11 @@ ds_status_t ds_coalesced_map_insert(ds_coalesced_map_t *map, const void *key,
   ds_status_t status;
   void *slot;
   ds_stage_t stage;
-  if (key == NULL || (value == NULL && map->config.value_size > 0)) {
+  if (map == NULL || key == NULL ||
+      (value == NULL && map->config.value_size > 0)) {
     return DS_ERR_NULL;
   }
-  /* key and value may be read from the map itself (see stage.h) */
-  status = ds_stage_copy(&stage, map->config.context, !map->fixed, key,
-                         map->config.key_size, value, map->config.value_size);
+  status = cm_stage(map, &stage, key, value);
   if (status != DS_OK) {
     return status;
   }
@@ -416,7 +434,7 @@ ds_status_t ds_coalesced_map_insert(ds_coalesced_map_t *map, const void *key,
 
 void *ds_coalesced_map_get(const ds_coalesced_map_t *map, const void *key) {
   size_t slot;
-  if (map->size == 0) {
+  if (map == NULL || key == NULL || map->size == 0) {
     return NULL;
   }
   slot =
@@ -434,6 +452,9 @@ ds_status_t ds_coalesced_map_remove(ds_coalesced_map_t *map, const void *key,
   size_t p;
   size_t t;
   size_t nt;
+  if (map == NULL || key == NULL) {
+    return DS_ERR_NULL;
+  }
   if (map->size == 0) {
     return DS_NOT_FOUND;
   }

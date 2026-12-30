@@ -1,7 +1,7 @@
 #include "core/octets.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/suffix_array.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <string.h>
 
 /*

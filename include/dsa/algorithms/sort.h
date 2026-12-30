@@ -32,7 +32,7 @@
  */
 
 #include <dsa/algorithms/elem.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 #ifdef __cplusplus

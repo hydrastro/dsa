@@ -7,18 +7,6 @@
 
 #define EH_MAX_DEPTH (DS_ULONG_BITS - 1U)
 
-typedef union eh_max {
-  long l;
-  double d;
-  void *p;
-  long double ld;
-} eh_max_t;
-struct eh_align_probe {
-  char c;
-  eh_max_t u;
-};
-#define EH_ALIGN (offsetof(struct eh_align_probe, u))
-
 typedef struct ds_extendible_hash_bucket {
   unsigned int depth;
   size_t count;
@@ -42,7 +30,7 @@ static unsigned long eh_mix(unsigned long h) {
 }
 
 static size_t eh_round(size_t n) {
-  return (n + EH_ALIGN - 1) / EH_ALIGN * EH_ALIGN;
+  return (n + DS_MAX_ALIGN - 1) / DS_MAX_ALIGN * DS_MAX_ALIGN;
 }
 
 static unsigned char *eh_rec(const ds_extendible_hash_t *map, eh_bucket_t *b,
@@ -135,15 +123,18 @@ static ds_status_t eh_split(ds_extendible_hash_t *map, size_t idx) {
   if (d >= EH_MAX_DEPTH) {
     return DS_ERR_OVERFLOW;
   }
-  if (d == map->global_depth) {
-    status = eh_double(map);
-    if (status != DS_OK) {
-      return status;
-    }
-  }
+  /* Acquire the new bucket first. Failed growth must leave the depth,
+   * directory and full-depth count in agreement. */
   fresh = eh_bucket_new(map, d + 1);
   if (fresh == NULL) {
     return DS_ERR_ALLOC;
+  }
+  if (d == map->global_depth) {
+    status = eh_double(map);
+    if (status != DS_OK) {
+      ds_context_free(map->config.context, fresh);
+      return status;
+    }
   }
   bit = (unsigned long)1 << d;
   for (i = 0; i < old->count; i++) {
@@ -257,9 +248,9 @@ ds_extendible_hash_init(ds_extendible_hash_t *map,
   map->config = *config;
   map->key_offset = eh_round(sizeof(unsigned long));
   if (!ds_size_add(map->key_offset, config->key_size, &map->value_offset) ||
-      !ds_size_align(map->value_offset, EH_ALIGN, &map->value_offset) ||
+      !ds_size_align(map->value_offset, DS_MAX_ALIGN, &map->value_offset) ||
       !ds_size_add(map->value_offset, config->value_size, &map->record_size) ||
-      !ds_size_align(map->record_size, EH_ALIGN, &map->record_size) ||
+      !ds_size_align(map->record_size, DS_MAX_ALIGN, &map->record_size) ||
       config->bucket_capacity >
           ((size_t)-1 - eh_round(sizeof(eh_bucket_t))) / map->record_size) {
     return DS_ERR_OVERFLOW;

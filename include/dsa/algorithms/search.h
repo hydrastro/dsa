@@ -43,7 +43,7 @@
 #include <dsa/algorithms/elem.h>
 #include <dsa/algorithms/numerical.h> /* ds_real_func_t */
 #include <dsa/core/status.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 #ifdef __cplusplus

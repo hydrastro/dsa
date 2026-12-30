@@ -1,7 +1,7 @@
 #include "core/reset.h"
 #include <dsa/structures/btree.h>
 #include <limits.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stdlib.h>
 #include <string.h>
 

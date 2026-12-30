@@ -2,7 +2,7 @@
 #include <dsa/core/checked.h>
 #include <float.h>
 #include <math.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <string.h>
 
 /* ---- multiplication -------------------------------------------------------
@@ -530,7 +530,7 @@ ds_status_t ds_tri_solve(const double *packed, size_t n, ds_tri_kind_t kind,
 /* ---- factorizations ------------------------------------------------------
  */
 
-static bool mx_nonzero(double x) { return x < 0.0 || x > 0.0; }
+static bool mx_nonzero(double x) { return (bool)(x < 0.0 || x > 0.0); }
 
 ds_status_t ds_cholesky(double *a, size_t n) {
   size_t i;

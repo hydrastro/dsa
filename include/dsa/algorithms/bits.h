@@ -12,7 +12,7 @@
  * proximity into 1D order (spatial indexing, cache-friendly layouts).
  */
 
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 #ifdef __cplusplus

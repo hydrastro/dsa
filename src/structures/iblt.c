@@ -1,64 +1,15 @@
+#include "core/layout.h"
+#include <dsa/algorithms/hash.h>
 #include <dsa/structures/iblt.h>
 #include <string.h>
 
-typedef union ib_max {
-  long l;
-  double d;
-  void *p;
-  long double ld;
-} ib_max_t;
-struct ib_align_probe {
-  char c;
-  ib_max_t u;
-};
-#define IB_ALIGN (offsetof(struct ib_align_probe, u))
 #define IB_CHECK_SEED 0x5BD1E995UL
+#define IB_MAX_HASHES 8U
 
-static size_t ib_round(size_t n) {
-  return (n + IB_ALIGN - 1) / IB_ALIGN * IB_ALIGN;
-}
-
-/* MurmurHash3 x86_32. */
 static unsigned long ib_murmur(const void *key, size_t length,
                                unsigned long seed, void *user) {
-  const unsigned char *p = (const unsigned char *)key;
-  unsigned long h = seed & 0xFFFFFFFFUL;
-  unsigned long k;
-  size_t i;
-  size_t blocks = length / 4;
   (void)user;
-  for (i = 0; i < blocks; i++) {
-    k = (unsigned long)p[4 * i] | ((unsigned long)p[4 * i + 1] << 8) |
-        ((unsigned long)p[4 * i + 2] << 16) |
-        ((unsigned long)p[4 * i + 3] << 24);
-    k = (k * 0xCC9E2D51UL) & 0xFFFFFFFFUL;
-    k = ((k << 15) | (k >> 17)) & 0xFFFFFFFFUL;
-    k = (k * 0x1B873593UL) & 0xFFFFFFFFUL;
-    h ^= k;
-    h = ((h << 13) | (h >> 19)) & 0xFFFFFFFFUL;
-    h = (h * 5 + 0xE6546B64UL) & 0xFFFFFFFFUL;
-  }
-  k = 0;
-  if ((length & 3U) >= 3) {
-    k ^= (unsigned long)p[4 * blocks + 2] << 16;
-  }
-  if ((length & 3U) >= 2) {
-    k ^= (unsigned long)p[4 * blocks + 1] << 8;
-  }
-  if ((length & 3U) >= 1) {
-    k ^= (unsigned long)p[4 * blocks];
-    k = (k * 0xCC9E2D51UL) & 0xFFFFFFFFUL;
-    k = ((k << 15) | (k >> 17)) & 0xFFFFFFFFUL;
-    k = (k * 0x1B873593UL) & 0xFFFFFFFFUL;
-    h ^= k;
-  }
-  h ^= (unsigned long)length & 0xFFFFFFFFUL;
-  h ^= h >> 16;
-  h = (h * 0x85EBCA6BUL) & 0xFFFFFFFFUL;
-  h ^= h >> 13;
-  h = (h * 0xC2B2AE35UL) & 0xFFFFFFFFUL;
-  h ^= h >> 16;
-  return h;
+  return ds_hash_murmur3_32(key, length, seed);
 }
 
 static unsigned long ib_hash(const ds_iblt_t *t, const void *key,
@@ -70,7 +21,7 @@ static size_t ib_cell(const ds_iblt_t *t, const void *key, unsigned int j) {
   size_t per = t->cells / t->config.hashes;
   unsigned long h =
       ib_hash(t, key, t->config.seed + 0x9E3779B9UL * (unsigned long)(j + 1));
-  return (size_t)j * per + (size_t)(h % (unsigned long)per);
+  return (size_t)j * per + (size_t)(h % per);
 }
 
 static unsigned long ib_check(const ds_iblt_t *t, const void *key) {
@@ -93,6 +44,9 @@ static void ib_xor(unsigned char *dst, const unsigned char *src, size_t n) {
 }
 
 void ds_iblt_config_init(ds_iblt_config_t *config) {
+  if (config == NULL) {
+    return;
+  }
   config->key_size = 0;
   config->value_size = 0;
   config->cells = 0;
@@ -103,85 +57,97 @@ void ds_iblt_config_init(ds_iblt_config_t *config) {
   config->context = NULL;
 }
 
-static size_t ib_cells_of(const ds_iblt_config_t *config) {
-  size_t k = config->hashes;
-  return (config->cells + k - 1) / k * k;
-}
+typedef struct ib_layout {
+  size_t cells;
+  size_t counts;
+  size_t hashes;
+  size_t keys;
+  size_t values;
+  size_t bytes;
+} ib_layout_t;
 
-size_t ds_iblt_buffer_size(const ds_iblt_config_t *config) {
-  size_t n = ib_cells_of(config);
-  return IB_ALIGN - 1 + ib_round(n * sizeof(long)) +
-         ib_round(n * sizeof(unsigned long)) + ib_round(n * config->key_size) +
-         n * config->value_size;
-}
-
-static ds_status_t ib_setup(ds_iblt_t *t, const ds_iblt_config_t *config,
-                            void *block) {
-  unsigned char *p = (unsigned char *)block;
-  size_t misalign = (size_t)p % IB_ALIGN;
-  size_t n;
-  if (misalign != 0) {
-    p += IB_ALIGN - misalign;
-  }
-  t->config = *config;
-  if (t->config.hash == NULL) {
-    t->config.hash = ib_murmur;
-  }
-  n = ib_cells_of(config);
-  t->cells = n;
-  t->counts = (long *)(void *)p;
-  p += ib_round(n * sizeof(long));
-  t->hash_sums = (unsigned long *)(void *)p;
-  p += ib_round(n * sizeof(unsigned long));
-  t->key_sums = p;
-  p += ib_round(n * config->key_size);
-  t->value_sums = p;
-  t->block = block;
-  ds_iblt_clear(t);
-  return DS_OK;
-}
-
-static ds_status_t ib_check_config(const ds_iblt_config_t *config) {
+/* The final key and value form a scratch entry for peeling. */
+static ds_status_t ib_layout(const ds_iblt_config_t *config, ib_layout_t *l) {
+  size_t end = 0;
+  size_t entries;
   if (config == NULL) {
     return DS_ERR_NULL;
   }
   if (config->key_size == 0 || config->cells == 0 || config->hashes < 2 ||
-      config->hashes > 8) {
+      config->hashes > IB_MAX_HASHES) {
     return DS_ERR_INVALID;
+  }
+  if (!ds_size_align(config->cells, config->hashes, &l->cells) ||
+      !ds_size_add(l->cells, 1, &entries) ||
+      !ds_layout_array(&end, l->cells, sizeof(long), &l->counts) ||
+      !ds_layout_array(&end, l->cells, sizeof(unsigned long), &l->hashes) ||
+      !ds_layout_array(&end, entries, config->key_size, &l->keys) ||
+      !ds_layout_array(&end, entries, config->value_size, &l->values) ||
+      !ds_size_add(end, DS_MAX_ALIGN - 1, &l->bytes)) {
+    return DS_ERR_OVERFLOW;
   }
   return DS_OK;
 }
 
+size_t ds_iblt_buffer_size(const ds_iblt_config_t *config) {
+  ib_layout_t layout;
+  return ib_layout(config, &layout) == DS_OK ? layout.bytes : 0;
+}
+
+static void ib_setup(ds_iblt_t *t, const ds_iblt_config_t *config,
+                     const ib_layout_t *l, void *block, bool fixed) {
+  unsigned char *p = (unsigned char *)block;
+  p += ds_ptr_padding(block, DS_MAX_ALIGN);
+  t->config = *config;
+  if (t->config.hash == NULL) {
+    t->config.hash = ib_murmur;
+  }
+  t->cells = l->cells;
+  t->counts = (long *)(void *)(p + l->counts);
+  t->hash_sums = (unsigned long *)(void *)(p + l->hashes);
+  t->key_sums = p + l->keys;
+  t->value_sums = config->value_size == 0 ? NULL : p + l->values;
+  t->block = block;
+  t->fixed = fixed;
+  ds_iblt_clear(t);
+}
+
 ds_status_t ds_iblt_init(ds_iblt_t *iblt, const ds_iblt_config_t *config) {
   void *block;
+  ib_layout_t layout;
   ds_status_t status;
   if (iblt == NULL) {
     return DS_ERR_NULL;
   }
-  status = ib_check_config(config);
+  status = ib_layout(config, &layout);
   if (status != DS_OK) {
     return status;
   }
-  block = ds_context_alloc(config->context, ds_iblt_buffer_size(config));
+  block = ds_context_alloc(config->context, layout.bytes);
   if (block == NULL) {
     return DS_ERR_ALLOC;
   }
-  iblt->fixed = false;
-  return ib_setup(iblt, config, block);
+  ib_setup(iblt, config, &layout, block, false);
+  return DS_OK;
 }
 
 ds_status_t ds_iblt_init_buffer(ds_iblt_t *iblt,
-                                const ds_iblt_config_t *config, void *buffer) {
+                                const ds_iblt_config_t *config, void *buffer,
+                                size_t buffer_bytes) {
+  ib_layout_t layout;
   ds_status_t status;
   if (iblt == NULL || buffer == NULL) {
     return DS_ERR_NULL;
   }
-  status = ib_check_config(config);
+  status = ib_layout(config, &layout);
   if (status != DS_OK) {
     return status;
   }
-  iblt->fixed = true;
-  return ib_setup(iblt, config, buffer);
+  if (buffer_bytes < layout.bytes) {
+    return DS_ERR_RANGE;
+  }
+  ib_setup(iblt, config, &layout, buffer, true);
+  return DS_OK;
 }
 
 void ds_iblt_destroy(ds_iblt_t *iblt) {
@@ -195,8 +161,12 @@ void ds_iblt_destroy(ds_iblt_t *iblt) {
 }
 
 void ds_iblt_clear(ds_iblt_t *iblt) {
-  size_t n = iblt->cells;
+  size_t n;
   size_t i;
+  if (iblt == NULL || iblt->cells == 0) {
+    return;
+  }
+  n = iblt->cells;
   for (i = 0; i < n; i++) {
     iblt->counts[i] = 0;
     iblt->hash_sums[i] = 0;
@@ -207,14 +177,32 @@ void ds_iblt_clear(ds_iblt_t *iblt) {
   }
 }
 
-static void ib_apply(ds_iblt_t *t, const void *key, const void *value,
-                     long delta) {
-  unsigned long check = ib_check(t, key);
+static ds_status_t ib_apply(ds_iblt_t *t, const void *key, const void *value,
+                            long delta) {
+  size_t cells[IB_MAX_HASHES];
+  long counts[IB_MAX_HASHES];
+  unsigned long check;
   unsigned int j;
   size_t c;
+  if (t == NULL || key == NULL ||
+      (t->config.value_size != 0 && value == NULL)) {
+    return DS_ERR_NULL;
+  }
+  if (t->cells == 0) {
+    return DS_ERR_STATE;
+  }
+  /* Each hash picks a distinct partition. Check every count before
+   * publishing any change and compute each hash only once. */
   for (j = 0; j < t->config.hashes; j++) {
-    c = ib_cell(t, key, j);
-    t->counts[c] += delta;
+    cells[j] = ib_cell(t, key, j);
+    if (!ds_long_add(t->counts[cells[j]], delta, &counts[j])) {
+      return DS_ERR_OVERFLOW;
+    }
+  }
+  check = ib_check(t, key);
+  for (j = 0; j < t->config.hashes; j++) {
+    c = cells[j];
+    t->counts[c] = counts[j];
     t->hash_sums[c] ^= check;
     ib_xor(ib_ksum(t, c), (const unsigned char *)key, t->config.key_size);
     if (t->config.value_size > 0) {
@@ -222,19 +210,24 @@ static void ib_apply(ds_iblt_t *t, const void *key, const void *value,
              t->config.value_size);
     }
   }
+  return DS_OK;
 }
 
-void ds_iblt_insert(ds_iblt_t *iblt, const void *key, const void *value) {
-  ib_apply(iblt, key, value, 1);
+ds_status_t ds_iblt_insert(ds_iblt_t *iblt, const void *key,
+                           const void *value) {
+  return ib_apply(iblt, key, value, 1);
 }
 
-void ds_iblt_erase(ds_iblt_t *iblt, const void *key, const void *value) {
-  ib_apply(iblt, key, value, -1);
+ds_status_t ds_iblt_erase(ds_iblt_t *iblt, const void *key,
+                          const void *value) {
+  return ib_apply(iblt, key, value, -1);
 }
 
 static bool ib_pure(const ds_iblt_t *t, size_t c) {
+  size_t per = t->cells / t->config.hashes;
   return (t->counts[c] == 1 || t->counts[c] == -1) &&
-         t->hash_sums[c] == ib_check(t, ib_ksum(t, c));
+         t->hash_sums[c] == ib_check(t, ib_ksum(t, c)) &&
+         ib_cell(t, ib_ksum(t, c), (unsigned int)(c / per)) == c;
 }
 
 static bool ib_cell_empty(const ds_iblt_t *t, size_t c) {
@@ -247,6 +240,11 @@ static bool ib_cell_empty(const ds_iblt_t *t, size_t c) {
       return false;
     }
   }
+  for (i = 0; i < t->config.value_size; i++) {
+    if (ib_vsum(t, c)[i] != 0) {
+      return false;
+    }
+  }
   return true;
 }
 
@@ -254,6 +252,12 @@ ds_status_t ds_iblt_get(const ds_iblt_t *iblt, const void *key,
                         void *out_value) {
   unsigned int j;
   size_t c;
+  if (iblt == NULL || key == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (iblt->cells == 0) {
+    return DS_ERR_STATE;
+  }
   for (j = 0; j < iblt->config.hashes; j++) {
     c = ib_cell(iblt, key, j);
     if (ib_cell_empty(iblt, c)) {
@@ -275,12 +279,27 @@ ds_status_t ds_iblt_get(const ds_iblt_t *iblt, const void *key,
 
 ds_status_t ds_iblt_subtract(ds_iblt_t *iblt, const ds_iblt_t *other) {
   size_t i;
+  long difference;
+  if (iblt == NULL || other == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (iblt->cells == 0 || other->cells == 0) {
+    return DS_ERR_STATE;
+  }
   if (iblt->cells != other->cells ||
+      iblt->config.hash != other->config.hash ||
+      (iblt->config.hash != ib_murmur &&
+       iblt->config.user != other->config.user) ||
       iblt->config.hashes != other->config.hashes ||
       iblt->config.key_size != other->config.key_size ||
       iblt->config.value_size != other->config.value_size ||
       iblt->config.seed != other->config.seed) {
     return DS_ERR_INVALID;
+  }
+  for (i = 0; i < iblt->cells; i++) {
+    if (!ds_long_sub(iblt->counts[i], other->counts[i], &difference)) {
+      return DS_ERR_OVERFLOW;
+    }
   }
   for (i = 0; i < iblt->cells; i++) {
     iblt->counts[i] -= other->counts[i];
@@ -296,6 +315,9 @@ ds_status_t ds_iblt_subtract(ds_iblt_t *iblt, const ds_iblt_t *other) {
 
 bool ds_iblt_is_empty(const ds_iblt_t *iblt) {
   size_t i;
+  if (iblt == NULL || iblt->cells == 0) {
+    return false;
+  }
   for (i = 0; i < iblt->cells; i++) {
     if (!ib_cell_empty(iblt, i)) {
       return false;
@@ -310,22 +332,17 @@ ds_status_t ds_iblt_peel(ds_iblt_t *iblt, ds_iblt_visit_func_t visit,
   bool progress = true;
   int sign;
   ds_status_t status;
-  unsigned char kbuf[64];
-  unsigned char vbuf[64];
-  unsigned char *key = kbuf;
-  unsigned char *value = vbuf;
-  ds_context_t *ctx = iblt->config.context;
-  if (iblt->config.key_size > sizeof kbuf) {
-    key = (unsigned char *)ds_context_alloc(ctx, iblt->config.key_size);
+  unsigned char *key;
+  unsigned char *value;
+  size_t peeled = 0;
+  if (iblt == NULL) {
+    return DS_ERR_NULL;
   }
-  if (iblt->config.value_size > sizeof vbuf) {
-    value = (unsigned char *)ds_context_alloc(ctx, iblt->config.value_size);
+  if (iblt->cells == 0) {
+    return DS_ERR_STATE;
   }
-  if (key == NULL || value == NULL) {
-    status = DS_ERR_ALLOC;
-    goto out;
-  }
-  status = DS_OK;
+  key = ib_ksum(iblt, iblt->cells);
+  value = iblt->config.value_size == 0 ? NULL : ib_vsum(iblt, iblt->cells);
   while (progress) {
     progress = false;
     for (i = 0; i < iblt->cells; i++) {
@@ -337,31 +354,39 @@ ds_status_t ds_iblt_peel(ds_iblt_t *iblt, ds_iblt_visit_func_t visit,
       if (iblt->config.value_size > 0) {
         memcpy(value, ib_vsum(iblt, i), iblt->config.value_size);
       }
-      ib_apply(iblt, key, value, -sign);
+      /* A genuine peel retires at least one cell. A bad check hash can
+       * manufacture false singletons. Bound work even in that case. */
+      if (peeled == iblt->cells) {
+        return DS_ERR_STATE;
+      }
+      status = ib_apply(iblt, key, value, -sign);
+      if (status != DS_OK) {
+        return status;
+      }
+      peeled++;
       progress = true;
       if (visit != NULL) {
         status = visit(key, value, sign, user);
         if (status != DS_OK) {
-          goto out;
+          return status;
         }
       }
     }
   }
-  status = ds_iblt_is_empty(iblt) ? DS_OK : DS_ERR_STATE;
-out:
-  if (key != kbuf && key != NULL) {
-    ds_context_free(ctx, key);
-  }
-  if (value != vbuf && value != NULL) {
-    ds_context_free(ctx, value);
-  }
-  return status;
+  return ds_iblt_is_empty(iblt) ? DS_OK : DS_ERR_STATE;
 }
 
 ds_status_t ds_iblt_list(const ds_iblt_t *iblt, ds_iblt_visit_func_t visit,
                          void *user) {
   ds_iblt_t copy;
-  ds_status_t status = ds_iblt_init(&copy, &iblt->config);
+  ds_status_t status;
+  if (iblt == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (iblt->cells == 0) {
+    return DS_ERR_STATE;
+  }
+  status = ds_iblt_init(&copy, &iblt->config);
   if (status != DS_OK) {
     return status;
   }

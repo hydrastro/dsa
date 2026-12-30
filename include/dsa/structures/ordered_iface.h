@@ -33,7 +33,7 @@
 
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -103,6 +103,12 @@ const ds_ordered_ops_t *ds_ordered_fusion_ops(void);
  * O(log n), for_each walks the leaves in O(n) */
 const ds_ordered_ops_t *ds_ordered_ab_ops(void);
 
+/* All callbacks except for_each are required. NULL selects the default.
+ * Unexpected positive statuses become DS_ERR_CALLBACK. Insert may also
+ * return DS_EXISTS. Remove, floor, ceiling and select may return DS_NOT_FOUND.
+ * A visitor's own stop status passes through unchanged. */
+ds_status_t ds_ordered_check_ops(const ds_ordered_ops_t *ops);
+
 /* ops NULL selects ds_ordered_treap_ops() */
 ds_status_t ds_ordered_init(ds_ordered_t *s, const ds_ordered_ops_t *ops,
                             size_t value_size, ds_context_t *context);
@@ -123,6 +129,7 @@ bool ds_ordered_compatible(const ds_ordered_t *a, const ds_ordered_t *b);
 /* upper must be initialised with the same ops, compatible and empty */
 ds_status_t ds_ordered_split(ds_ordered_t *s, unsigned long key,
                              ds_ordered_t *upper);
+/* Every key in upper must be greater than every key in s. */
 ds_status_t ds_ordered_join(ds_ordered_t *s, ds_ordered_t *upper);
 bool ds_ordered_next(const ds_ordered_t *s, size_t *cursor, unsigned long *key,
                      void **value);

@@ -54,9 +54,36 @@ bool ds_size_is_pow2(size_t align) {
   return align != 0 && (align & (align - 1)) == 0;
 }
 
-/* The integer value of an address (C89 has no uintptr_t; size_t holds
- * addresses on every supported platform). */
-static size_t ck_addr(const void *p) { return (size_t)p; }
+/* C89 has no uintptr_t. Keep the full address until the difference or
+ * remainder fits in size_t. Relational pointer comparisons and pointer
+ * subtraction are unsuitable for checking an arbitrary caller pointer. */
+#ifndef DS_ADDRESS_TYPE
+#if defined(__UINTPTR_TYPE__) && \
+    (!defined(__SIZEOF_SIZE_T__) || !defined(__SIZEOF_POINTER__) || \
+     __SIZEOF_SIZE_T__ != __SIZEOF_POINTER__)
+#define DS_ADDRESS_TYPE __UINTPTR_TYPE__
+#else
+#define DS_ADDRESS_TYPE size_t
+#endif
+#endif
+typedef DS_ADDRESS_TYPE ck_address_t;
+
+static ck_address_t ck_addr(const void *p) { return (ck_address_t)p; }
+
+bool ds_ptr_offset(const void *base, size_t bytes, const void *p, size_t *out) {
+  ck_address_t start;
+  ck_address_t address;
+  if (base == NULL || p == NULL || out == NULL) {
+    return false;
+  }
+  start = ck_addr(base);
+  address = ck_addr(p);
+  if (address < start || address - start >= bytes) {
+    return false;
+  }
+  *out = (size_t)(address - start);
+  return true;
+}
 
 bool ds_ptr_aligned(const void *p, size_t align) {
   return align != 0 && ck_addr(p) % align == 0;
@@ -67,6 +94,6 @@ size_t ds_ptr_padding(const void *p, size_t align) {
   if (align == 0) {
     return 0;
   }
-  r = ck_addr(p) % align;
+  r = (size_t)(ck_addr(p) % align);
   return r == 0 ? 0 : align - r;
 }

@@ -3,7 +3,7 @@
 #include <dsa/core/checked.h>
 #include <float.h>
 #include <math.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <string.h>
 
 static ds_status_t hm_check(const ds_hmm_t *h, const size_t *obs, size_t t) {

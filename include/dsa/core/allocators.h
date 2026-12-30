@@ -13,7 +13,8 @@ extern "C" {
  * Alignment: arenas and pools align the actual addresses they return
  * (not just offsets into a buffer of unknown alignment) to `alignment`,
  * DS_MAX_ALIGN by default (enough for any C89 object); a power of two can
- * be chosen with ds_arena_set_alignment / ds_pool_init_aligned.
+ * be chosen with ds_arena_set_alignment / ds_pool_init_aligned. Use a
+ * smaller alignment only for types known to fit that alignment.
  *
  * Pools on caller buffers: blocks are laid out at an aligned stride (the
  * block size rounded up to the alignment, and at least a pointer), from
@@ -84,7 +85,8 @@ ds_status_t ds_pool_init_buffer(ds_pool_t *pool, void *buffer,
 ds_status_t ds_pool_storage_size(size_t block_size, size_t block_count,
                                  size_t alignment, size_t *out_bytes);
 /* direct forms: the buffer is block_size * block_count bytes; blocks that
- * do not fit at the aligned stride are dropped (see ds_pool_available) */
+ * do not fit at the aligned stride are dropped (see ds_pool_available).
+ * The void initializer leaves the pool empty if sizing overflows. */
 void ds_pool_init(ds_pool_t *pool, void *buffer, size_t block_size,
                   size_t block_count);
 ds_status_t ds_pool_init_aligned(ds_pool_t *pool, void *buffer,

@@ -1,3 +1,4 @@
+#include "core/callback.h"
 #include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/stage.h>
@@ -209,7 +210,7 @@ static ds_status_t oa_split(void *s, unsigned long key, void *upper) {
   oa_t *a = (oa_t *)s, *u = (oa_t *)upper;
   size_t pos = oa_lower(a, key), moved = a->count - pos;
   ds_status_t st;
-  if (u->count != 0 || !oa_compatible(a, u)) {
+  if (s == upper || u->count != 0 || !oa_compatible(a, u)) {
     return DS_ERR_INVALID;
   }
   st = oa_reserve(u, moved);
@@ -231,7 +232,9 @@ static ds_status_t oa_split(void *s, unsigned long key, void *upper) {
 static ds_status_t oa_join(void *s, void *upper) {
   oa_t *a = (oa_t *)s, *u = (oa_t *)upper;
   ds_status_t st;
-  if (!oa_compatible(a, u)) {
+  if (a == u || !oa_compatible(a, u) ||
+      (a->count != 0 && u->count != 0 &&
+       a->keys[a->count - 1] >= u->keys[0])) {
     return DS_ERR_INVALID;
   }
   if (u->count > (size_t)-1 - a->count) {
@@ -560,7 +563,7 @@ static bool ot_compatible(const void *s, const void *other) {
 static ds_status_t ot_split(void *s, unsigned long key, void *upper) {
   ot_t *t = (ot_t *)s, *u = (ot_t *)upper;
   ot_node_t *l, *r;
-  if (u->root != NULL || !ot_compatible(t, u)) {
+  if (s == upper || u->root != NULL || !ot_compatible(t, u)) {
     return DS_ERR_INVALID;
   }
   ot_split_lt(t->root, key, &l, &r);
@@ -571,8 +574,13 @@ static ds_status_t ot_split(void *s, unsigned long key, void *upper) {
 
 static ds_status_t ot_join(void *s, void *upper) {
   ot_t *t = (ot_t *)s, *u = (ot_t *)upper;
-  if (!ot_compatible(t, u)) {
+  if (t == u || !ot_compatible(t, u) ||
+      (t->root != NULL && u->root != NULL &&
+       ot_select_node(t, ot_sz(t->root) - 1)->key >= ot_select_node(u, 0)->key)) {
     return DS_ERR_INVALID;
+  }
+  if (ot_sz(u->root) > (size_t)-1 - ot_sz(t->root)) {
+    return DS_ERR_OVERFLOW;
   }
   t->root = ot_merge(t->root, u->root);
   u->root = NULL;
@@ -696,13 +704,18 @@ static int of_dump_visit(unsigned long key, void *value, void *user) {
 /* every entry of a and then b, in order, into arrays */
 static ds_status_t of_dump2(const ds_fusion_tree_t *a,
                             const ds_fusion_tree_t *b, of_dump_t *d) {
-  size_t n = ds_fusion_size(a) + (b != NULL ? ds_fusion_size(b) : 0);
+  size_t n;
+  size_t bytes;
+  size_t keys;
+  if (!ds_size_add(ds_fusion_size(a), b != NULL ? ds_fusion_size(b) : 0, &n) ||
+      !ds_size_mul_add(n, a->value_size, 1, &bytes) ||
+      !ds_size_mul_add(n, sizeof(unsigned long), sizeof(unsigned long), &keys)) {
+    return DS_ERR_OVERFLOW;
+  }
   d->value_size = a->value_size;
   d->n = 0;
-  d->keys = (unsigned long *)ds_context_alloc_array_extra(
-      a->context, n, 1, sizeof(unsigned long));
-  d->values =
-      (unsigned char *)ds_context_alloc(a->context, n * a->value_size + 1);
+  d->keys = (unsigned long *)ds_context_alloc(a->context, keys);
+  d->values = (unsigned char *)ds_context_alloc(a->context, bytes);
   if (d->keys == NULL || d->values == NULL) {
     ds_context_free(a->context, d->keys);
     ds_context_free(a->context, d->values);
@@ -723,7 +736,7 @@ static ds_status_t of_split(void *s, unsigned long key, void *upper) {
   of_dump_t d;
   size_t cut;
   ds_status_t st;
-  if (ds_fusion_size(u) != 0 || !of_compatible(a, u)) {
+  if (s == upper || ds_fusion_size(u) != 0 || !of_compatible(a, u)) {
     return DS_ERR_INVALID;
   }
   st = of_dump2(a, NULL, &d);
@@ -760,7 +773,7 @@ static ds_status_t of_join(void *s, void *upper) {
   unsigned long umin = 0;
   of_dump_t d;
   ds_status_t st;
-  if (!of_compatible(a, u)) {
+  if (a == u || !of_compatible(a, u)) {
     return DS_ERR_INVALID;
   }
   if (ds_fusion_size(u) == 0) {
@@ -884,6 +897,7 @@ const ds_ordered_ops_t *ds_ordered_fusion_ops(void) {
 typedef struct oab {
   ds_ab_tree_t t;
   size_t value_size;
+  size_t value_offset;
   unsigned char *item; /* scratch: one item */
 } oab_t;
 
@@ -899,22 +913,23 @@ static int oab_compare(const void *a, const void *b, void *user) {
 static ds_status_t oab_init(void *s, size_t value_size, ds_context_t *ctx) {
   oab_t *o = (oab_t *)s;
   ds_status_t st;
-  if (value_size > (size_t)-1 - sizeof(unsigned long)) {
+  size_t stride;
+  if (!ds_size_align(sizeof(unsigned long), DS_MAX_ALIGN, &o->value_offset) ||
+      !ds_size_add(o->value_offset, value_size, &stride) ||
+      !ds_size_align(stride, DS_MAX_ALIGN, &stride)) {
     return DS_ERR_OVERFLOW;
   }
   o->value_size = value_size;
-  o->item = (unsigned char *)ds_context_alloc(ctx, sizeof(unsigned long) +
-                                                       value_size);
+  st = ds_ab_init(&o->t, OAB_A, OAB_B, stride, oab_compare, NULL, ctx);
+  if (st != DS_OK) {
+    return st;
+  }
+  o->item = (unsigned char *)ds_context_calloc(ctx, 1, stride);
   if (o->item == NULL) {
+    ds_ab_destroy(&o->t);
     return DS_ERR_ALLOC;
   }
-  st = ds_ab_init(&o->t, OAB_A, OAB_B, sizeof(unsigned long) + value_size,
-                  oab_compare, NULL, ctx);
-  if (st != DS_OK) {
-    ds_context_free(ctx, o->item);
-    o->item = NULL;
-  }
-  return st;
+  return DS_OK;
 }
 
 static void oab_destroy(void *s) {
@@ -930,9 +945,9 @@ static ds_status_t oab_insert(void *s, unsigned long key, const void *value) {
   memcpy(o->item, &key, sizeof(key));
   if (o->value_size > 0) {
     if (value != NULL) {
-      memcpy(o->item + sizeof(key), value, o->value_size);
+      memcpy(o->item + o->value_offset, value, o->value_size);
     } else {
-      memset(o->item + sizeof(key), 0, o->value_size);
+      memset(o->item + o->value_offset, 0, o->value_size);
     }
   }
   return ds_ab_put(&o->t, o->item);
@@ -942,7 +957,7 @@ static ds_status_t oab_remove(void *s, unsigned long key, void *out_value) {
   oab_t *o = (oab_t *)s;
   ds_status_t st = ds_ab_remove(&o->t, &key, o->item);
   if (st == DS_OK && out_value != NULL && o->value_size > 0) {
-    memcpy(out_value, o->item + sizeof(key), o->value_size);
+    memcpy(out_value, o->item + o->value_offset, o->value_size);
   }
   return st;
 }
@@ -952,7 +967,7 @@ static void *oab_value(const oab_t *o, unsigned char *item) {
   if (item == NULL) {
     return NULL;
   }
-  return o->value_size > 0 ? item + sizeof(unsigned long) : item;
+  return o->value_size > 0 ? item + o->value_offset : item;
 }
 
 static void *oab_find(const void *s, unsigned long key) {
@@ -1071,6 +1086,20 @@ const ds_ordered_ops_t *ds_ordered_ab_ops(void) { return &ordered_ab_ops; }
 
 /* ---- wrapper ---- */
 
+ds_status_t ds_ordered_check_ops(const ds_ordered_ops_t *ops) {
+  if (ops == NULL) {
+    return DS_OK; /* default backend */
+  }
+  if (ops->init == NULL || ops->destroy == NULL || ops->insert == NULL ||
+      ops->remove == NULL || ops->find == NULL || ops->floor == NULL ||
+      ops->ceiling == NULL || ops->size == NULL || ops->select == NULL ||
+      ops->split == NULL || ops->join == NULL || ops->next == NULL ||
+      ops->compatible == NULL) {
+    return DS_ERR_INVALID;
+  }
+  return DS_OK;
+}
+
 ds_status_t ds_ordered_init(ds_ordered_t *s, const ds_ordered_ops_t *ops,
                             size_t value_size, ds_context_t *context) {
   ds_status_t st;
@@ -1081,11 +1110,17 @@ ds_status_t ds_ordered_init(ds_ordered_t *s, const ds_ordered_ops_t *ops,
     ops = ds_ordered_treap_ops();
   }
   s->ops = NULL;
-  s->impl = ds_context_alloc(context, ops->instance_size);
+  s->impl = NULL;
+  st = ds_ordered_check_ops(ops);
+  if (st != DS_OK) {
+    return st;
+  }
+  s->impl = ds_context_alloc(context, ops->instance_size != 0
+                                         ? ops->instance_size : 1);
   if (s->impl == NULL) {
     return DS_ERR_ALLOC;
   }
-  st = ops->init(s->impl, value_size, context);
+  st = ds_callback_status(ops->init(s->impl, value_size, context));
   if (st != DS_OK) {
     ds_context_free(context, s->impl);
     s->impl = NULL;
@@ -1108,18 +1143,22 @@ void ds_ordered_destroy(ds_ordered_t *s) {
 
 ds_status_t ds_ordered_insert(ds_ordered_t *s, unsigned long key,
                               const void *value) {
+  ds_status_t st;
   if (s == NULL || s->ops == NULL) {
     return DS_ERR_NULL;
   }
-  return s->ops->insert(s->impl, key, value);
+  st = s->ops->insert(s->impl, key, value);
+  return st == DS_EXISTS ? st : ds_callback_status(st);
 }
 
 ds_status_t ds_ordered_remove(ds_ordered_t *s, unsigned long key,
                               void *out_value) {
+  ds_status_t st;
   if (s == NULL || s->ops == NULL) {
     return DS_ERR_NULL;
   }
-  return s->ops->remove(s->impl, key, out_value);
+  st = s->ops->remove(s->impl, key, out_value);
+  return st == DS_NOT_FOUND ? st : ds_callback_status(st);
 }
 
 void *ds_ordered_find(const ds_ordered_t *s, unsigned long key) {
@@ -1131,18 +1170,22 @@ void *ds_ordered_find(const ds_ordered_t *s, unsigned long key) {
 
 ds_status_t ds_ordered_floor(const ds_ordered_t *s, unsigned long x,
                              unsigned long *out) {
+  ds_status_t st;
   if (s == NULL || s->ops == NULL || out == NULL) {
     return DS_ERR_NULL;
   }
-  return s->ops->floor(s->impl, x, out);
+  st = s->ops->floor(s->impl, x, out);
+  return st == DS_NOT_FOUND ? st : ds_callback_status(st);
 }
 
 ds_status_t ds_ordered_ceiling(const ds_ordered_t *s, unsigned long x,
                                unsigned long *out) {
+  ds_status_t st;
   if (s == NULL || s->ops == NULL || out == NULL) {
     return DS_ERR_NULL;
   }
-  return s->ops->ceiling(s->impl, x, out);
+  st = s->ops->ceiling(s->impl, x, out);
+  return st == DS_NOT_FOUND ? st : ds_callback_status(st);
 }
 
 size_t ds_ordered_size(const ds_ordered_t *s) {
@@ -1154,10 +1197,12 @@ size_t ds_ordered_size(const ds_ordered_t *s) {
 
 ds_status_t ds_ordered_select(const ds_ordered_t *s, size_t k,
                               unsigned long *out) {
+  ds_status_t st;
   if (s == NULL || s->ops == NULL || out == NULL) {
     return DS_ERR_NULL;
   }
-  return s->ops->select(s->impl, k, out);
+  st = s->ops->select(s->impl, k, out);
+  return st == DS_NOT_FOUND ? st : ds_callback_status(st);
 }
 
 bool ds_ordered_compatible(const ds_ordered_t *a, const ds_ordered_t *b) {
@@ -1175,7 +1220,7 @@ ds_status_t ds_ordered_split(ds_ordered_t *s, unsigned long key,
   if (!ds_ordered_compatible(s, upper) || s == upper) {
     return DS_ERR_INVALID;
   }
-  return s->ops->split(s->impl, key, upper->impl);
+  return ds_callback_status(s->ops->split(s->impl, key, upper->impl));
 }
 
 ds_status_t ds_ordered_join(ds_ordered_t *s, ds_ordered_t *upper) {
@@ -1185,7 +1230,7 @@ ds_status_t ds_ordered_join(ds_ordered_t *s, ds_ordered_t *upper) {
   if (!ds_ordered_compatible(s, upper) || s == upper) {
     return DS_ERR_INVALID;
   }
-  return s->ops->join(s->impl, upper->impl);
+  return ds_callback_status(s->ops->join(s->impl, upper->impl));
 }
 
 bool ds_ordered_next(const ds_ordered_t *s, size_t *cursor, unsigned long *key,

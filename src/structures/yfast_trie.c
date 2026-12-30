@@ -1,3 +1,4 @@
+#include "core/callback.h"
 #include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/structures/yfast_trie.h>
@@ -43,11 +44,12 @@ static ds_status_t yf_new_bucket(ds_yfast_t *t, size_t *out) {
   size_t id;
   void *b;
   ds_status_t st;
-  b = ds_context_alloc(t->context, t->bucket_ops->instance_size);
+  size_t bytes = t->bucket_ops->instance_size;
+  b = ds_context_alloc(t->context, bytes != 0 ? bytes : 1);
   if (b == NULL) {
     return DS_ERR_ALLOC;
   }
-  st = t->bucket_ops->init(b, t->value_size, t->context);
+  st = ds_callback_status(t->bucket_ops->init(b, t->value_size, t->context));
   if (st != DS_OK) {
     ds_context_free(t->context, b);
     return st;
@@ -87,9 +89,8 @@ ds_status_t ds_yfast_init_buckets(ds_yfast_t *t, unsigned bits,
   }
   DS_RESET_OBJECT(ds_yfast_t, *t);
   if (bits == 0 || bits > YF_MAXBITS ||
-      (bucket_ops != NULL &&
-       (bucket_ops->split == NULL || bucket_ops->join == NULL))) {
-    return DS_ERR_INVALID; /* rebalancing needs split and join */
+      ds_ordered_check_ops(bucket_ops) != DS_OK) {
+    return DS_ERR_INVALID;
   }
   st = ds_xfast_init(&t->reps, bits, sizeof(size_t), ops, context);
   if (st != DS_OK) {
@@ -168,9 +169,14 @@ static ds_status_t yf_split(ds_yfast_t *t, size_t id) {
   size_t nid;
   unsigned long mid;
   ds_status_t st;
-  if (ops->select(t->buckets[id], ops->size(t->buckets[id]) / 2, &mid) !=
-      DS_OK) {
-    return DS_ERR_INTERNAL;
+  st = ops->select(t->buckets[id], ops->size(t->buckets[id]) / 2, &mid);
+  if (st != DS_OK) {
+    return ds_callback_status(st);
+  }
+  /* A bogus selection must never replace a live representative. */
+  if (!yf_in_range(t, mid) || ds_xfast_find(&t->reps, mid) != NULL ||
+      ops->find(t->buckets[id], mid) == NULL) {
+    return DS_ERR_CALLBACK;
   }
   st = yf_new_bucket(t, &nid);
   if (st != DS_OK) {
@@ -181,7 +187,7 @@ static ds_status_t yf_split(ds_yfast_t *t, size_t id) {
     yf_free_bucket(t, nid);
     return st;
   }
-  st = ops->split(t->buckets[id], mid, t->buckets[nid]);
+  st = ds_callback_status(ops->split(t->buckets[id], mid, t->buckets[nid]));
   if (st != DS_OK) {
     (void)ds_xfast_remove(&t->reps, mid, NULL);
     yf_free_bucket(t, nid);
@@ -203,6 +209,9 @@ ds_status_t ds_yfast_insert(ds_yfast_t *t, unsigned long key,
     return DS_ERR_RANGE;
   }
   ops = t->bucket_ops;
+  if (t->count == (size_t)-1 && ds_yfast_find(t, key) == NULL) {
+    return DS_ERR_OVERFLOW;
+  }
   if (ds_xfast_size(&t->reps) == 0) {
     unsigned long zero = 0;
     st = yf_new_bucket(t, &id);
@@ -219,7 +228,7 @@ ds_status_t ds_yfast_insert(ds_yfast_t *t, unsigned long key,
   b = yf_bucket_of(t, key, &rep, &id);
   st = ops->insert(b, key, value);
   if (st != DS_OK) {
-    return st;
+    return st == DS_EXISTS ? st : ds_callback_status(st);
   }
   t->count++;
   if (ops->size(b) > 2 * t->target) {
@@ -245,7 +254,7 @@ ds_status_t ds_yfast_remove(ds_yfast_t *t, unsigned long key,
   b = yf_bucket_of(t, key, &rep, &id);
   st = ops->remove(b, key, t->value_size > 0 ? out_value : NULL);
   if (st != DS_OK) {
-    return st;
+    return st == DS_NOT_FOUND ? st : ds_callback_status(st);
   }
   t->count--;
   if (ops->size(b) < t->target / 2 && ds_xfast_size(&t->reps) > 1) {
@@ -298,8 +307,9 @@ ds_status_t ds_yfast_floor(const ds_yfast_t *t, unsigned long x,
   }
   b = yf_bucket_of(t, x, &rep, &id);
   for (;;) {
-    if (t->bucket_ops->floor(b, x, out) == DS_OK) {
-      return DS_OK;
+    ds_status_t st = t->bucket_ops->floor(b, x, out);
+    if (st != DS_NOT_FOUND) {
+      return ds_callback_status(st);
     }
     /* nothing <= x here: the previous bucket's maximum */
     if (ds_xfast_predecessor(&t->reps, rep, &rep) != DS_OK) {
@@ -323,8 +333,9 @@ ds_status_t ds_yfast_ceiling(const ds_yfast_t *t, unsigned long x,
   }
   b = yf_bucket_of(t, x, &rep, &id);
   for (;;) {
-    if (t->bucket_ops->ceiling(b, x, out) == DS_OK) {
-      return DS_OK;
+    ds_status_t st = t->bucket_ops->ceiling(b, x, out);
+    if (st != DS_NOT_FOUND) {
+      return ds_callback_status(st);
     }
     if (ds_xfast_successor(&t->reps, rep, &rep) != DS_OK) {
       return DS_NOT_FOUND;

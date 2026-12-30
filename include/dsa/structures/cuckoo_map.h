@@ -33,7 +33,7 @@
 #include <dsa/core/common.h>
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
-#include <stdbool.h>
+#include <dsa/core/boolean.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -76,6 +76,9 @@ typedef struct ds_cuckoo_map {
 } ds_cuckoo_map_t;
 
 void ds_cuckoo_map_config_init(ds_cuckoo_map_config_t *config);
+/* Required bytes including initial padding and fixed-map staging space.
+ * Returns zero for invalid dimensions or overflow. init_buffer requires
+ * at least this many bytes and returns DS_ERR_RANGE for short storage. */
 size_t ds_cuckoo_map_buffer_size(const ds_cuckoo_map_config_t *config,
                                  size_t bucket_count);
 ds_status_t ds_cuckoo_map_init(ds_cuckoo_map_t *map,
@@ -83,7 +86,8 @@ ds_status_t ds_cuckoo_map_init(ds_cuckoo_map_t *map,
                                size_t initial_capacity);
 ds_status_t ds_cuckoo_map_init_buffer(ds_cuckoo_map_t *map,
                                       const ds_cuckoo_map_config_t *config,
-                                      void *buffer, size_t bucket_count);
+                                      void *buffer, size_t buffer_bytes,
+                                      size_t bucket_count);
 void ds_cuckoo_map_destroy(ds_cuckoo_map_t *map);
 
 ds_status_t ds_cuckoo_map_put(ds_cuckoo_map_t *map, const void *key,
