@@ -190,7 +190,6 @@
 #include <dsa/structures/turing_machine.h>
 #include <dsa/structures/two_choice_map.h>
 #include <dsa/structures/ub_tree.h>
-#include <dsa/structures/unicode_runtime.h>
 #include <dsa/structures/veb_tree.h>
 #include <dsa/structures/vec.h>
 #include <dsa/structures/wal_store.h>

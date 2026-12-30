@@ -51,6 +51,9 @@ ds_status_t ds_circular_buffer_create_context(size_t capacity, bool overwrite,
   if (capacity > (size_t)-1 / sizeof(ds_circular_buffer_node_t *)) {
     return DS_ERR_OVERFLOW;
   }
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = circular_buffer_create_internal(
       capacity, overwrite, context != NULL ? context : ds_default_context());
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
@@ -68,28 +71,17 @@ bool ds_circular_buffer_is_full(ds_circular_buffer_t *buffer) {
   return result;
 }
 
-bool ds_circular_buffer_push(ds_circular_buffer_t *buffer,
-                             ds_circular_buffer_node_t *node) {
-  if (node == buffer->nil) {
-    return false;
-  }
-  if (buffer->size == buffer->capacity) {
-    if (!buffer->overwrite) {
-      return false;
-    }
-    buffer->head = (buffer->head + 1) % buffer->capacity;
-    buffer->size -= 1;
-  }
+/* Capacity and node validity are established by push or by a fresh copy. */
+static void circular_store(ds_circular_buffer_t *buffer,
+                           ds_circular_buffer_node_t *node) {
   buffer->data[buffer->tail] = node;
   buffer->tail = (buffer->tail + 1) % buffer->capacity;
-  buffer->size += 1;
-  return true;
+  ++buffer->size;
 }
 
-ds_status_t
-ds_circular_buffer_push_ex(ds_circular_buffer_t *buffer,
-                           ds_circular_buffer_node_t *node,
-                           ds_circular_buffer_node_t **out_evicted) {
+ds_status_t ds_circular_buffer_push(ds_circular_buffer_t *buffer,
+                                    ds_circular_buffer_node_t *node,
+                                    ds_circular_buffer_node_t **out_evicted) {
   ds_circular_buffer_node_t *evicted = NULL;
   if (buffer == NULL || node == NULL) {
     return DS_ERR_NULL;
@@ -102,8 +94,10 @@ ds_circular_buffer_push_ex(ds_circular_buffer_t *buffer,
       return DS_ERR_OVERFLOW;
     }
     evicted = buffer->data[buffer->head];
+    buffer->head = (buffer->head + 1) % buffer->capacity;
+    --buffer->size;
   }
-  (void)ds_circular_buffer_push(buffer, node);
+  circular_store(buffer, node);
   if (out_evicted != NULL) {
     *out_evicted = evicted;
   }
@@ -232,29 +226,12 @@ static bool circular_buffer_clone_nodes(
     if (node == NULL) {
       return false;
     }
-    (void)ds_circular_buffer_push(copy, node);
+    circular_store(copy, node);
   }
   return true;
 }
 
-ds_circular_buffer_t *ds_circular_buffer_clone(
-    ds_circular_buffer_t *buffer,
-    ds_circular_buffer_node_t *(*clone_node)(ds_circular_buffer_node_t *)) {
-  ds_circular_buffer_t *copy;
-  if (buffer == NULL || clone_node == NULL) {
-    return NULL;
-  }
-  copy = circular_buffer_create_internal(buffer->capacity, buffer->overwrite,
-                                         buffer->context);
-  if (copy != NULL && !circular_buffer_clone_nodes(buffer, copy, clone_node)) {
-    /* the clones made so far are not released */
-    ds_circular_buffer_destroy(copy, NULL);
-    copy = NULL;
-  }
-  return copy;
-}
-
-ds_status_t ds_circular_buffer_clone_ex(
+ds_status_t ds_circular_buffer_clone(
     const ds_circular_buffer_t *buffer,
     ds_circular_buffer_node_t *(*clone_node)(ds_circular_buffer_node_t *),
     void (*destroy_clone)(ds_circular_buffer_node_t *),
@@ -355,7 +332,7 @@ ds_status_t ds_circular_buffer_clone_with(
       ds_circular_buffer_destroy_with(copy, destroy, user);
       return st < 0 ? st : DS_ERR_CALLBACK;
     }
-    (void)ds_circular_buffer_push(copy, new_node);
+    circular_store(copy, new_node);
     position = position + 1 == container->capacity ? 0 : position + 1;
   }
   *out = copy;

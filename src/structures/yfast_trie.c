@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/callback.h"
 #include "core/reset.h"
 #include <dsa/core/platform.h>
@@ -10,6 +11,7 @@
 /* Grow only when there are no free IDs, so the new free list starts
  * empty. If either allocation fails, both original arrays stay valid. */
 static ds_status_t yf_grow(ds_yfast_t *t) {
+  ds_status_t alloc_status;
   size_t capacity = t->bucket_capacity;
   size_t *ids;
   void **buckets;
@@ -22,16 +24,17 @@ static ds_status_t yf_grow(ds_yfast_t *t) {
   if (capacity > ((size_t)-1) / stride) {
     return DS_ERR_OVERFLOW;
   }
-  ids = (size_t *)ds_context_alloc_array(t->context, capacity, sizeof(*ids));
-  if (ids == NULL) {
-    return DS_ERR_ALLOC;
+  ids = (size_t *)ds_request_array(
+      &alloc_status, t->context, capacity, sizeof(*ids));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
-  buckets = (void **)ds_context_resize(t->context, t->buckets,
-                                       t->nbuckets * sizeof(*buckets),
-                                       capacity * sizeof(*buckets));
-  if (buckets == NULL) {
+  buckets = (void **)ds_request_resize(
+      &alloc_status, t->context, t->buckets, t->nbuckets * sizeof(*buckets),
+      capacity * sizeof(*buckets), 1);
+  if (alloc_status != DS_OK) {
     ds_context_free(t->context, ids);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
   ds_context_free(t->context, t->free_ids);
   t->buckets = buckets;
@@ -41,13 +44,14 @@ static ds_status_t yf_grow(ds_yfast_t *t) {
 }
 
 static ds_status_t yf_new_bucket(ds_yfast_t *t, size_t *out) {
+  ds_status_t alloc_status;
   size_t id;
   void *b;
   ds_status_t st;
   size_t bytes = t->bucket_ops->instance_size;
-  b = ds_context_alloc(t->context, bytes != 0 ? bytes : 1);
-  if (b == NULL) {
-    return DS_ERR_ALLOC;
+  b = ds_request_array(&alloc_status, t->context, bytes != 0 ? bytes : 1, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   st = ds_callback_status(t->bucket_ops->init(b, t->value_size, t->context));
   if (st != DS_OK) {

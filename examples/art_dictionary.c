@@ -18,30 +18,32 @@ static void print_entry(const unsigned char *key, size_t len, void *value,
                         void *user) {
   (void)user;
   printf("  %2d. %.*s = %ld\n", walk_index++, (int)len, (const char *)key,
-         (long)(size_t)value);
-}
-
-static void put(ds_art_t *art, const char *key, long value) {
-  ds_art_insert(art, (const unsigned char *)key, strlen(key),
-                (void *)(size_t)value);
+         *(const long *)value);
 }
 
 static long get(ds_art_t *art, const char *key) {
   void *value = ds_art_get(art, (const unsigned char *)key, strlen(key));
-  return (long)(size_t)value;
+  return value == NULL ? 0 : *(const long *)value;
 }
 
 int main(void) {
   ds_art_t *art = ds_art_create(NULL);
 
-  /* keys with shared prefixes exercise path compression and node growth */
-  put(art, "romane", 1);
-  put(art, "romanus", 2);
-  put(art, "romulus", 3);
-  put(art, "rubens", 4);
-  put(art, "ruber", 5);
-  put(art, "rubicon", 6);
-  put(art, "rubicundus", 7);
+  static const char *const keys[] = {
+      "romane", "romanus", "romulus", "rubens", "ruber", "rubicon", "rubicundus"};
+  long values[sizeof(keys) / sizeof(keys[0])];
+  size_t i;
+  if (art == NULL) {
+    return EXIT_FAILURE;
+  }
+  for (i = 0; i < sizeof(keys) / sizeof(keys[0]); ++i) {
+    values[i] = (long)i + 1;
+    if (ds_art_insert(art, (const unsigned char *)keys[i], strlen(keys[i]),
+                      &values[i]) != DS_OK) {
+      ds_art_destroy(art, NULL);
+      return EXIT_FAILURE;
+    }
+  }
 
   printf("size: %lu\n", (unsigned long)ds_art_size(art));
 

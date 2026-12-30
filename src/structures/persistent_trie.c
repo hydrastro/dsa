@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/structures/persistent_trie.h>
 #include <limits.h>
 #include <dsa/core/boolean.h>
@@ -896,6 +897,7 @@ typedef struct ptrie_walk_frame {
 
 static ds_status_t ptrie_walk(ptrie_walk_t *walk, ds_ptrie_node_t *node,
                               size_t depth) {
+  ds_status_t alloc_status;
   ptrie_walk_frame_t *stack;
   size_t cap = 16, top = 0;
   ds_status_t status = DS_OK;
@@ -912,10 +914,10 @@ static ds_status_t ptrie_walk(ptrie_walk_t *walk, ds_ptrie_node_t *node,
   if (node->children == NULL) {
     return DS_OK;
   }
-  stack = (ptrie_walk_frame_t *)ds_context_alloc_array(
-      walk->context, cap, sizeof(*stack));
-  if (stack == NULL) {
-    return DS_ERR_ALLOC;
+  stack = (ptrie_walk_frame_t *)ds_request_array(
+      &alloc_status, walk->context, cap, sizeof(*stack));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   stack[top].edge = node->children;
   stack[top++].depth = depth;

@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-typedef struct bitset {
+typedef struct ds_bitset {
   unsigned long *words;
   size_t num_bits;
   size_t num_words;
@@ -20,12 +20,11 @@ typedef struct bitset {
 /* NULL when memory runs out (create and clone) */
 
 ds_bitset_t *ds_bitset_create(size_t num_bits, ds_context_t *context);
-void ds_bitset_set(ds_bitset_t *bitset, size_t index);
-void ds_bitset_clear(ds_bitset_t *bitset, size_t index);
-void ds_bitset_flip(ds_bitset_t *bitset, size_t index);
-void ds_bitset_set_value(ds_bitset_t *bitset, size_t index, bool value);
+ds_status_t ds_bitset_set(ds_bitset_t *bitset, size_t index);
+ds_status_t ds_bitset_clear(ds_bitset_t *bitset, size_t index);
+ds_status_t ds_bitset_flip(ds_bitset_t *bitset, size_t index);
 /* Checked point access distinguishes an invalid index from a clear bit. */
-ds_status_t ds_bitset_set_ex(ds_bitset_t *bitset, size_t index, bool value);
+ds_status_t ds_bitset_set_value(ds_bitset_t *bitset, size_t index, bool value);
 ds_status_t ds_bitset_get_ex(const ds_bitset_t *bitset, size_t index,
                              bool *out);
 bool ds_bitset_test(ds_bitset_t *bitset, size_t index);

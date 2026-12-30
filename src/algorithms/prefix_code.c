@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/codec.h"
 #include <dsa/algorithms/prefix_code.h>
 #include <dsa/core/platform.h>
@@ -52,8 +53,8 @@ size_t ds_bit_writer_bytes(const ds_bit_writer_t *w) {
   return w->bits / 8 + (w->bits % 8 != 0 ? 1U : 0U);
 }
 
-ds_status_t ds_bit_reader_init_ex(ds_bit_reader_t *r,
-                                   const unsigned char *data, size_t bytes) {
+ds_status_t ds_bit_reader_init(ds_bit_reader_t *r, const unsigned char *data,
+                               size_t bytes) {
   if (r == NULL || (data == NULL && bytes != 0)) {
     return DS_ERR_NULL;
   }
@@ -64,15 +65,6 @@ ds_status_t ds_bit_reader_init_ex(ds_bit_reader_t *r,
   r->bit_count = bytes * 8;
   r->position = 0;
   return DS_OK;
-}
-
-void ds_bit_reader_init(ds_bit_reader_t *r, const unsigned char *data,
-                        size_t bytes) {
-  if (ds_bit_reader_init_ex(r, data, bytes) != DS_OK && r != NULL) {
-    r->data = NULL;
-    r->bit_count = 0;
-    r->position = 0;
-  }
 }
 
 ds_status_t ds_bit_reader_get(ds_bit_reader_t *r, unsigned count,
@@ -269,6 +261,7 @@ ds_status_t ds_huffman_lengths(const unsigned long *freqs, size_t n,
 ds_status_t ds_huffman_limit_lengths(unsigned char *lengths, size_t n,
                                      unsigned max_length,
                                      ds_context_t *context) {
+  ds_status_t alloc_status;
   unsigned char *old;
   size_t count[PC_MAXLEN + 2];
   size_t used = 0;
@@ -321,9 +314,9 @@ ds_status_t ds_huffman_limit_lengths(unsigned char *lengths, size_t n,
     }
   }
   /* reassign: symbols sorted by old length keep their rank */
-  old = (unsigned char *)ds_context_alloc(context, n);
-  if (old == NULL) {
-    return DS_ERR_ALLOC;
+  old = (unsigned char *)ds_request_array(&alloc_status, context, n, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   memcpy(old, lengths, n);
   len = 1;
@@ -843,11 +836,14 @@ ds_status_t ds_huffman_decompress(const unsigned char *in, size_t n,
   if (st != DS_OK) {
     return st;
   }
+  st = ds_bit_reader_init(&r, in + PC_HEADER, n - PC_HEADER);
+  if (st != DS_OK) {
+    return st;
+  }
   st = ds_coding_tree_build(&tree, code, len, 256, context);
   if (st != DS_OK) {
     return st;
   }
-  ds_bit_reader_init(&r, in + PC_HEADER, n - PC_HEADER);
   for (i = 0; i < count; i++) {
     st = ds_coding_tree_decode(&tree, &r, &sym);
     if (st != DS_OK) {

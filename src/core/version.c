@@ -15,7 +15,10 @@ int ds_abi_matches(const ds_abi_layout_t *caller) {
          caller->status_size == lib.status_size &&
          caller->alignment == lib.alignment &&
          caller->context_size == lib.context_size &&
-         caller->reporter_offset == lib.reporter_offset;
+         caller->reporter_offset == lib.reporter_offset &&
+         caller->arena_size == lib.arena_size &&
+         caller->pool_size == lib.pool_size &&
+         caller->iterator_size == lib.iterator_size;
 }
 
 unsigned int ds_build_features(void) {

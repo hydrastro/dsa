@@ -19,6 +19,8 @@ static void vec_swap_bytes(unsigned char *a, unsigned char *b, size_t n) {
 }
 
 static ds_status_t vec_set_capacity(ds_vec_t *vec, size_t capacity) {
+  ds_status_t st;
+  void *block;
   unsigned char *data;
   if (vec->fixed) {
     return capacity <= vec->capacity ? DS_OK : DS_ERR_OVERFLOW;
@@ -32,11 +34,12 @@ static ds_status_t vec_set_capacity(ds_vec_t *vec, size_t capacity) {
     vec->capacity = 0;
     return DS_OK;
   }
-  data = (unsigned char *)ds_context_resize_array(
-      vec->context, vec->data, vec->size, capacity, vec->elem_size);
-  if (data == NULL) {
-    return DS_ERR_ALLOC;
+  st = ds_context_try_resize(vec->context, vec->data, vec->size, capacity,
+                             vec->elem_size, &block);
+  if (st != DS_OK) {
+    return st;
   }
+  data = (unsigned char *)block;
   vec->data = data;
   vec->capacity = capacity;
   return DS_OK;
@@ -107,6 +110,8 @@ static ds_status_t vec_open(ds_vec_t *vec, size_t index, const void *src,
   size_t es = vec->elem_size;
   size_t tail;
   size_t capacity;
+  ds_status_t st;
+  void *block;
   unsigned char *data;
   unsigned char stage[VEC_STAGE_BYTES];
   if (count > VEC_SIZE_MAX - vec->size) {
@@ -121,10 +126,11 @@ static ds_status_t vec_open(ds_vec_t *vec, size_t index, const void *src,
     if (capacity > VEC_SIZE_MAX / es) {
       return DS_ERR_OVERFLOW;
     }
-    data = (unsigned char *)ds_context_alloc_array(vec->context, capacity, es);
-    if (data == NULL) {
-      return DS_ERR_ALLOC;
+    st = ds_context_try_alloc(vec->context, capacity, es, &block);
+    if (st != DS_OK) {
+      return st;
     }
+    data = (unsigned char *)block;
     if (index > 0) {
       memcpy(data, vec->data, index * es);
     }

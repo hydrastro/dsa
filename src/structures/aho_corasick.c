@@ -1,10 +1,21 @@
+#include "core/requests.h"
 #include <dsa/structures/aho_corasick.h>
 #include <dsa/core/platform.h>
 #include <limits.h>
 
+typedef struct ds_aho_corasick_node ds_aho_corasick_node_t;
+
+struct ds_aho_corasick {
+  ds_aho_corasick_node_t *root;
+  size_t num_patterns;
+  size_t num_nodes;
+  bool compiled;
+  ds_context_t *context; /* borrowed allocation owner */
+};
+
 typedef ds_aho_corasick_node_t ac_node_t;
 
-struct aho_corasick_node {
+struct ds_aho_corasick_node {
   ac_node_t *fail;
   ac_node_t *output;
   union {
@@ -85,6 +96,7 @@ static ac_node_t *ac_at(const ac_node_t *node, size_t i) {
  * needed at the branch has been obtained. */
 static ds_status_t ac_attach(ds_aho_corasick_t *ac, ac_node_t *node,
                              ac_node_t *child) {
+  ds_status_t alloc_status;
   size_t i, pos;
   ac_node_t **edges;
   if (node->count == 0) {
@@ -94,9 +106,10 @@ static ds_status_t ac_attach(ds_aho_corasick_t *ac, ac_node_t *node,
   }
 #if DS_NATIVE_OCTETS
   if (node->count == 32) {
-    edges = (ac_node_t **)ds_context_alloc(ac->context, 256 * sizeof(*edges));
-    if (edges == NULL) {
-      return DS_ERR_ALLOC;
+    edges = (ac_node_t **)ds_request_array(
+        &alloc_status, ac->context, 256 * sizeof(*edges), 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     for (i = 0; i < 256; i++) {
       edges[i] = NULL;
@@ -116,9 +129,10 @@ static ds_status_t ac_attach(ds_aho_corasick_t *ac, ac_node_t *node,
   }
 #endif
   if (node->count == 1) {
-    edges = (ac_node_t **)ds_context_alloc(ac->context, 4 * sizeof(*edges));
-    if (edges == NULL) {
-      return DS_ERR_ALLOC;
+    edges = (ac_node_t **)ds_request_array(
+        &alloc_status, ac->context, 4 * sizeof(*edges), 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     edges[0] = node->child.one;
     node->child.many = edges;
@@ -129,10 +143,10 @@ static ds_status_t ac_attach(ds_aho_corasick_t *ac, ac_node_t *node,
       return DS_ERR_OVERFLOW;
     }
     bytes = node->capacity * sizeof(*edges);
-    edges = (ac_node_t **)ds_context_resize(ac->context, node->child.many,
-                                            bytes, 2 * bytes);
-    if (edges == NULL) {
-      return DS_ERR_ALLOC;
+    edges = (ac_node_t **)ds_request_resize(
+        &alloc_status, ac->context, node->child.many, bytes, 2 * bytes, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     node->child.many = edges;
     node->capacity *= 2;
@@ -176,13 +190,17 @@ ds_status_t ds_aho_corasick_create_context(ds_context_t *context,
   if (out == NULL) {
     return DS_ERR_NULL;
   }
+  *out = NULL;
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = aho_corasick_create_internal(context != NULL ? context
                                                       : ds_default_context());
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
 }
 
-ds_status_t ds_aho_corasick_add_ex(ds_aho_corasick_t *ac, const void *pattern,
-                                   size_t length, int *out_id) {
+ds_status_t ds_aho_corasick_add(ds_aho_corasick_t *ac, const void *pattern,
+                                size_t length, int *out_id) {
   const unsigned char *bytes = (const unsigned char *)pattern;
   ac_node_t *node, *first = NULL, *tail = NULL;
   size_t i, j;
@@ -245,13 +263,6 @@ ds_status_t ds_aho_corasick_add_ex(ds_aho_corasick_t *ac, const void *pattern,
   return DS_OK;
 }
 
-int ds_aho_corasick_add(ds_aho_corasick_t *ac, const void *pattern,
-                        size_t length) {
-  int id = -1;
-  (void)ds_aho_corasick_add_ex(ac, pattern, length, &id);
-  return id;
-}
-
 static ac_node_t *aho_corasick_step(ds_aho_corasick_t *ac, ac_node_t *node,
                                     unsigned char label) {
   ac_node_t *child = ac_lookup(node, label);
@@ -262,7 +273,7 @@ static ac_node_t *aho_corasick_step(ds_aho_corasick_t *ac, ac_node_t *node,
   return child != NULL ? child : ac->root;
 }
 
-ds_status_t ds_aho_corasick_compile_ex(ds_aho_corasick_t *ac) {
+ds_status_t ds_aho_corasick_compile(ds_aho_corasick_t *ac) {
   ac_node_t *head, *tail;
   if (ac == NULL) {
     return DS_ERR_NULL;
@@ -301,10 +312,6 @@ ds_status_t ds_aho_corasick_compile_ex(ds_aho_corasick_t *ac) {
   return DS_OK;
 }
 
-void ds_aho_corasick_compile(ds_aho_corasick_t *ac) {
-  (void)ds_aho_corasick_compile_ex(ac);
-}
-
 ds_status_t ds_aho_corasick_search_with(ds_aho_corasick_t *ac,
                                         const void *haystack, size_t length,
                                         ds_aho_corasick_visit_fn callback,
@@ -318,7 +325,7 @@ ds_status_t ds_aho_corasick_search_with(ds_aho_corasick_t *ac,
     return DS_ERR_NULL;
   }
   if (!ac->compiled) {
-    st = ds_aho_corasick_compile_ex(ac);
+    st = ds_aho_corasick_compile(ac);
     if (st != DS_OK) {
       return st;
     }
@@ -378,7 +385,7 @@ static ds_status_t aho_visit_direct(const ds_aho_corasick_match_t *match,
   policy->callback(match, policy->user);
   return DS_OK;
 }
-ds_status_t ds_aho_corasick_search_ex(
+ds_status_t ds_aho_corasick_search(
     ds_aho_corasick_t *ac, const void *haystack, size_t length,
     void (*callback)(const ds_aho_corasick_match_t *, void *), void *user,
     size_t *out_count) {
@@ -399,18 +406,9 @@ ds_status_t ds_aho_corasick_search_ex(
   return st;
 }
 
-size_t ds_aho_corasick_search(
-    ds_aho_corasick_t *ac, const void *haystack, size_t length,
-    void (*callback)(const ds_aho_corasick_match_t *, void *), void *user) {
-  size_t count = 0;
-  (void)ds_aho_corasick_search_ex(ac, haystack, length, callback, user,
-                                  &count);
-  return count;
-}
-
-ds_status_t ds_aho_corasick_contains_any_ex(ds_aho_corasick_t *ac,
-                                            const void *haystack,
-                                            size_t length, bool *out) {
+ds_status_t ds_aho_corasick_contains_any(ds_aho_corasick_t *ac,
+                                         const void *haystack, size_t length,
+                                         bool *out) {
   const unsigned char *bytes = (const unsigned char *)haystack;
   ds_aho_corasick_node_t *node;
   bool found = false;
@@ -420,7 +418,7 @@ ds_status_t ds_aho_corasick_contains_any_ex(ds_aho_corasick_t *ac,
     return DS_ERR_NULL;
   }
   if (!ac->compiled) {
-    st = ds_aho_corasick_compile_ex(ac);
+    st = ds_aho_corasick_compile(ac);
     if (st != DS_OK) {
       return st;
     }
@@ -435,13 +433,6 @@ ds_status_t ds_aho_corasick_contains_any_ex(ds_aho_corasick_t *ac,
   }
   *out = found;
   return DS_OK;
-}
-
-bool ds_aho_corasick_contains_any(ds_aho_corasick_t *ac, const void *haystack,
-                                  size_t length) {
-  bool found = false;
-  (void)ds_aho_corasick_contains_any_ex(ac, haystack, length, &found);
-  return found;
 }
 
 size_t ds_aho_corasick_pattern_count(ds_aho_corasick_t *ac) {

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/confluent_list.h>
 #include <dsa/core/platform.h>
@@ -114,6 +115,7 @@ unsigned ds_confluent_height(const ds_confluent_store_t *s, size_t list) {
 }
 
 static ds_status_t cl_grow(ds_confluent_store_t *s) {
+  ds_status_t alloc_status;
   size_t nc = s->capacity < 8 ? 16 : s->capacity * 2;
   void *p;
   if (nc <= s->capacity || nc > (size_t)-1 / s->elem_size ||
@@ -133,10 +135,10 @@ static ds_status_t cl_grow(ds_confluent_store_t *s) {
   CL_GROW(refs, size_t);
   CL_GROW(height, unsigned char);
 #undef CL_GROW
-  p = ds_context_resize_array(
-      s->context, s->value, s->capacity, nc, s->elem_size);
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, s->context, s->value, s->capacity, nc, s->elem_size);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   s->value = (unsigned char *)p;
   s->capacity = nc;
@@ -352,6 +354,7 @@ static size_t cl_build(cl_t *c, const unsigned char *elems, size_t lo,
 
 ds_status_t ds_confluent_from_array(ds_confluent_store_t *s, const void *elems,
                                     size_t count, size_t *out) {
+  ds_status_t alloc_status;
   cl_t c;
   unsigned char *copy;
   size_t res;
@@ -366,10 +369,10 @@ ds_status_t ds_confluent_from_array(ds_confluent_store_t *s, const void *elems,
     return DS_OK;
   }
   /* the input may live in this store; copy it first */
-  copy = (unsigned char *)ds_context_alloc_array(s->context, count,
-                                                 s->elem_size);
-  if (copy == NULL) {
-    return DS_ERR_ALLOC;
+  copy = (unsigned char *)ds_request_array(
+      &alloc_status, s->context, count, s->elem_size);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   memcpy(copy, elems, count * s->elem_size);
   c.s = s;

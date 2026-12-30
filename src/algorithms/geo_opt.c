@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/algorithms/geo_opt.h>
 #include <math.h>
 #include <dsa/core/boolean.h>
@@ -96,6 +97,7 @@ static void go_circle3(const double *a, const double *b, const double *c,
 ds_status_t ds_geo_min_circle(const double *xy, size_t n, unsigned long seed,
                               double *out_cx, double *out_cy, double *out_r,
                               ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t *idx;
   size_t i;
   size_t j;
@@ -109,9 +111,9 @@ ds_status_t ds_geo_min_circle(const double *xy, size_t n, unsigned long seed,
   if (n == 0 || !go_finite(xy, 2 * n)) {
     return DS_ERR_INVALID;
   }
-  idx = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
-  if (idx == NULL) {
-    return DS_ERR_ALLOC;
+  idx = (size_t *)ds_request_array(&alloc_status, context, n, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (i = 0; i < n; i++) {
     idx[i] = i;

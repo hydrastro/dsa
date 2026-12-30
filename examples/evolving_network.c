@@ -34,10 +34,16 @@ int main(void) {
       if (ds_dyn_msf_insert(&g, u, v, cost, &id) == DS_OK) {
         live[nlive++] = id;
         added++;
+      } else {
+        ds_dyn_msf_destroy(&g);
+        return EXIT_FAILURE;
       }
     } else {
       size_t k = next() % nlive;
-      (void)ds_dyn_msf_delete(&g, live[k]);
+      if (ds_dyn_msf_delete(&g, live[k]) != DS_OK) {
+        ds_dyn_msf_destroy(&g);
+        return EXIT_FAILURE;
+      }
       live[k] = live[--nlive];
       removed++;
     }
@@ -51,7 +57,10 @@ int main(void) {
         v[i] = e->end[1];
         w[i] = e->weight;
       }
-      (void)ds_kruskal(SITES, u, v, w, nlive, in, &total, NULL);
+      if (ds_kruskal(SITES, u, v, w, nlive, in, &total, NULL) != DS_OK) {
+        ds_dyn_msf_destroy(&g);
+        return EXIT_FAILURE;
+      }
       for (i = 0; i < nlive; i++) {
         mismatches += (in[i] != 0) != ds_dyn_msf_in_forest(&g, live[i]);
       }

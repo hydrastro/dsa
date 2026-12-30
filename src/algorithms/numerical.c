@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/algorithms/numerical.h>
 #include <dsa/algorithms/numeric.h>
 #include <dsa/core/checked.h>
@@ -610,6 +611,7 @@ static int nm_cmp(const void *a, const void *b) {
 
 ds_status_t ds_mode(const double *values, size_t n, double *out_mode,
                     size_t *out_frequency, ds_context_t *context) {
+  ds_status_t alloc_status;
   double *c;
   size_t i;
   size_t run = 1;
@@ -629,9 +631,9 @@ ds_status_t ds_mode(const double *values, size_t n, double *out_mode,
       return DS_ERR_INVALID;
     }
   }
-  c = (double *)ds_context_alloc_array(context, n, sizeof(double));
-  if (c == NULL) {
-    return DS_ERR_ALLOC;
+  c = (double *)ds_request_array(&alloc_status, context, n, sizeof(double));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   memcpy(c, values, n * sizeof(double));
   qsort(c, n, sizeof(double), nm_cmp);

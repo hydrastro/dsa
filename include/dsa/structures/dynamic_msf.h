@@ -52,6 +52,7 @@
 #include <dsa/core/context.h>
 #include <dsa/core/status.h>
 #include <dsa/structures/decremental_msf.h>
+#include <dsa/structures/edge_edit.h>
 #include <dsa/structures/map_iface.h>
 #include <dsa/core/boolean.h>
 #include <stddef.h>
@@ -130,6 +131,27 @@ ds_status_t ds_dyn_msf_insert(ds_dyn_msf_t *g, size_t u, size_t v, double w,
 /* DS_NOT_FOUND for an id not in use */
 ds_status_t ds_dyn_msf_delete(ds_dyn_msf_t *g, size_t id);
 
+/* An insert reads u, v and weight. A delete reads id. Edits use the
+ * same ID reuse order as the individual operations. */
+typedef struct ds_dyn_msf_edit {
+  ds_edge_action_t action;
+  size_t u, v;
+  double weight;
+  size_t id;
+} ds_dyn_msf_edit_t;
+
+/* Exclusive access. Apply in array order and build the final forest once.
+ * Only DS_OK commits. Optional ids[count] receives the ID of each edit
+ * (including deletions) on success only. Optional failed_index receives the
+ * rejected edit's index, or count for success or a batch-wide failure.
+ * Keep both output ranges separate from one another and the inputs.
+ * Empty batches allocate nothing. A commit invalidates borrowed addresses. */
+ds_status_t ds_dyn_msf_apply_atomic(ds_dyn_msf_t *g,
+                                    const ds_dyn_msf_edit_t *edits,
+                                    size_t count, size_t *ids,
+                                    size_t *failed_index);
+ds_status_t ds_dyn_msf_connected_checked(ds_dyn_msf_t *g, size_t u, size_t v,
+                                         bool *out);
 bool ds_dyn_msf_connected(ds_dyn_msf_t *g, size_t u, size_t v);
 bool ds_dyn_msf_live(const ds_dyn_msf_t *g, size_t id);
 bool ds_dyn_msf_in_forest(const ds_dyn_msf_t *g, size_t id);
@@ -146,7 +168,8 @@ size_t ds_dyn_msf_forest_edges(const ds_dyn_msf_t *g);
 double ds_dyn_msf_weight(const ds_dyn_msf_t *g);
 
 bool ds_dyn_msf_broken(const ds_dyn_msf_t *g);
-/* F from scratch by Kruskal over the live edges, every edge in one A_j */
+/* Stage a fresh forest over all live edges, including during recovery.
+ * Failure leaves the original state unchanged. Existing IDs survive. */
 ds_status_t ds_dyn_msf_rebuild(ds_dyn_msf_t *g);
 /* F against Kruskal over the live edges, the link-cut tree's links, the
  * reduction's invariant (each non-tree edge a non-tree edge of exactly one

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/association_list.h>
 #include <string.h>
@@ -55,6 +56,7 @@ static unsigned char *al_val(const ds_alist_t *l, size_t v) {
 }
 
 static ds_status_t al_node(ds_alist_t *l, size_t *out) {
+  ds_status_t alloc_status;
   size_t cap;
   void *p;
   if (l->free_list != AL_END) {
@@ -69,24 +71,24 @@ static ds_status_t al_node(ds_alist_t *l, size_t *out) {
         cap > ((size_t)-1) / sizeof(size_t)) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_resize_array(
-        l->context, l->keys, l->capacity, cap, l->key_size);
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, l->context, l->keys, l->capacity, cap, l->key_size);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     l->keys = (unsigned char *)p;
-    p = ds_context_resize(
-        l->context, l->values,
+    p = ds_request_resize(
+        &alloc_status, l->context, l->values,
         l->value_size > 0 ? l->capacity * l->value_size : 1,
-        l->value_size > 0 ? cap * l->value_size : 1);
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+        l->value_size > 0 ? cap * l->value_size : 1, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     l->values = (unsigned char *)p;
-    p = ds_context_resize_array(
-        l->context, l->next, l->capacity, cap, sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, l->context, l->next, l->capacity, cap, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     l->next = (size_t *)p;
     l->capacity = cap;

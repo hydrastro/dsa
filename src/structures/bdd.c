@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/bdd.h>
 #include <string.h>
@@ -48,6 +49,7 @@ static ds_status_t bdd_rehash(ds_bdd_t *m, size_t size) {
 
 static ds_status_t bdd_mk(ds_bdd_t *m, size_t v, size_t lo, size_t hi,
                           size_t *out) {
+  ds_status_t alloc_status;
   size_t h;
   size_t id;
   ds_status_t st;
@@ -70,22 +72,22 @@ static ds_status_t bdd_mk(ds_bdd_t *m, size_t v, size_t lo, size_t hi,
     if (cap <= m->capacity || cap > (size_t)-1 / sizeof(size_t)) {
       return DS_ERR_OVERFLOW;
     }
-    g = (size_t *)ds_context_resize_array(
-        m->context, m->var, m->capacity, cap, sizeof(size_t));
-    if (g == NULL) {
-      return DS_ERR_ALLOC;
+    g = (size_t *)ds_request_resize(
+        &alloc_status, m->context, m->var, m->capacity, cap, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     m->var = g;
-    g = (size_t *)ds_context_resize_array(
-        m->context, m->low, m->capacity, cap, sizeof(size_t));
-    if (g == NULL) {
-      return DS_ERR_ALLOC;
+    g = (size_t *)ds_request_resize(
+        &alloc_status, m->context, m->low, m->capacity, cap, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     m->low = g;
-    g = (size_t *)ds_context_resize_array(
-        m->context, m->high, m->capacity, cap, sizeof(size_t));
-    if (g == NULL) {
-      return DS_ERR_ALLOC;
+    g = (size_t *)ds_request_resize(
+        &alloc_status, m->context, m->high, m->capacity, cap, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     m->high = g;
     m->capacity = cap;
@@ -197,6 +199,7 @@ static int bdd_valid(const ds_bdd_t *m, size_t n) { return n < m->nodes; }
 
 static ds_status_t bdd_push(ds_bdd_t *m, size_t *top, size_t f, size_t g,
                             size_t h) {
+  ds_status_t alloc_status;
   size_t *s;
   if (*top >= m->stack_capacity / BDD_FRAME) {
     size_t cap = m->stack_capacity < 64 * BDD_FRAME ? 64 * BDD_FRAME
@@ -204,10 +207,11 @@ static ds_status_t bdd_push(ds_bdd_t *m, size_t *top, size_t f, size_t g,
     if (cap <= m->stack_capacity || cap > (size_t)-1 / sizeof(size_t)) {
       return DS_ERR_OVERFLOW;
     }
-    s = (size_t *)ds_context_resize_array(
-        m->context, m->stack, m->stack_capacity, cap, sizeof(size_t));
-    if (s == NULL) {
-      return DS_ERR_ALLOC;
+    s = (size_t *)ds_request_resize(
+        &alloc_status, m->context, m->stack, m->stack_capacity, cap,
+        sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     m->stack = s;
     m->stack_capacity = cap;

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/codec.h"
 #include <dsa/algorithms/compress.h>
 #include <dsa/algorithms/sort.h>
@@ -229,6 +230,7 @@ static void am_update(size_t symbol, void *state) {
 ds_status_t ds_arith_adaptive_model_init(ds_arith_adaptive_model_t *m,
                                          size_t symbols,
                                          ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t i;
   if (m == NULL) {
     return DS_ERR_NULL;
@@ -236,10 +238,10 @@ ds_status_t ds_arith_adaptive_model_init(ds_arith_adaptive_model_t *m,
   if (symbols == 0 || symbols > 4096) {
     return DS_ERR_INVALID;
   }
-  m->tree = (unsigned long *)ds_context_calloc(context, 2 * symbols + 1,
-                                               sizeof(unsigned long));
-  if (m->tree == NULL) {
-    return DS_ERR_ALLOC;
+  m->tree = (unsigned long *)ds_request_zeroed(
+      &alloc_status, context, 2 * symbols + 1, sizeof(unsigned long));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   m->symbols = symbols;
   m->total = 0;
@@ -345,12 +347,15 @@ ds_status_t ds_arith_decompress(const unsigned char *in, size_t n,
   if (count > 0 && out == NULL) {
     return DS_ERR_NULL;
   }
+  st = ds_bit_reader_init(&r, in + 4, n - 4);
+  if (st != DS_OK) {
+    return st;
+  }
   st = ds_arith_adaptive_model_init(&am, 256, context);
   if (st != DS_OK) {
     return st;
   }
   ds_arith_adaptive_model_bind(&am, &model);
-  ds_bit_reader_init(&r, in + 4, n - 4);
   ds_arith_decoder_init(&dec, &r);
   for (i = 0; i < count && st == DS_OK; i++) {
     st = ds_arith_decode(&dec, &model, &sym);
@@ -413,6 +418,7 @@ ds_status_t ds_lzw_compress(const unsigned char *in, size_t n,
                             unsigned max_bits, ds_lzw_full_policy_t policy,
                             unsigned char *out, size_t capacity,
                             size_t *out_length, ds_context_t *context) {
+  ds_status_t alloc_status;
   lzw_enc_t z;
   ds_bit_writer_t w;
   unsigned long cur;
@@ -443,10 +449,10 @@ ds_status_t ds_lzw_compress(const unsigned char *in, size_t n,
   z.max = 1UL << max_bits;
   tsize = (size_t)1 << (max_bits + 1);
   z.mask = tsize - 1;
-  z.keys = (unsigned long *)ds_context_alloc_array(
-      context, tsize, 2 * sizeof(unsigned long));
-  if (z.keys == NULL) {
-    return DS_ERR_ALLOC;
+  z.keys = (unsigned long *)ds_request_array(
+      &alloc_status, context, tsize, 2 * sizeof(unsigned long));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   z.vals = z.keys + tsize;
   lzw_enc_reset(&z);
@@ -534,6 +540,10 @@ ds_status_t ds_lzw_decompress(const unsigned char *in, size_t n,
   if (max > (size_t)-1 / sizeof(unsigned long) || max > ((size_t)-1 - 1) / 2) {
     return DS_ERR_OVERFLOW;
   }
+  st = ds_bit_reader_init(&r, in + 2, n - 2);
+  if (st != DS_OK) {
+    return st;
+  }
   prefix = (unsigned long *)ds_context_alloc(
       context, (size_t)max * sizeof(unsigned long));
   suffix = (unsigned char *)ds_context_alloc(context, 2 * (size_t)max + 1);
@@ -543,7 +553,6 @@ ds_status_t ds_lzw_decompress(const unsigned char *in, size_t n,
     return DS_ERR_ALLOC;
   }
   stack = suffix + max;
-  ds_bit_reader_init(&r, in + 2, n - 2);
   for (;;) {
     d = fresh ? LZW_FIRST : (next + 1 < max ? next + 1 : max);
     if (ds_bit_reader_get(&r, lzw_width(d), &code) != DS_OK) {
@@ -612,8 +621,8 @@ ds_status_t ds_lzw_decompress(const unsigned char *in, size_t n,
 
 /* ---- move-to-front and BSTW ----------------------------------------- */
 
-ds_status_t ds_move_to_front_encode_ex(const unsigned char *in, size_t n,
-                                       unsigned char *out) {
+ds_status_t ds_move_to_front_encode(const unsigned char *in, size_t n,
+                                    unsigned char *out) {
   unsigned char list[256];
   size_t i;
   unsigned j;
@@ -638,13 +647,8 @@ ds_status_t ds_move_to_front_encode_ex(const unsigned char *in, size_t n,
   return DS_OK;
 }
 
-void ds_move_to_front_encode(const unsigned char *in, size_t n,
-                             unsigned char *out) {
-  (void)ds_move_to_front_encode_ex(in, n, out);
-}
-
-ds_status_t ds_move_to_front_decode_ex(const unsigned char *in, size_t n,
-                                       unsigned char *out) {
+ds_status_t ds_move_to_front_decode(const unsigned char *in, size_t n,
+                                    unsigned char *out) {
   unsigned char list[256];
   size_t i;
   unsigned j;
@@ -666,11 +670,6 @@ ds_status_t ds_move_to_front_decode_ex(const unsigned char *in, size_t n,
     out[i] = c;
   }
   return DS_OK;
-}
-
-void ds_move_to_front_decode(const unsigned char *in, size_t n,
-                             unsigned char *out) {
-  (void)ds_move_to_front_decode_ex(in, n, out);
 }
 
 static ds_status_t bstw_gamma_put(ds_bit_writer_t *w, unsigned long p) {
@@ -785,7 +784,10 @@ ds_status_t ds_bstw_decompress(const unsigned char *in, size_t n,
   if (count > 0 && out == NULL) {
     return DS_ERR_NULL;
   }
-  ds_bit_reader_init(&r, in + 4, n - 4);
+  st = ds_bit_reader_init(&r, in + 4, n - 4);
+  if (st != DS_OK) {
+    return st;
+  }
   for (i = 0; i < count; i++) {
     st = bstw_gamma_get(&r, &p);
     if (st != DS_OK || p == 0 || p > size + 1) { /* gamma codes are >= 1 */
@@ -858,6 +860,7 @@ static ds_status_t star_dict_init(star_dict_t *s,
                                   const unsigned char *const *words,
                                   const size_t *lens, size_t count,
                                   ds_context_t *ctx) {
+  ds_status_t alloc_status;
   size_t i;
   size_t j;
   s->words = words;
@@ -880,10 +883,10 @@ static ds_status_t star_dict_init(star_dict_t *s,
   if (count > ((size_t)-1) / (3 * sizeof(size_t))) {
     return DS_ERR_OVERFLOW;
   }
-  s->by_word = (size_t *)ds_context_alloc(ctx, (count == 0 ? 1 : 3 * count) *
-                                                   sizeof(size_t));
-  if (s->by_word == NULL) {
-    return DS_ERR_ALLOC;
+  s->by_word = (size_t *)ds_request_array(
+      &alloc_status, ctx, (count == 0 ? 1 : 3 * count) * sizeof(size_t), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   s->by_rank = s->by_word + count;
   s->rank = s->by_rank + count;

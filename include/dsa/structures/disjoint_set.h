@@ -10,12 +10,12 @@
 extern "C" {
 #endif
 
-typedef struct disjoint_set_node {
-  struct disjoint_set_node *parent;
+typedef struct ds_disjoint_set_node {
+  struct ds_disjoint_set_node *parent;
   size_t rank;
 } ds_disjoint_set_node_t;
 
-typedef struct disjoint_set {
+typedef struct ds_disjoint_set {
   size_t count;
   ds_context_t *context; /* borrowed allocation owner */
 } ds_disjoint_set_t;
@@ -32,20 +32,16 @@ ds_disjoint_set_t *ds_disjoint_set_create(ds_context_t *context);
  * nodes carry no ownership tag. Checked operations validate arguments/counts,
  * not membership or arbitrary link corruption. Find may compress paths.
  * DS_EXISTS from union means already connected. Errors preserve outputs. */
-ds_status_t ds_disjoint_set_make_ex(ds_disjoint_set_t *set,
-                                    ds_disjoint_set_node_t *node);
+ds_status_t ds_disjoint_set_make(ds_disjoint_set_t *set,
+                                 ds_disjoint_set_node_t *node);
 ds_status_t ds_disjoint_set_find_ex(ds_disjoint_set_t *set,
                                     ds_disjoint_set_node_t *node,
                                     ds_disjoint_set_node_t **out);
-ds_status_t ds_disjoint_set_union_ex(ds_disjoint_set_t *set,
-                                     ds_disjoint_set_node_t *a,
-                                     ds_disjoint_set_node_t *b);
-void ds_disjoint_set_make(ds_disjoint_set_t *set,
-                          ds_disjoint_set_node_t *node);
+ds_status_t ds_disjoint_set_union(ds_disjoint_set_t *set,
+                                  ds_disjoint_set_node_t *a,
+                                  ds_disjoint_set_node_t *b);
 ds_disjoint_set_node_t *ds_disjoint_set_find(ds_disjoint_set_t *set,
                                              ds_disjoint_set_node_t *node);
-bool ds_disjoint_set_union(ds_disjoint_set_t *set, ds_disjoint_set_node_t *a,
-                           ds_disjoint_set_node_t *b);
 bool ds_disjoint_set_connected(ds_disjoint_set_t *set,
                                ds_disjoint_set_node_t *a,
                                ds_disjoint_set_node_t *b);

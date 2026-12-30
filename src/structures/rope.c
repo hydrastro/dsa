@@ -1,7 +1,25 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/rope.h>
 #include <stdlib.h>
 #include <string.h>
+
+typedef struct ds_rope_node {
+  struct ds_rope_node *left;
+  struct ds_rope_node *right;
+  char *data;    /* leaf buffer (NULL for internal nodes) */
+  size_t weight; /* length of left subtree (internal) or leaf length (leaf) */
+  size_t length; /* total length of this subtree */
+  size_t depth;  /* levels in this subtree, 1 for a leaf */
+  size_t leaves; /* leaves in this subtree */
+  bool is_leaf;
+  size_t refs;
+} ds_rope_node_t;
+
+struct ds_rope {
+  ds_rope_node_t *root;
+  ds_context_t *context; /* borrowed allocation owner */
+};
 
 #define ROPE_LEAF_BYTES 64
 
@@ -37,6 +55,7 @@ static size_t rope_height(const ds_rope_node_t *n) {
 
 static ds_status_t rope_leaf(ds_rope_t *r, const char *s, size_t len,
                              ds_rope_node_t **out) {
+  ds_status_t alloc_status;
   ds_rope_node_t *n;
   if (len == 0) {
     *out = NULL;
@@ -45,15 +64,16 @@ static ds_status_t rope_leaf(ds_rope_t *r, const char *s, size_t len,
   if (len == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
-  n = (ds_rope_node_t *)ds_context_alloc(r->context, sizeof(*n));
-  if (n == NULL) {
-    return DS_ERR_ALLOC;
+  n = (ds_rope_node_t *)ds_request_array(
+      &alloc_status, r->context, sizeof(*n), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   DS_RESET_OBJECT(ds_rope_node_t, *n);
-  n->data = (char *)ds_context_alloc_array_extra(r->context, len, 1, 1);
-  if (n->data == NULL) {
+  n->data = (char *)ds_request_extra(&alloc_status, r->context, len, 1, 1);
+  if (alloc_status != DS_OK) {
     ds_context_free(r->context, n);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
   memcpy(n->data, s, len);
   n->data[len] = '\0';
@@ -67,6 +87,7 @@ static ds_status_t rope_leaf(ds_rope_t *r, const char *s, size_t len,
 /* Builds an internal node over borrowed children. */
 static ds_status_t rope_inner(ds_rope_t *r, ds_rope_node_t *left,
                               ds_rope_node_t *right, ds_rope_node_t **out) {
+  ds_status_t alloc_status;
   ds_rope_node_t *n;
   ds_status_t st;
   if (left == NULL) {
@@ -79,9 +100,10 @@ static ds_status_t rope_inner(ds_rope_t *r, ds_rope_node_t *left,
       right->leaves > (size_t)-1 - left->leaves) {
     return DS_ERR_OVERFLOW;
   }
-  n = (ds_rope_node_t *)ds_context_alloc(r->context, sizeof(*n));
-  if (n == NULL) {
-    return DS_ERR_ALLOC;
+  n = (ds_rope_node_t *)ds_request_array(
+      &alloc_status, r->context, sizeof(*n), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   DS_RESET_OBJECT(ds_rope_node_t, *n);
   st = rope_retain(left, &n->left);
@@ -271,6 +293,10 @@ ds_status_t ds_rope_create_context(ds_context_t *context, ds_rope_t **out) {
   if (out == NULL) {
     return DS_ERR_NULL;
   }
+  *out = NULL;
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out =
       rope_create_internal(context != NULL ? context : ds_default_context());
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
@@ -311,7 +337,7 @@ char ds_rope_char_at(ds_rope_t *r, size_t index) {
   return n->data[index];
 }
 
-ds_status_t ds_rope_append_ex(ds_rope_t *r, const char *s, size_t len) {
+ds_status_t ds_rope_append(ds_rope_t *r, const char *s, size_t len) {
   ds_rope_node_t *fresh = NULL, *root = NULL;
   ds_status_t st;
   if (r == NULL || (s == NULL && len != 0)) {
@@ -335,12 +361,8 @@ ds_status_t ds_rope_append_ex(ds_rope_t *r, const char *s, size_t len) {
   return st;
 }
 
-void ds_rope_append(ds_rope_t *r, const char *s, size_t len) {
-  (void)ds_rope_append_ex(r, s, len);
-}
-
-ds_status_t ds_rope_insert_ex(ds_rope_t *r, size_t index, const char *s,
-                              size_t len) {
+ds_status_t ds_rope_insert(ds_rope_t *r, size_t index, const char *s,
+                           size_t len) {
   ds_rope_node_t *l = NULL, *q = NULL, *mid = NULL, *lm = NULL, *root = NULL;
   ds_status_t st;
   if (r == NULL || (s == NULL && len != 0)) {
@@ -350,7 +372,7 @@ ds_status_t ds_rope_insert_ex(ds_rope_t *r, size_t index, const char *s,
     return DS_OK;
   }
   if (index >= ds_rope_length(r)) {
-    return ds_rope_append_ex(r, s, len);
+    return ds_rope_append(r, s, len);
   }
   if (len > (size_t)-1 - ds_rope_length(r)) {
     return DS_ERR_OVERFLOW;
@@ -376,11 +398,7 @@ ds_status_t ds_rope_insert_ex(ds_rope_t *r, size_t index, const char *s,
   return st;
 }
 
-void ds_rope_insert(ds_rope_t *r, size_t index, const char *s, size_t len) {
-  (void)ds_rope_insert_ex(r, index, s, len);
-}
-
-ds_status_t ds_rope_delete_ex(ds_rope_t *r, size_t index, size_t count) {
+ds_status_t ds_rope_delete(ds_rope_t *r, size_t index, size_t count) {
   ds_rope_node_t *l = NULL, *rest = NULL, *mid = NULL, *q = NULL, *root = NULL;
   ds_status_t st;
   size_t total;
@@ -410,10 +428,6 @@ ds_status_t ds_rope_delete_ex(ds_rope_t *r, size_t index, size_t count) {
     r->root = root;
   }
   return st;
-}
-
-void ds_rope_delete(ds_rope_t *r, size_t index, size_t count) {
-  (void)ds_rope_delete_ex(r, index, count);
 }
 
 static size_t rope_substring(const ds_rope_node_t *n, size_t at, size_t count,
@@ -469,7 +483,7 @@ char *ds_rope_to_string(ds_rope_t *r) {
   return out;
 }
 
-ds_status_t ds_rope_concat_ex(ds_rope_t *r, ds_rope_t *other) {
+ds_status_t ds_rope_concat(ds_rope_t *r, ds_rope_t *other) {
   ds_rope_node_t *root = NULL;
   ds_status_t st;
   if (r == NULL || other == NULL) {
@@ -488,13 +502,9 @@ ds_status_t ds_rope_concat_ex(ds_rope_t *r, ds_rope_t *other) {
   return st;
 }
 
-void ds_rope_concat(ds_rope_t *r, ds_rope_t *other) {
-  (void)ds_rope_concat_ex(r, other);
-}
-
 /* All edits maintain AVL balance already. Explicit rebalance also repacks
  * fragments into nearly full leaves, preparing the whole replacement. */
-ds_status_t ds_rope_rebalance_ex(ds_rope_t *r) {
+ds_status_t ds_rope_rebalance(ds_rope_t *r) {
   char *bytes;
   ds_rope_node_t *root = NULL;
   ds_status_t st;
@@ -516,8 +526,6 @@ ds_status_t ds_rope_rebalance_ex(ds_rope_t *r) {
   }
   return st;
 }
-
-void ds_rope_rebalance(ds_rope_t *r) { (void)ds_rope_rebalance_ex(r); }
 
 void ds_rope_destroy(ds_rope_t *r) {
   if (r == NULL) {
@@ -550,4 +558,15 @@ ds_status_t ds_rope_to_string_ex(ds_rope_t *rope, char **out) {
   }
   *out = ds_rope_to_string(rope);
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
+}
+
+size_t ds_rope_depth(const ds_rope_t *rope) {
+  return rope != NULL && rope->root != NULL ? rope->root->depth : 0;
+}
+
+ds_status_t ds_rope_free_string(const ds_rope_t *rope, char *text) {
+  if (rope == NULL) {
+    return DS_ERR_NULL;
+  }
+  return ds_context_free(rope->context, text);
 }

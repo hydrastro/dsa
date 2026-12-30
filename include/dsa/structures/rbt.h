@@ -14,25 +14,25 @@ extern "C" {
 /* Embed this node in an application record. Insertion initializes all
  * four fields. The tree owns the links while the node is in the tree.
  * No pointer bits are reserved and no integer needs to hold an address. */
-typedef struct rbt_node {
-  struct rbt_node *parent;
-  struct rbt_node *right;
-  struct rbt_node *left;
+typedef struct ds_rbt_node {
+  struct ds_rbt_node *parent;
+  struct ds_rbt_node *right;
+  struct ds_rbt_node *left;
   unsigned char color;
 } ds_rbt_node_t;
 
-#define RBT_RED 0
-#define RBT_BLACK 1
+#define DS_RBT_RED 0
+#define DS_RBT_BLACK 1
 
-#define RBT_GET_PARENT_FROM_NODE(node) ((node)->parent)
-#define RBT_GET_COLOR_FROM_NODE(node) ((node)->color)
-#define RBT_IS_RED_FROM_NODE(node) ((node)->color == RBT_RED)
-#define RBT_IS_BLACK_FROM_NODE(node) ((node)->color == RBT_BLACK)
-#define RBT_SET_RED_FROM_NODE(node) ((node)->color = RBT_RED)
-#define RBT_SET_BLACK_FROM_NODE(node) ((node)->color = RBT_BLACK)
-#define RBT_SET_COLOR_FROM_NODE(node, value) ((node)->color = (unsigned char)(value))
+#define DS_RBT_GET_PARENT_FROM_NODE(node) ((node)->parent)
+#define DS_RBT_GET_COLOR_FROM_NODE(node) ((node)->color)
+#define DS_RBT_IS_RED_FROM_NODE(node) ((node)->color == DS_RBT_RED)
+#define DS_RBT_IS_BLACK_FROM_NODE(node) ((node)->color == DS_RBT_BLACK)
+#define DS_RBT_SET_RED_FROM_NODE(node) ((node)->color = DS_RBT_RED)
+#define DS_RBT_SET_BLACK_FROM_NODE(node) ((node)->color = DS_RBT_BLACK)
+#define DS_RBT_SET_COLOR_FROM_NODE(node, value) ((node)->color = (unsigned char)(value))
 
-typedef struct rbt {
+typedef struct ds_rbt {
   ds_rbt_node_t *root;
   ds_rbt_node_t *nil;
   size_t size;
@@ -66,8 +66,8 @@ ds_rbt_smaller_than(ds_rbt_t *tree, ds_rbt_node_t *node_x, ds_rbt_node_t *key,
 void ds_rbt_left_rotate(ds_rbt_t *tree, ds_rbt_node_t *node_x);
 void ds_rbt_right_rotate(ds_rbt_t *tree, ds_rbt_node_t *node_x);
 void ds_rbt_insert_fixup(ds_rbt_t *tree, ds_rbt_node_t *node_z);
-void ds_rbt_insert(ds_rbt_t *tree, ds_rbt_node_t *node_z,
-                   int (*compare)(ds_rbt_node_t *, ds_rbt_node_t *));
+ds_status_t ds_rbt_insert(ds_rbt_t *tree, ds_rbt_node_t *node_z,
+                          int (*compare)(ds_rbt_node_t *, ds_rbt_node_t *));
 void ds_rbt_inorder_walk_helper(ds_rbt_t *tree, ds_rbt_node_t *node,
                                 void (*callback)(void *));
 void ds_rbt_inorder_walk(ds_rbt_t *tree, ds_rbt_node_t *node,
@@ -93,22 +93,14 @@ void ds_rbt_destroy_node(ds_rbt_t *tree, ds_rbt_node_t *node,
 void ds_rbt_destroy_recursive(ds_rbt_t *tree, ds_rbt_node_t *node,
                               void (*destroy)(ds_rbt_node_t *));
 void ds_rbt_destroy_tree(ds_rbt_t *tree, void (*destroy)(ds_rbt_node_t *));
-ds_rbt_node_t *
-ds_rbt_clone_recursive(ds_rbt_t *tree, ds_rbt_t *new_tree, ds_rbt_node_t *node,
-                       ds_rbt_node_t *(*clone_node)(ds_rbt_node_t *));
-/* Direct clone: NULL when the copy cannot be allocated, or when clone_node
- * returns NULL; the clones it made before are then not released (clone_ex
- * releases them). */
-ds_rbt_t *ds_rbt_clone(ds_rbt_t *tree,
-                       ds_rbt_node_t *(*clone_node)(ds_rbt_node_t *));
 /* Strong failure guarantee: NULL from clone_node rolls back the clones
  * made so far through destroy_clone and returns DS_ERR_CALLBACK;
  * DS_ERR_ALLOC when the copy itself cannot be allocated. All callbacks
  * are required. On any error *out is NULL and the source is unchanged. */
-ds_status_t ds_rbt_clone_ex(const ds_rbt_t *tree,
-                            ds_rbt_node_t *(*clone_node)(ds_rbt_node_t *),
-                            void (*destroy_clone)(ds_rbt_node_t *),
-                            ds_rbt_t **out);
+ds_status_t ds_rbt_clone(const ds_rbt_t *tree,
+                         ds_rbt_node_t *(*clone_node)(ds_rbt_node_t *),
+                         void (*destroy_clone)(ds_rbt_node_t *),
+                         ds_rbt_t **out);
 
 typedef int (*ds_rbt_compare_fn)(ds_rbt_node_t *a, ds_rbt_node_t *b,
                                  void *user);

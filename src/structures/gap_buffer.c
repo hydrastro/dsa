@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/structures/gap_buffer.h>
 #include <string.h>
 
@@ -14,6 +15,7 @@ static size_t gb_gap(const ds_gap_buffer_t *gb) {
  * goes, and in place the gap is not part of it. */
 static ds_status_t gb_grow(ds_gap_buffer_t *gb, size_t extra,
                            const void *text) {
+  ds_status_t alloc_status;
   size_t length = ds_gap_buffer_length(gb);
   size_t capacity;
   size_t tail = gb->capacity - gb->gap_end;
@@ -35,9 +37,10 @@ static ds_status_t gb_grow(ds_gap_buffer_t *gb, size_t extra,
     }
     capacity *= 2;
   }
-  data = (unsigned char *)ds_context_alloc(gb->context, capacity);
-  if (data == NULL) {
-    return DS_ERR_ALLOC;
+  data = (unsigned char *)ds_request_array(
+      &alloc_status, gb->context, capacity, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   if (gb->gap_start > 0) {
     memcpy(data, gb->data, gb->gap_start);

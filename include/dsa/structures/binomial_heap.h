@@ -8,7 +8,7 @@
  * has the shape of n written in binary.
  *
  * Users embed ds_binomial_heap_node_t in their own struct and recover it with
- * CAST() (or offsetof). The heap never allocates: nodes are owned by the
+ * DS_CAST() (or offsetof). The heap never allocates: nodes are owned by the
  * caller, which makes it usable from static or stack storage.
  *
  * The comparator orders whole nodes and receives the user pointer given at

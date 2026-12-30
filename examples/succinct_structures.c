@@ -15,7 +15,11 @@ static ds_status_t bitset_demo(void) {
 
   for (i = 0; i < 64; ++i) {
     if (i % 5 == 0) {
-      ds_bitset_set(bs, i);
+      status = ds_bitset_set(bs, i);
+      if (status != DS_OK) {
+        ds_bitset_destroy(bs);
+        return status;
+      }
     }
   }
   printf("bitset: %lu bits set, bit 10 = %d, bit 11 = %d\n",
@@ -36,10 +40,14 @@ static ds_status_t bitvector_demo(void) {
   /* set even positions, then freeze with build() to enable rank/select */
   for (i = 0; i < 32; ++i) {
     if (i % 2 == 0) {
-      ds_bitvector_set(bv, i, true);
+      status = ds_bitvector_set(bv, i, true);
+      if (status != DS_OK) {
+        ds_bitvector_destroy(bv);
+        return status;
+      }
     }
   }
-  status = ds_bitvector_build_ex(bv);
+  status = ds_bitvector_build(bv);
   if (status != DS_OK) {
     ds_bitvector_destroy(bv);
     return status;

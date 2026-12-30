@@ -11,11 +11,11 @@
 extern "C" {
 #endif
 
-typedef struct heap_node {
+typedef struct ds_heap_node {
   size_t index;
 } ds_heap_node_t;
 
-typedef struct heap {
+typedef struct ds_heap {
   ds_heap_node_t **data;
   size_t size;
   size_t capacity;
@@ -32,33 +32,23 @@ void ds_heapify_down(ds_heap_t *heap, size_t index,
  */
 
 ds_heap_t *ds_heap_create(size_t capacity, ds_context_t *context);
-/* Direct insert: when the array cannot grow, the node is not inserted
- * (heap->size is unchanged); insert_ex reports it */
-void ds_heap_insert(ds_heap_t *heap, ds_heap_node_t *node,
-                    int (*compare)(ds_heap_node_t *, ds_heap_node_t *));
 /* DS_ERR_ALLOC (or DS_ERR_OVERFLOW) when the array cannot grow, with the
  * heap unchanged */
-ds_status_t ds_heap_insert_ex(ds_heap_t *heap, ds_heap_node_t *node,
-                              int (*compare)(ds_heap_node_t *,
-                                             ds_heap_node_t *));
+ds_status_t ds_heap_insert(ds_heap_t *heap, ds_heap_node_t *node,
+                           int (*compare)(ds_heap_node_t *, ds_heap_node_t *));
 void *ds_heap_extract_root(ds_heap_t *heap,
                            int (*compare)(ds_heap_node_t *, ds_heap_node_t *));
 void *ds_heap_peek_root(ds_heap_t *heap);
 bool ds_heap_is_empty(ds_heap_t *heap);
 void ds_heap_destroy(ds_heap_t *heap, void (*destroy)(ds_heap_node_t *));
-/* Direct clone: NULL when the copy cannot be allocated, or when clone_node
- * returns NULL; the clones it made before are then not released (clone_ex
- * releases them). */
-ds_heap_t *ds_heap_clone(ds_heap_t *heap,
-                         ds_heap_node_t *(*clone_node)(ds_heap_node_t *));
 /* Strong failure guarantee: NULL from clone_node rolls back the clones
  * made so far through destroy_clone and returns DS_ERR_CALLBACK;
  * DS_ERR_ALLOC when the copy itself cannot be allocated. All callbacks
  * are required. On any error *out is NULL and the source is unchanged. */
-ds_status_t ds_heap_clone_ex(const ds_heap_t *heap,
-                             ds_heap_node_t *(*clone_node)(ds_heap_node_t *),
-                             void (*destroy_clone)(ds_heap_node_t *),
-                             ds_heap_t **out);
+ds_status_t ds_heap_clone(const ds_heap_t *heap,
+                          ds_heap_node_t *(*clone_node)(ds_heap_node_t *),
+                          void (*destroy_clone)(ds_heap_node_t *),
+                          ds_heap_t **out);
 
 /* Context-owned internal storage; NULL context chooses the default.
  * The context must outlive the container. On failure *out is NULL. */

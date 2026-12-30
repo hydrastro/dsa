@@ -87,40 +87,50 @@ static void arena_free(void *ptr, void *user) {
   (void)user;
 }
 
-void ds_arena_init(ds_arena_t *arena, void *buffer, size_t capacity) {
+ds_status_t ds_arena_init(ds_arena_t *arena, void *buffer, size_t capacity) {
   if (arena == NULL) {
-    return;
+    return DS_ERR_NULL;
+  }
+  if (capacity != 0 && buffer == NULL) {
+    return DS_ERR_NULL;
   }
   arena->buffer = (unsigned char *)buffer;
   arena->capacity = capacity;
   arena->offset = 0U;
-  arena->owns_buffer = 0;
+  arena->release = NULL;
+  arena->release_user = NULL;
   arena->alignment = DS_MAX_ALIGN;
+  return DS_OK;
 }
 
 ds_status_t ds_arena_create(ds_arena_t *arena, size_t capacity,
                             ds_context_t *context) {
   void *buffer;
+  ds_status_t st;
 
   if (arena == NULL) {
     return DS_ERR_NULL;
   }
-  buffer = ds_context_alloc(context, capacity);
-  if (buffer == NULL && capacity != 0U) {
-    ds_arena_init(arena, NULL, 0U);
-    return DS_ERR_ALLOC;
+  ds_arena_init(arena, NULL, 0U);
+  if (context == NULL) {
+    context = ds_default_context();
+  }
+  st = ds_context_try_alloc(context, capacity, 1, &buffer);
+  if (st != DS_OK) {
+    return st;
   }
   ds_arena_init(arena, buffer, capacity);
-  arena->owns_buffer = 1;
+  arena->release = context->free;
+  arena->release_user = context->user;
   return DS_OK;
 }
 
-void ds_arena_destroy(ds_arena_t *arena, ds_context_t *context) {
+void ds_arena_destroy(ds_arena_t *arena) {
   if (arena == NULL) {
     return;
   }
-  if (arena->owns_buffer) {
-    ds_context_free(context, arena->buffer);
+  if (arena->release != NULL && arena->buffer != NULL) {
+    arena->release(arena->buffer, arena->release_user);
   }
   ds_arena_init(arena, NULL, 0U);
 }
@@ -142,9 +152,13 @@ size_t ds_arena_remaining(const ds_arena_t *arena) {
   return arena->capacity - arena->offset;
 }
 
-void ds_context_use_arena(ds_context_t *context, ds_arena_t *arena) {
-  if (context == NULL) {
-    return;
+ds_status_t ds_context_use_arena(ds_context_t *context, ds_arena_t *arena) {
+  if (context == NULL || arena == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (!ds_size_is_pow2(arena->alignment) || arena->offset > arena->capacity ||
+      (arena->capacity != 0 && arena->buffer == NULL)) {
+    return DS_ERR_INVALID;
   }
   context->alloc = arena_alloc;
   context->calloc = arena_calloc;
@@ -152,6 +166,7 @@ void ds_context_use_arena(ds_context_t *context, ds_arena_t *arena) {
   context->free = arena_free;
   context->user = arena;
   context->resource = DS_RESOURCE_FALLIBLE | DS_RESOURCE_BOUNDED;
+  return DS_OK;
 }
 
 /* The free list lives in caller storage, possibly a character array.
@@ -229,6 +244,10 @@ ds_status_t ds_pool_storage_size(size_t block_size, size_t block_count,
   if (st != DS_OK) {
     return st;
   }
+  if (block_count == 0) {
+    *out_bytes = 0;
+    return DS_OK;
+  }
   /* worst-case padding before the first aligned block */
   return ds_size_mul_add(stride, block_count, alignment - 1U, out_bytes)
              ? DS_OK
@@ -240,7 +259,7 @@ ds_status_t ds_pool_init_buffer(ds_pool_t *pool, void *buffer,
                                 size_t alignment, size_t *out_count) {
   size_t stride, padding, usable;
   ds_status_t st;
-  if (pool == NULL) {
+  if (pool == NULL || (buffer == NULL && buffer_bytes != 0)) {
     return DS_ERR_NULL;
   }
   st = pool_stride(block_size, &alignment, &stride);
@@ -257,7 +276,8 @@ ds_status_t ds_pool_init_buffer(ds_pool_t *pool, void *buffer,
   /* only whole aligned blocks inside the caller's bytes */
   pool->block_count = usable / stride;
   pool->available_count = pool->block_count;
-  pool->owns_buffer = 0;
+  pool->release = NULL;
+  pool->release_user = NULL;
   pool_build_free_list(pool);
   if (out_count != NULL) {
     *out_count = pool->block_count;
@@ -275,12 +295,9 @@ ds_status_t ds_pool_init_aligned(ds_pool_t *pool, void *buffer,
   return ds_pool_init_buffer(pool, buffer, bytes, block_size, alignment, NULL);
 }
 
-void ds_pool_init(ds_pool_t *pool, void *buffer, size_t block_size,
-                  size_t block_count) {
-  if (pool != NULL &&
-      ds_pool_init_aligned(pool, buffer, block_size, block_count, 0U) != DS_OK) {
-    DS_RESET_OBJECT(ds_pool_t, *pool);
-  }
+ds_status_t ds_pool_init(ds_pool_t *pool, void *buffer, size_t block_size,
+                         size_t block_count) {
+  return ds_pool_init_aligned(pool, buffer, block_size, block_count, 0U);
 }
 
 ds_status_t ds_pool_create(ds_pool_t *pool, size_t block_size,
@@ -292,29 +309,34 @@ ds_status_t ds_pool_create(ds_pool_t *pool, size_t block_size,
   if (pool == NULL) {
     return DS_ERR_NULL;
   }
+  DS_RESET_OBJECT(ds_pool_t, *pool);
+  if (context == NULL) {
+    context = ds_default_context();
+  }
   st = ds_pool_storage_size(block_size, block_count, 0U, &total);
   if (st != DS_OK) {
     return st;
   }
-  buffer = ds_context_alloc(context, total);
-  if (buffer == NULL && total != 0U) {
-    return DS_ERR_ALLOC;
+  st = ds_context_try_alloc(context, total, 1, &buffer);
+  if (st != DS_OK) {
+    return st;
   }
   st = ds_pool_init_buffer(pool, buffer, total, block_size, 0U, &count);
   if (st != DS_OK) {
     ds_context_free(context, buffer);
     return st;
   }
-  pool->owns_buffer = 1;
+  pool->release = context->free;
+  pool->release_user = context->user;
   return DS_OK;
 }
 
-void ds_pool_destroy(ds_pool_t *pool, ds_context_t *context) {
+void ds_pool_destroy(ds_pool_t *pool) {
   if (pool == NULL) {
     return;
   }
-  if (pool->owns_buffer) {
-    ds_context_free(context, pool->base);
+  if (pool->release != NULL && pool->base != NULL) {
+    pool->release(pool->base, pool->release_user);
   }
   DS_RESET_OBJECT(ds_pool_t, *pool);
 }
@@ -402,9 +424,13 @@ static void pool_free(void *ptr, void *user) {
   pool->available_count++;
 }
 
-void ds_context_use_pool(ds_context_t *context, ds_pool_t *pool) {
-  if (context == NULL) {
-    return;
+ds_status_t ds_context_use_pool(ds_context_t *context, ds_pool_t *pool) {
+  if (context == NULL || pool == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (pool->block_size == 0 || !ds_size_is_pow2(pool->alignment) ||
+      (pool->block_count != 0 && pool->buffer == NULL)) {
+    return DS_ERR_INVALID;
   }
   context->alloc = pool_alloc;
   context->calloc = pool_calloc;
@@ -413,6 +439,7 @@ void ds_context_use_pool(ds_context_t *context, ds_pool_t *pool) {
   context->user = pool;
   context->resource = DS_RESOURCE_FREE | DS_RESOURCE_FALLIBLE |
                       DS_RESOURCE_BOUNDED | DS_RESOURCE_FIXED_BLOCK;
+  return DS_OK;
 }
 
 static void *debug_alloc(size_t size, void *user) {
@@ -581,10 +608,13 @@ static void *functions_realloc(void *ptr, size_t size, void *user) {
   return next;
 }
 
-void ds_context_use_allocator_functions(ds_context_t *context,
-                                        ds_allocator_functions_t *functions) {
-  if (context == NULL) {
-    return;
+ds_status_t ds_context_use_allocator_functions(
+    ds_context_t *context, ds_allocator_functions_t *functions) {
+  if (context == NULL || functions == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (functions->allocate == NULL || functions->release == NULL) {
+    return DS_ERR_UNSUPPORTED;
   }
   context->alloc = functions_alloc;
   context->calloc = functions_calloc;
@@ -592,6 +622,7 @@ void ds_context_use_allocator_functions(ds_context_t *context,
   context->free = functions_free;
   context->user = functions;
   context->resource = DS_RESOURCE_HEAP;
+  return DS_OK;
 }
 
 void ds_debug_allocator_init(ds_debug_allocator_t *debug,
@@ -603,20 +634,55 @@ void ds_debug_allocator_init(ds_debug_allocator_t *debug,
   DS_RESET_OBJECT(ds_debug_allocator_stats_t, debug->stats);
 }
 
-void ds_context_use_debug_allocator(ds_context_t *context,
-                                    ds_debug_allocator_t *debug) {
-  if (context == NULL) {
-    return;
+/* A debug allocator may itself be backed by another debug allocator.
+ * Reject a cycle (including one formed by rebinding the destination). */
+static const ds_context_t *debug_parent(const ds_context_t *ctx) {
+  const ds_debug_allocator_t *debug;
+  if (ctx == NULL || ctx->alloc != debug_alloc || ctx->user == NULL) {
+    return NULL;
+  }
+  debug = (const ds_debug_allocator_t *)ctx->user;
+  return debug->backing;
+}
+
+static bool debug_chain_valid(const ds_context_t *destination,
+                              const ds_context_t *backing) {
+  const ds_context_t *slow = backing;
+  const ds_context_t *fast = backing;
+  while (slow != NULL) {
+    if (slow == destination) {
+      return false;
+    }
+    slow = debug_parent(slow);
+    fast = debug_parent(debug_parent(fast));
+    if (slow != NULL && fast == slow) {
+      return false;
+    }
+  }
+  return true;
+}
+
+ds_status_t ds_context_use_debug_allocator(ds_context_t *context,
+                                           ds_debug_allocator_t *debug) {
+  if (context == NULL || debug == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (debug->backing == NULL) {
+    return DS_ERR_INVALID;
+  }
+  if (!debug_chain_valid(context, debug->backing)) {
+    return DS_ERR_INVALID;
+  }
+  if (ds_context_check_allocator(debug->backing) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
   }
   context->alloc = debug_alloc;
   context->calloc = debug_calloc;
   context->realloc = debug_realloc;
   context->free = debug_free;
   context->user = debug;
-  /* the debug layer adds a header and counts; it can do what its backing
-   * context can */
-  context->resource =
-      ds_context_resource(debug == NULL ? NULL : debug->backing);
+  context->resource = ds_context_resource(debug->backing);
+  return DS_OK;
 }
 
 void ds_debug_allocator_get_stats(const ds_debug_allocator_t *debug,

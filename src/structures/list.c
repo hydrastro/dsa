@@ -29,12 +29,16 @@ ds_status_t ds_list_create_context(ds_context_t *context, ds_list_t **out) {
   if (out == NULL) {
     return DS_ERR_NULL;
   }
+  *out = NULL;
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out =
       list_create_internal(context != NULL ? context : ds_default_context());
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
 }
 
-void ds_list_append(ds_list_t *list, ds_list_node_t *node) {
+static void list_append_unchecked(ds_list_t *list, ds_list_node_t *node) {
   node->next = list->nil;
   list->tail->next = node;
   list->tail = node;
@@ -44,7 +48,7 @@ void ds_list_append(ds_list_t *list, ds_list_node_t *node) {
   list->size += 1;
 }
 
-void ds_list_prepend(ds_list_t *list, ds_list_node_t *node) {
+static void list_prepend_unchecked(ds_list_t *list, ds_list_node_t *node) {
   node->next = list->head;
   list->head = node;
   list->nil->next = node; /* the sentinel always leads to the head */
@@ -68,55 +72,89 @@ ds_list_node_t *ds_list_search(ds_list_t *list, ds_list_node_t *node,
   return head;
 }
 
-void ds_list_insert_before(ds_list_t *list, ds_list_node_t *node,
-                           ds_list_node_t *next) {
-  ds_list_node_t *prev;
-  /* from the sentinel, whose next is the head, so that inserting before
-   * the head (or into an empty list) finds its predecessor too */
-  prev = list->nil;
-  while (prev->next != next) {
+/* Compare addresses only, so an absent position need not be dereferenced. */
+static ds_list_node_t *list_predecessor(ds_list_t *list,
+                                        ds_list_node_t *target) {
+  ds_list_node_t *prev = list->nil;
+  if (target == list->nil) {
+    return list->tail;
+  }
+  while (prev->next != list->nil) {
+    if (prev->next == target) {
+      return prev;
+    }
     prev = prev->next;
   }
-  node->next = next;
-  prev->next = node;
-  if (prev == list->nil) {
-    list->head = node;
-  }
-  if (next == list->nil) {
-    list->tail = node;
-  }
-  list->size += 1;
+  return NULL;
 }
 
-void ds_list_insert_after(ds_list_t *list, ds_list_node_t *node,
-                          ds_list_node_t *prev) {
+ds_status_t ds_list_link_after_member(ds_list_t *list, ds_list_node_t *node,
+                                      ds_list_node_t *prev) {
+  if (list == NULL || node == NULL || prev == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (node == list->nil || node == prev || node == prev->next) {
+    return DS_ERR_INVALID;
+  }
+  if (list->size == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
+  }
   node->next = prev->next;
   prev->next = node;
-
   if (prev == list->tail) {
     list->tail = node;
   }
-
   if (prev == list->nil) {
-    list->head = node; /* prev->next above was the sentinel's: the head */
+    list->head = node;
   }
-  list->size += 1;
+  ++list->size;
+  return DS_OK;
 }
 
-void ds_list_delete_node(ds_list_t *list, ds_list_node_t *node) {
+ds_status_t ds_list_insert_before(ds_list_t *list, ds_list_node_t *node,
+                                  ds_list_node_t *next) {
   ds_list_node_t *prev;
-  prev = list->nil;
-  while (prev->next != node) {
-    prev = prev->next;
+  if (list == NULL || node == NULL || next == NULL) {
+    return DS_ERR_NULL;
   }
-  prev->next = node->next; /* from the sentinel: it leads to the head */
-  if (node == list->head) {
-    list->head = node->next;
+  prev = list_predecessor(list, next);
+  if (prev == NULL) {
+    return DS_NOT_FOUND;
   }
+  return ds_list_link_after_member(list, node, prev);
+}
+
+ds_status_t ds_list_insert_after(ds_list_t *list, ds_list_node_t *node,
+                                 ds_list_node_t *prev) {
+  if (list == NULL || node == NULL || prev == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (prev != list->tail && list_predecessor(list, prev) == NULL) {
+    return DS_NOT_FOUND;
+  }
+  return ds_list_link_after_member(list, node, prev);
+}
+
+ds_status_t ds_list_delete_node(ds_list_t *list, ds_list_node_t *node) {
+  ds_list_node_t *prev;
+  if (list == NULL || node == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (node == list->nil) {
+    return DS_ERR_INVALID;
+  }
+  prev = list_predecessor(list, node);
+  if (prev == NULL) {
+    return DS_NOT_FOUND;
+  }
+  prev->next = node->next;
+  list->head = list->nil->next;
   if (node == list->tail) {
     list->tail = prev;
   }
-  list->size -= 1;
+  node->next = NULL;
+  --list->size;
+  return DS_OK;
 }
 
 void ds_list_delete(ds_list_t *list) {
@@ -125,12 +163,13 @@ void ds_list_delete(ds_list_t *list) {
   list->size = 0;
 }
 
-void ds_list_destroy_node(ds_list_t *list, ds_list_node_t *node,
-                          void (*destroy)(ds_list_node_t *)) {
-  ds_list_delete_node(list, node);
-  if (destroy != NULL) {
+ds_status_t ds_list_destroy_node(ds_list_t *list, ds_list_node_t *node,
+                                 void (*destroy)(ds_list_node_t *)) {
+  ds_status_t st = ds_list_delete_node(list, node);
+  if (st == DS_OK && destroy != NULL) {
     destroy(node);
   }
+  return st;
 }
 
 static void list_destroy_internal(ds_list_t *list, ds_list_destroy_fn destroy,
@@ -167,7 +206,7 @@ void ds_list_walk_forward(ds_list_t *list, ds_list_node_t *node,
   ds_list_node_t *cur;
   cur = node;
   while (cur != list->nil) {
-    callback(CAST(cur, void));
+    callback(DS_CAST(cur, void));
     cur = cur->next;
   }
 }
@@ -191,7 +230,7 @@ void ds_list_walk_backwards(ds_list_t *list, ds_list_node_t *node,
     next = cur->next;
     cur->next = rev; /* restored before the callback sees the node */
     rev = cur;
-    callback(CAST(cur, void));
+    callback(DS_CAST(cur, void));
     cur = next;
   }
 }
@@ -202,35 +241,10 @@ bool ds_list_is_empty(ds_list_t *list) {
   return result;
 }
 
-ds_list_t *ds_list_clone(ds_list_t *list,
-                         ds_list_node_t *(*clone_node)(ds_list_node_t *)) {
-  ds_list_t *new_list;
-  ds_list_node_t *current;
-  if (list == NULL || clone_node == NULL) {
-    return NULL;
-  }
-  new_list = list_create_internal(list->context);
-  if (new_list == NULL) {
-    return NULL;
-  }
-  current = list->head;
-  while (current != list->nil) {
-    ds_list_node_t *cloned_node = clone_node(current);
-    if (cloned_node == NULL) { /* the clones made so far are not released */
-      ds_list_destroy(new_list, NULL);
-      return NULL;
-    }
-    ds_list_append(new_list, cloned_node);
-    current = current->next;
-  }
-
-  return new_list;
-}
-
-ds_status_t ds_list_clone_ex(const ds_list_t *list,
-                             ds_list_node_t *(*clone_node)(ds_list_node_t *),
-                             void (*destroy_clone)(ds_list_node_t *),
-                             ds_list_t **out) {
+ds_status_t ds_list_clone(const ds_list_t *list,
+                          ds_list_node_t *(*clone_node)(ds_list_node_t *),
+                          void (*destroy_clone)(ds_list_node_t *),
+                          ds_list_t **out) {
   ds_list_t *copy;
   ds_list_node_t *current;
   if (out == NULL) {
@@ -250,7 +264,7 @@ ds_status_t ds_list_clone_ex(const ds_list_t *list,
       ds_list_destroy(copy, destroy_clone);
       return DS_ERR_CALLBACK;
     }
-    ds_list_append(copy, node);
+    list_append_unchecked(copy, node);
   }
   *out = copy;
   return DS_OK;
@@ -323,14 +337,14 @@ ds_status_t ds_list_clone_with(const ds_list_t *container,
       ds_list_destroy_with(copy, destroy, user);
       return st < 0 ? st : DS_ERR_CALLBACK;
     }
-    ds_list_append(copy, new_node);
+    list_append_unchecked(copy, new_node);
     node = node->next;
   }
   *out = copy;
   return DS_OK;
 }
 
-ds_status_t ds_list_append_ex(ds_list_t *container, ds_list_node_t *node) {
+ds_status_t ds_list_append(ds_list_t *container, ds_list_node_t *node) {
   if (container == NULL || node == NULL) {
     return DS_ERR_NULL;
   }
@@ -340,11 +354,11 @@ ds_status_t ds_list_append_ex(ds_list_t *container, ds_list_node_t *node) {
   if (container->size == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
-  ds_list_append(container, node);
+  list_append_unchecked(container, node);
   return DS_OK;
 }
 
-ds_status_t ds_list_prepend_ex(ds_list_t *container, ds_list_node_t *node) {
+ds_status_t ds_list_prepend(ds_list_t *container, ds_list_node_t *node) {
   if (container == NULL || node == NULL) {
     return DS_ERR_NULL;
   }
@@ -354,28 +368,8 @@ ds_status_t ds_list_prepend_ex(ds_list_t *container, ds_list_node_t *node) {
   if (container->size == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
-  ds_list_prepend(container, node);
+  list_prepend_unchecked(container, node);
   return DS_OK;
-}
-
-ds_status_t ds_list_remove_ex(ds_list_t *container, ds_list_node_t *target) {
-  size_t i;
-  ds_list_node_t *node;
-  if (container == NULL || target == NULL) {
-    return DS_ERR_NULL;
-  }
-  if (target == container->nil) {
-    return DS_ERR_INVALID;
-  }
-  node = container->head;
-  for (i = 0; i < container->size; ++i) {
-    if (node == target) {
-      ds_list_delete_node(container, node);
-      return DS_OK;
-    }
-    node = node->next;
-  }
-  return DS_NOT_FOUND;
 }
 
 ds_status_t ds_list_walk_reverse_with(ds_list_t *container,

@@ -21,12 +21,15 @@ int main(void) {
   ds_hash_table_config_init(&config);
   config.hash = hash_str;
   config.compare = cmp_str;
-  table = ds_hash_table_create_config(&config);
-
-  ds_hash_table_insert(table, "language", "C");
-  if (ds_hash_table_get(table, "language", &value) == DS_OK) {
-    printf("language=%s\n", (char *)value);
+  if (ds_hash_table_create_config(&config, &table) != DS_OK) {
+    return EXIT_FAILURE;
   }
+  if (ds_hash_table_insert(table, "language", "C") != DS_OK ||
+      ds_hash_table_get(table, "language", &value) != DS_OK) {
+    ds_hash_table_destroy(table);
+    return EXIT_FAILURE;
+  }
+  printf("language=%s\n", (char *)value);
 
   ds_hash_table_destroy(table);
   return EXIT_SUCCESS;

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/stage.h>
 #include <dsa/structures/enfilade.h>
@@ -132,6 +133,7 @@ static unsigned long en_rand(ds_enfilade_t *e) {
 }
 
 static ds_status_t en_node(ds_enfilade_t *e, size_t *out) {
+  ds_status_t alloc_status;
   size_t cap;
   void *p;
   if (e->free_list != EN_NONE) {
@@ -161,10 +163,10 @@ static ds_status_t en_node(ds_enfilade_t *e, size_t *out) {
     EN_GROW(parent, size_t)
     EN_GROW(prio, unsigned long)
 #undef EN_GROW
-    p = ds_context_resize_array(
-        e->context, e->data, e->capacity, cap, e->elem_size);
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, e->context, e->data, e->capacity, cap, e->elem_size);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     e->data = (unsigned char *)p;
     e->capacity = cap;

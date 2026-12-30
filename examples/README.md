@@ -25,6 +25,7 @@ The source is deliberately small enough to read alongside its public headers.
 | [meld_queues.c](meld_queues.c) | Preserve handles in a native meld or transfer a batch atomically across queue backends. |
 | [stream_totals.c](stream_totals.c) | Filter, widen and sum sensor readings without an intermediate collection. |
 | [scan_workspace.c](scan_workspace.c) | Size a typed scratch array and compute packet offsets in place. |
+| [network_maintenance.c](network_maintenance.c) | Replace weighted edges atomically and read the cost of the new forest. |
 | [route_update.c](route_update.c) | Replace a route atomically and distinguish a failed query from disconnection. |
 | [result_validation.c](result_validation.c) | Independent validation, typed payloads and selectable diagnostic logs. |
 | [result_ownership.c](result_ownership.c) | Shared subviews and preserving output on allocation failure. |
@@ -74,20 +75,20 @@ for its arguments. The other examples run without command-line arguments.
 | [intrusive_indexes](intrusive_indexes.c) | [intrusive_list](intrusive_list.c) | [intrusive_policies](intrusive_policies.c) |
 | [intrusive_sequences](intrusive_sequences.c) | [jellyfish_body](jellyfish_body.c) | [key_agreement](key_agreement.c) |
 | [localized_catalog](localized_catalog.c) | [matching_policy](matching_policy.c) | [meld_queues](meld_queues.c) |
-| [module_diagnostics](module_diagnostics.c) | [nearest_regions](nearest_regions.c) | [octet_keys](octet_keys.c) |
-| [ordered_policies](ordered_policies.c) | [owned_buffers](owned_buffers.c) | [owned_elements](owned_elements.c) |
-| [owned_list_clone](owned_list_clone.c) | [paged_catalog](paged_catalog.c) | [parallel_rounds](parallel_rounds.c) |
-| [persistent_hamt](persistent_hamt.c) | [persistent_sequences](persistent_sequences.c) | [persistent_trie](persistent_trie.c) |
-| [planar_graphs](planar_graphs.c) | [predecessor_buckets](predecessor_buckets.c) | [ranked_search](ranked_search.c) |
-| [relaxed_balance](relaxed_balance.c) | [release_delta](release_delta.c) | [repetitive_text](repetitive_text.c) |
-| [result_i18n](result_i18n.c) | [result_ownership](result_ownership.c) | [result_validation](result_validation.c) |
-| [route_update](route_update.c) | [scan_workspace](scan_workspace.c) | [search_index](search_index.c) |
-| [search_outcomes](search_outcomes.c) | [sensor_window](sensor_window.c) | [sequence_containers](sequence_containers.c) |
-| [sequence_policies](sequence_policies.c) | [set_families](set_families.c) | [shared_projects](shared_projects.c) |
-| [shared_routes](shared_routes.c) | [signal_bands](signal_bands.c) | [signed_datasets](signed_datasets.c) |
-| [sparse_wavelet](sparse_wavelet.c) | [sstable_reader](sstable_reader.c) | [stable_merge](stable_merge.c) |
-| [storage_stack](storage_stack.c) | [stream_totals](stream_totals.c) | [string_map](string_map.c) |
-| [succinct_structures](succinct_structures.c) | [succinct_trees](succinct_trees.c) | [symbol_sort](symbol_sort.c) |
-| [text_editing](text_editing.c) | [text_index](text_index.c) | [versioned_limits](versioned_limits.c) |
-| [versioned_routes](versioned_routes.c) | [word_sets](word_sets.c) | [worker_reports](worker_reports.c) |
-| [worst_case_heap](worst_case_heap.c) |  |  |
+| [module_diagnostics](module_diagnostics.c) | [nearest_regions](nearest_regions.c) | [network_maintenance](network_maintenance.c) |
+| [octet_keys](octet_keys.c) | [ordered_policies](ordered_policies.c) | [owned_buffers](owned_buffers.c) |
+| [owned_elements](owned_elements.c) | [owned_list_clone](owned_list_clone.c) | [paged_catalog](paged_catalog.c) |
+| [parallel_rounds](parallel_rounds.c) | [persistent_hamt](persistent_hamt.c) | [persistent_sequences](persistent_sequences.c) |
+| [persistent_trie](persistent_trie.c) | [planar_graphs](planar_graphs.c) | [predecessor_buckets](predecessor_buckets.c) |
+| [ranked_search](ranked_search.c) | [relaxed_balance](relaxed_balance.c) | [release_delta](release_delta.c) |
+| [repetitive_text](repetitive_text.c) | [result_i18n](result_i18n.c) | [result_ownership](result_ownership.c) |
+| [result_validation](result_validation.c) | [route_update](route_update.c) | [scan_workspace](scan_workspace.c) |
+| [search_index](search_index.c) | [search_outcomes](search_outcomes.c) | [sensor_window](sensor_window.c) |
+| [sequence_containers](sequence_containers.c) | [sequence_policies](sequence_policies.c) | [set_families](set_families.c) |
+| [shared_projects](shared_projects.c) | [shared_routes](shared_routes.c) | [signal_bands](signal_bands.c) |
+| [signed_datasets](signed_datasets.c) | [sparse_wavelet](sparse_wavelet.c) | [sstable_reader](sstable_reader.c) |
+| [stable_merge](stable_merge.c) | [storage_stack](storage_stack.c) | [stream_totals](stream_totals.c) |
+| [string_map](string_map.c) | [succinct_structures](succinct_structures.c) | [succinct_trees](succinct_trees.c) |
+| [symbol_sort](symbol_sort.c) | [text_editing](text_editing.c) | [text_index](text_index.c) |
+| [versioned_limits](versioned_limits.c) | [versioned_routes](versioned_routes.c) | [word_sets](word_sets.c) |
+| [worker_reports](worker_reports.c) | [worst_case_heap](worst_case_heap.c) |  |

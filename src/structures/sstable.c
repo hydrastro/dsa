@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/image.h"
 #include <dsa/core/checked.h>
@@ -143,6 +144,7 @@ static bool sst_cmp_valid(const ds_sstable_comparator_t *c) {
 
 static ds_status_t sst_grow(ds_context_t *ctx, unsigned char **buf,
                             size_t *cap, size_t need) {
+  ds_status_t alloc_status;
   size_t nc;
   void *q;
   if (need <= *cap) {
@@ -156,9 +158,9 @@ static ds_status_t sst_grow(ds_context_t *ctx, unsigned char **buf,
     }
     nc *= 2;
   }
-  q = ds_context_resize(ctx, *buf, *cap, nc);
-  if (q == NULL) {
-    return DS_ERR_ALLOC;
+  q = ds_request_resize(&alloc_status, ctx, *buf, *cap, nc, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   *buf = (unsigned char *)q;
   *cap = nc;
@@ -381,6 +383,7 @@ static ds_status_t sst_flush_block(ds_sstable_builder_t *b) {
 
 static ds_status_t sst_reserve_longs(ds_context_t *ctx, unsigned long **arr,
                                      size_t *cap, size_t first) {
+  ds_status_t alloc_status;
   size_t nc = *cap < first / 2 ? first : *cap * 2;
   size_t bytes;
   void *q;
@@ -388,9 +391,10 @@ static ds_status_t sst_reserve_longs(ds_context_t *ctx, unsigned long **arr,
       !ds_size_mul(nc, sizeof(unsigned long), &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  q = ds_context_resize(ctx, *arr, *cap * sizeof(unsigned long), bytes);
-  if (q == NULL) {
-    return DS_ERR_ALLOC;
+  q = ds_request_resize(
+      &alloc_status, ctx, *arr, *cap * sizeof(unsigned long), bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   *arr = (unsigned long *)q;
   *cap = nc;

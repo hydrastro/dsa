@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/pagoda.h>
 #include <string.h>
@@ -95,6 +96,7 @@ static size_t pg_merge(ds_pagoda_pool_t *p, size_t a, size_t b) {
 
 ds_status_t ds_pagoda_push(ds_pagoda_pool_t *pool, ds_pagoda_t *q,
                            const void *elem) {
+  ds_status_t alloc_status;
   size_t v;
   size_t cap;
   void *p;
@@ -111,22 +113,25 @@ ds_status_t ds_pagoda_push(ds_pagoda_pool_t *pool, ds_pagoda_t *q,
           cap > ((size_t)-1) / sizeof(size_t)) {
         return DS_ERR_OVERFLOW;
       }
-      p = ds_context_resize_array(
-          pool->context, pool->data, pool->capacity, cap, pool->elem_size);
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, pool->context, pool->data, pool->capacity, cap,
+          pool->elem_size);
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       pool->data = (unsigned char *)p;
-      p = ds_context_resize_array(
-          pool->context, pool->left, pool->capacity, cap, sizeof(size_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, pool->context, pool->left, pool->capacity, cap,
+          sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       pool->left = (size_t *)p;
-      p = ds_context_resize_array(
-          pool->context, pool->right, pool->capacity, cap, sizeof(size_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, pool->context, pool->right, pool->capacity, cap,
+          sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       pool->right = (size_t *)p;
       pool->capacity = cap;

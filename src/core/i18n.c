@@ -105,6 +105,10 @@ static ds_status_t i18n_init(ds_i18n_t *t, const ds_i18n_t *source,
     }
     t->source = source;
   }
+  if (ds_context_check_allocator(c->context) != DS_OK) {
+    t->source = NULL;
+    return DS_ERR_UNSUPPORTED;
+  }
   t->context = c->context;
   t->locale = i18n_copy(t->context, c->locale == NULL ? "en" : c->locale);
   t->fallback_locale = i18n_copy(

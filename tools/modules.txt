@@ -241,7 +241,7 @@ structures/splay_tree core/context
 structures/sstable algorithms/crc32c core/checked core/context core/iter core/stage structures/amq_iface
 structures/stack core/context
 structures/str core/context
-structures/str_io algorithms/str_algo
+structures/str_io algorithms/str_algo structures/str
 structures/str_io_posix
 structures/str_unicode structures/str structures/unicode_runtime
 structures/strict_fibonacci_heap core/context core/iter

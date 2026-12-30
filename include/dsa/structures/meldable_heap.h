@@ -25,7 +25,7 @@
  * update node->aux (free for the policy) and say whether to swap them.
  *
  * The heap is intrusive and never allocates: embed ds_meldable_heap_node_t
- * in your struct and recover it with CAST() or offsetof. The comparator
+ * in your struct and recover it with DS_CAST() or offsetof. The comparator
  * orders nodes (smallest on top) and receives the user pointer. Handles stay
  * valid while the node is in the heap, so any node can be removed and keys
  * can change in place (decrease or update).

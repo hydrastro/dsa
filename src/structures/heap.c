@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/structures/heap.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -115,6 +116,9 @@ ds_status_t ds_heap_create_context(size_t capacity, ds_context_t *context,
   if (capacity > (size_t)-1 / sizeof(ds_heap_node_t *)) {
     return DS_ERR_OVERFLOW;
   }
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = heap_create_internal(
       capacity, context != NULL ? context : ds_default_context());
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
@@ -122,6 +126,7 @@ ds_status_t ds_heap_create_context(size_t capacity, ds_context_t *context,
 
 ds_status_t ds_heap_insert_with(ds_heap_t *heap, ds_heap_node_t *node,
                                 ds_heap_compare_fn compare, void *user) {
+  ds_status_t alloc_status;
   if (heap == NULL || node == NULL || compare == NULL) {
     return DS_ERR_NULL;
   }
@@ -136,10 +141,10 @@ ds_status_t ds_heap_insert_with(ds_heap_t *heap, ds_heap_node_t *node,
       return DS_ERR_OVERFLOW;
     }
     new_capacity = heap->capacity == 0U ? 1U : heap->capacity * 2U;
-    new_data = (ds_heap_node_t **)ds_context_alloc_array(
-        heap->context, new_capacity, sizeof(*new_data));
-    if (new_data == NULL) {
-      return DS_ERR_ALLOC;
+    new_data = (ds_heap_node_t **)ds_request_array(
+        &alloc_status, heap->context, new_capacity, sizeof(*new_data));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     for (i = 0U; i < heap->size; i++) {
       new_data[i] = heap->data[i];
@@ -157,17 +162,13 @@ ds_status_t ds_heap_insert_with(ds_heap_t *heap, ds_heap_node_t *node,
   return DS_OK;
 }
 
-ds_status_t ds_heap_insert_ex(ds_heap_t *heap, ds_heap_node_t *node,
-                              int (*compare)(ds_heap_node_t *,
-                                             ds_heap_node_t *)) {
+ds_status_t ds_heap_insert(
+    ds_heap_t *heap, ds_heap_node_t *node,
+    int (*compare)(ds_heap_node_t *, ds_heap_node_t *)) {
   if (compare == NULL) {
     return DS_ERR_NULL;
   }
   return ds_heap_insert_with(heap, node, heap_compare_direct, &compare);
-}
-void ds_heap_insert(ds_heap_t *heap, ds_heap_node_t *node,
-                    int (*compare)(ds_heap_node_t *, ds_heap_node_t *)) {
-  (void)ds_heap_insert_ex(heap, node, compare);
 }
 
 ds_status_t ds_heap_extract_with(ds_heap_t *heap, ds_heap_compare_fn compare,
@@ -258,25 +259,10 @@ static bool heap_clone_nodes(const ds_heap_t *heap, ds_heap_t *copy,
   return true;
 }
 
-ds_heap_t *ds_heap_clone(ds_heap_t *heap,
-                         ds_heap_node_t *(*clone_node)(ds_heap_node_t *)) {
-  ds_heap_t *copy;
-  if (heap == NULL || clone_node == NULL) {
-    return NULL;
-  }
-  copy = heap_create_internal(heap->capacity, heap->context);
-  if (copy != NULL && !heap_clone_nodes(heap, copy, clone_node)) {
-    /* the clones made so far are not released */
-    ds_heap_destroy(copy, NULL);
-    copy = NULL;
-  }
-  return copy;
-}
-
-ds_status_t ds_heap_clone_ex(const ds_heap_t *heap,
-                             ds_heap_node_t *(*clone_node)(ds_heap_node_t *),
-                             void (*destroy_clone)(ds_heap_node_t *),
-                             ds_heap_t **out) {
+ds_status_t ds_heap_clone(const ds_heap_t *heap,
+                          ds_heap_node_t *(*clone_node)(ds_heap_node_t *),
+                          void (*destroy_clone)(ds_heap_node_t *),
+                          ds_heap_t **out) {
   ds_heap_t *copy;
   if (out == NULL) {
     return DS_ERR_NULL;

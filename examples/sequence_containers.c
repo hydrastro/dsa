@@ -3,7 +3,7 @@
  * Sequence containers: stack (LIFO), queue (FIFO), and deque (double-ended).
  *
  * All three share the intrusive pattern: embed the container's node in your
- * struct, hand its address in, and CAST() back out. They differ only in where
+ * struct, hand its address in, and DS_CAST() back out. They differ only in where
  * elements enter and leave. Pop/dequeue return the node (or the container's
  * nil sentinel when empty); the elements here are stack objects, so we free
  * nothing.
@@ -34,6 +34,10 @@ int main(void) {
   qi_t q[3];
   di_t d[3];
   int i;
+  int result = EXIT_FAILURE;
+  if (stack == NULL || queue == NULL || deque == NULL) {
+    goto done;
+  }
 
   for (i = 0; i < 3; ++i) {
     s[i].v = i;
@@ -42,41 +46,49 @@ int main(void) {
   }
 
   /* stack: last in, first out -> pops 2,1,0 */
-  ds_stack_push(stack, &s[0].node);
-  ds_stack_push(stack, &s[1].node);
-  ds_stack_push(stack, &s[2].node);
+  if (ds_stack_push(stack, &s[0].node) != DS_OK ||
+      ds_stack_push(stack, &s[1].node) != DS_OK ||
+      ds_stack_push(stack, &s[2].node) != DS_OK) {
+    goto done;
+  }
   printf("stack (LIFO):");
   while (!ds_stack_is_empty(stack)) {
-    printf(" %d", CAST(ds_stack_pop(stack), si_t)->v);
+    printf(" %d", DS_CAST(ds_stack_pop(stack), si_t)->v);
   }
   printf("\n");
 
   /* queue: first in, first out -> dequeues 0,1,2 */
-  ds_queue_enqueue(queue, &q[0].node);
-  ds_queue_enqueue(queue, &q[1].node);
-  ds_queue_enqueue(queue, &q[2].node);
+  if (ds_queue_enqueue(queue, &q[0].node) != DS_OK ||
+      ds_queue_enqueue(queue, &q[1].node) != DS_OK ||
+      ds_queue_enqueue(queue, &q[2].node) != DS_OK) {
+    goto done;
+  }
   printf("queue (FIFO):");
   while (queue->head != queue->nil) {
-    printf(" %d", CAST(ds_queue_dequeue(queue), qi_t)->v);
+    printf(" %d", DS_CAST(ds_queue_dequeue(queue), qi_t)->v);
   }
   printf("\n");
 
   /* deque: push to both ends, then drain from the front -> 1,0,2 */
-  ds_deque_push_back(deque, &d[0].node);
-  ds_deque_push_front(deque, &d[1].node);
-  ds_deque_push_back(deque, &d[2].node);
+  if (ds_deque_push_back(deque, &d[0].node) != DS_OK ||
+      ds_deque_push_front(deque, &d[1].node) != DS_OK ||
+      ds_deque_push_back(deque, &d[2].node) != DS_OK) {
+    goto done;
+  }
   printf("deque (front->back):");
   for (;;) {
     ds_deque_node_t *n = ds_deque_pop_front(deque);
     if (n == deque->nil) {
       break;
     }
-    printf(" %d", CAST(n, di_t)->v);
+    printf(" %d", DS_CAST(n, di_t)->v);
   }
   printf("\n");
 
+  result = EXIT_SUCCESS;
+done:
   ds_stack_destroy(stack, NULL);
   ds_queue_destroy(queue, NULL);
   ds_deque_destroy(deque, NULL);
-  return EXIT_SUCCESS;
+  return result;
 }

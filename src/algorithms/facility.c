@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/algorithms/facility.h>
 #include <dsa/algorithms/flow.h>
 #include <math.h>
@@ -391,6 +392,7 @@ ds_status_t ds_facility_location(const double *f, const double *c, size_t m,
                                  size_t n, ds_facility_method_t method,
                                  unsigned char *open, size_t *assign,
                                  double *out_cost, ds_context_t *context) {
+  ds_status_t alloc_status;
   unsigned char *cur;
   size_t i;
   size_t j;
@@ -406,9 +408,9 @@ ds_status_t ds_facility_location(const double *f, const double *c, size_t m,
   if (m == 0) {
     return DS_ERR_INVALID;
   }
-  cur = (unsigned char *)ds_context_calloc(context, m, 1);
-  if (cur == NULL) {
-    return DS_ERR_ALLOC;
+  cur = (unsigned char *)ds_request_zeroed(&alloc_status, context, m, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   memset(open, 0, m);
   if (method == DS_FACILITY_EXACT) {
@@ -724,6 +726,7 @@ ds_status_t ds_p_center(const double *dist, size_t n, size_t p,
                         ds_center_method_t method, size_t budget,
                         size_t *centers, double *out_radius,
                         ds_context_t *context) {
+  ds_status_t alloc_status;
   double *near;
   double *radii;
   size_t *scratch;
@@ -747,9 +750,9 @@ ds_status_t ds_p_center(const double *dist, size_t n, size_t p,
   if (n > ((size_t)-1) / n / sizeof(double)) {
     return DS_ERR_OVERFLOW;
   }
-  near = (double *)ds_context_alloc_array(context, n, sizeof(double));
-  if (near == NULL) {
-    return DS_ERR_ALLOC;
+  near = (double *)ds_request_array(&alloc_status, context, n, sizeof(double));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   *out_radius = fc_gonzalez(dist, n, p, centers, near);
   ds_context_free(context, near);

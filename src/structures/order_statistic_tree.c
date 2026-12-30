@@ -80,6 +80,9 @@ ds_status_t ds_ost_create_context(ds_ost_compare_fn compare, void *user,
     return DS_ERR_NULL;
   }
 
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = ost_create_internal(
       NULL, context != NULL ? context : ds_default_context(), compare, user);
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
@@ -148,7 +151,7 @@ static void ost_rebalance(ds_ost_t *tree, ds_ost_node_t *node) {
   }
 }
 
-bool ds_ost_insert(ds_ost_t *tree, ds_ost_node_t *node) {
+static bool ost_insert_unchecked(ds_ost_t *tree, ds_ost_node_t *node) {
   ds_ost_node_t *current;
   ds_ost_node_t *parent;
   int cmp = 0;
@@ -215,8 +218,8 @@ static void ost_transplant(ds_ost_t *tree, ds_ost_node_t *u,
   }
 }
 
-bool ds_ost_remove(ds_ost_t *tree, ds_ost_node_t *key,
-                   ds_ost_node_t **out_node) {
+static bool ost_remove_unchecked(ds_ost_t *tree, ds_ost_node_t *key,
+                                 ds_ost_node_t **out_node) {
   ds_ost_node_t *z;
   ds_ost_node_t *fixup_from;
   bool result = false;
@@ -409,7 +412,7 @@ ds_status_t ds_ost_walk_with(const ds_ost_t *container, ds_ost_visit_fn visit,
   return DS_OK;
 }
 
-ds_status_t ds_ost_insert_ex(ds_ost_t *container, ds_ost_node_t *node) {
+ds_status_t ds_ost_insert(ds_ost_t *container, ds_ost_node_t *node) {
   if (container == NULL || node == NULL) {
     return DS_ERR_NULL;
   }
@@ -419,7 +422,7 @@ ds_status_t ds_ost_insert_ex(ds_ost_t *container, ds_ost_node_t *node) {
   if (container->size == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
-  return ds_ost_insert(container, node) ? DS_OK : DS_EXISTS;
+  return ost_insert_unchecked(container, node) ? DS_OK : DS_EXISTS;
 }
 
 ds_status_t ds_ost_find_ex(ds_ost_t *container, ds_ost_node_t *key,
@@ -439,8 +442,8 @@ ds_status_t ds_ost_find_ex(ds_ost_t *container, ds_ost_node_t *key,
   return DS_OK;
 }
 
-ds_status_t ds_ost_remove_ex(ds_ost_t *container, ds_ost_node_t *key,
-                             ds_ost_node_t **out) {
+ds_status_t ds_ost_remove(ds_ost_t *container, ds_ost_node_t *key,
+                          ds_ost_node_t **out) {
   ds_ost_node_t *node;
   if (container == NULL || key == NULL || out == NULL) {
     return DS_ERR_NULL;
@@ -448,7 +451,7 @@ ds_status_t ds_ost_remove_ex(ds_ost_t *container, ds_ost_node_t *key,
   if (key == container->nil) {
     return DS_ERR_INVALID;
   }
-  if (!ds_ost_remove(container, key, &node)) {
+  if (!ost_remove_unchecked(container, key, &node)) {
     return DS_NOT_FOUND;
   }
   *out = node;
@@ -468,7 +471,7 @@ static ds_status_t ost_clone_visit(ds_ost_node_t *source, void *user) {
   if (st != DS_OK || node == NULL) {
     return st < 0 ? st : DS_ERR_CALLBACK;
   }
-  st = ds_ost_insert_ex(policy->copy, node);
+  st = ds_ost_insert(policy->copy, node);
   if (st != DS_OK) {
     policy->destroy(node, policy->user);
     return st < 0 ? st : DS_ERR_CALLBACK;

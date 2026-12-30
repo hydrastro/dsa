@@ -32,6 +32,10 @@ ds_status_t ds_bst_create_context(ds_context_t *context, ds_bst_t **out) {
   if (out == NULL) {
     return DS_ERR_NULL;
   }
+  *out = NULL;
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = bst_create_internal(context != NULL ? context : ds_default_context());
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
 }
@@ -81,9 +85,12 @@ ds_status_t ds_bst_insert_with(ds_bst_t *tree, ds_bst_node_t *node,
   }
   return bst_insert_core(tree, node, compare, user);
 }
-void ds_bst_insert(ds_bst_t *tree, ds_bst_node_t *node,
-                   int (*compare)(ds_bst_node_t *, ds_bst_node_t *)) {
-  (void)ds_bst_insert_with(tree, node, bst_compare_direct, &compare);
+ds_status_t ds_bst_insert(ds_bst_t *tree, ds_bst_node_t *node,
+                          int (*compare)(ds_bst_node_t *, ds_bst_node_t *)) {
+  if (compare == NULL) {
+    return DS_ERR_NULL;
+  }
+  return ds_bst_insert_with(tree, node, bst_compare_direct, &compare);
 }
 
 ds_bst_node_t *ds_bst_search(ds_bst_t *tree, ds_bst_node_t *data,
@@ -413,48 +420,10 @@ static bool bst_clone_subtree(const ds_bst_t *tree, ds_bst_t *new_tree,
   }
 }
 
-ds_bst_node_t *
-ds_bst_clone_recursive(ds_bst_t *tree, ds_bst_t *new_tree, ds_bst_node_t *node,
-                       ds_bst_node_t *(*clone_node)(ds_bst_node_t *)) {
-  ds_bst_node_t *copy;
-  bst_clone_policy_t policy;
-  policy.direct = clone_node;
-  policy.checked = NULL;
-  policy.user = NULL;
-  policy.status = DS_OK;
-  (void)bst_clone_subtree(tree, new_tree, node, &policy, &copy);
-  return copy;
-}
-
-ds_bst_t *ds_bst_clone(ds_bst_t *tree,
-                       ds_bst_node_t *(*clone_node)(ds_bst_node_t *)) {
-  ds_bst_t *new_tree;
-  bst_clone_policy_t policy;
-  policy.direct = clone_node;
-  policy.checked = NULL;
-  policy.user = NULL;
-  policy.status = DS_OK;
-  if (tree == NULL || clone_node == NULL) {
-    return NULL;
-  }
-  new_tree = bst_create_internal(tree->context);
-  if (new_tree == NULL) {
-    return NULL;
-  }
-  if (!bst_clone_subtree(tree, new_tree, tree->root, &policy,
-                         &new_tree->root)) {
-    ds_bst_destroy_tree(new_tree, NULL); /* the clones are not released */
-    return NULL;
-  }
-  new_tree->size = tree->size;
-
-  return new_tree;
-}
-
-ds_status_t ds_bst_clone_ex(const ds_bst_t *tree,
-                            ds_bst_node_t *(*clone_node)(ds_bst_node_t *),
-                            void (*destroy_clone)(ds_bst_node_t *),
-                            ds_bst_t **out) {
+ds_status_t ds_bst_clone(const ds_bst_t *tree,
+                         ds_bst_node_t *(*clone_node)(ds_bst_node_t *),
+                         void (*destroy_clone)(ds_bst_node_t *),
+                         ds_bst_t **out) {
   ds_bst_t *new_tree;
   bst_clone_policy_t policy;
   policy.direct = clone_node;

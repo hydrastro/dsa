@@ -1,6 +1,23 @@
+#include "core/requests.h"
 #include <dsa/structures/radix_trie.h>
 #include <stdlib.h>
 #include <string.h>
+
+typedef struct ds_radix_trie_node {
+  unsigned char *edge;
+  size_t edge_length;
+  struct ds_radix_trie_node **children;
+  size_t num_children;
+  bool is_terminal;
+  void *value;
+  struct ds_radix_trie_node *parent;
+} ds_radix_trie_node_t;
+
+struct ds_radix_trie {
+  ds_radix_trie_node_t *root;
+  size_t size;
+  ds_context_t *context; /* borrowed allocation owner */
+};
 
 static ds_radix_trie_node_t *radix_trie_new_node(ds_radix_trie_t *trie,
                                                  const unsigned char *edge,
@@ -57,6 +74,10 @@ ds_status_t ds_radix_trie_create_context(ds_context_t *context,
                                          ds_radix_trie_t **out) {
   if (out == NULL) {
     return DS_ERR_NULL;
+  }
+  *out = NULL;
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
   }
   *out = radix_trie_create_internal(context != NULL ? context
                                                     : ds_default_context());
@@ -138,8 +159,8 @@ static void radix_trie_free_new(ds_radix_trie_t *trie,
   ds_context_free(trie->context, node);
 }
 
-ds_status_t ds_radix_trie_insert_ex(ds_radix_trie_t *trie, const void *key,
-                                    size_t length, void *value) {
+ds_status_t ds_radix_trie_insert(ds_radix_trie_t *trie, const void *key,
+                                 size_t length, void *value) {
   const unsigned char *bytes = (const unsigned char *)key;
   ds_radix_trie_node_t *node;
   size_t offset = 0;
@@ -241,11 +262,6 @@ ds_status_t ds_radix_trie_insert_ex(ds_radix_trie_t *trie, const void *key,
       return DS_OK;
     }
   }
-}
-
-bool ds_radix_trie_insert(ds_radix_trie_t *trie, const void *key,
-                          size_t length, void *value) {
-  return ds_radix_trie_insert_ex(trie, key, length, value) == DS_OK;
 }
 
 static ds_radix_trie_node_t *radix_trie_find_node(ds_radix_trie_t *trie,
@@ -395,6 +411,7 @@ typedef struct rt_frame {
 static ds_status_t rt_enter(ds_radix_trie_t *trie, ds_radix_trie_node_t *node,
                             size_t prefix, unsigned char **buffer, size_t *cap,
                             ds_radix_trie_visit_fn callback, void *user) {
+  ds_status_t alloc_status;
   size_t needed;
   size_t i;
   if (node->edge_length > (size_t)-1 - prefix) {
@@ -410,9 +427,10 @@ static ds_status_t rt_enter(ds_radix_trie_t *trie, ds_radix_trie_node_t *node,
       }
       new_cap *= 2;
     }
-    grown = (unsigned char *)ds_context_alloc(trie->context, new_cap);
-    if (grown == NULL) {
-      return DS_ERR_ALLOC;
+    grown = (unsigned char *)ds_request_array(
+        &alloc_status, trie->context, new_cap, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     for (i = 0; i < prefix; i++) {
       grown[i] = (*buffer)[i];
@@ -435,6 +453,7 @@ static ds_status_t rt_enter(ds_radix_trie_t *trie, ds_radix_trie_node_t *node,
 static ds_status_t rt_push_frame(ds_radix_trie_t *trie, rt_frame_t **stack,
                                  size_t *depth, size_t *cap,
                                  ds_radix_trie_node_t *node, size_t prefix) {
+  ds_status_t alloc_status;
   if (*depth == *cap) {
     size_t new_cap = *cap == 0 ? 16 : *cap * 2;
     rt_frame_t *grown;
@@ -442,10 +461,10 @@ static ds_status_t rt_push_frame(ds_radix_trie_t *trie, rt_frame_t **stack,
     if (*cap > (size_t)-1 / 2 / sizeof(rt_frame_t)) {
       return DS_ERR_OVERFLOW;
     }
-    grown = (rt_frame_t *)ds_context_alloc_array(
-        trie->context, new_cap, sizeof(rt_frame_t));
-    if (grown == NULL) {
-      return DS_ERR_ALLOC;
+    grown = (rt_frame_t *)ds_request_array(
+        &alloc_status, trie->context, new_cap, sizeof(rt_frame_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     for (i = 0; i < *depth; i++) {
       grown[i] = (*stack)[i];

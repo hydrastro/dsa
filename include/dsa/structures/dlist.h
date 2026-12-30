@@ -12,12 +12,12 @@
 extern "C" {
 #endif
 
-typedef struct dlist_node {
-  struct dlist_node *next;
-  struct dlist_node *prev;
+typedef struct ds_dlist_node {
+  struct ds_dlist_node *next;
+  struct ds_dlist_node *prev;
 } ds_dlist_node_t;
 
-typedef struct dlist {
+typedef struct ds_dlist {
   size_t size;
   ds_dlist_node_t *head;
   ds_dlist_node_t *tail;
@@ -32,39 +32,41 @@ typedef struct dlist {
 ds_status_t ds_dlist_create_context(ds_context_t *context, ds_dlist_t **out);
 
 ds_dlist_t *ds_dlist_create(ds_context_t *context);
-void ds_dlist_append(ds_dlist_t *list, ds_dlist_node_t *node);
 
-void ds_dlist_prepend(ds_dlist_t *list, ds_dlist_node_t *node);
 ds_dlist_node_t *ds_dlist_search(ds_dlist_t *list, ds_dlist_node_t *node,
                                  int (*compare)(ds_dlist_node_t *,
                                                 ds_dlist_node_t *));
-void ds_dlist_insert_before(ds_dlist_t *list, ds_dlist_node_t *node,
-                            ds_dlist_node_t *next);
-void ds_dlist_insert_after(ds_dlist_t *list, ds_dlist_node_t *node,
-                           ds_dlist_node_t *prev);
-void ds_dlist_delete_node(ds_dlist_t *list, ds_dlist_node_t *node);
+/* Insertion requires a detached node. The position may be nil (before it
+ * appends, after it prepends). These operations check position or removal
+ * target membership in O(n). DS_NOT_FOUND leaves the list unchanged.
+ * destroy_node calls destroy only after a successful unlink. */
+ds_status_t ds_dlist_insert_before(ds_dlist_t *list, ds_dlist_node_t *node,
+                                   ds_dlist_node_t *next);
+ds_status_t ds_dlist_insert_after(ds_dlist_t *list, ds_dlist_node_t *node,
+                                  ds_dlist_node_t *prev);
+ds_status_t ds_dlist_delete_node(ds_dlist_t *list, ds_dlist_node_t *node);
+ds_status_t ds_dlist_destroy_node(ds_dlist_t *list, ds_dlist_node_t *node,
+                                  void (*destroy)(ds_dlist_node_t *));
+/* O(1) with a known position. The caller guarantees prev belongs to
+ * this list or is its sentinel. An unlink target must be a live member. */
+ds_status_t ds_dlist_link_after_member(ds_dlist_t *list, ds_dlist_node_t *node,
+                                       ds_dlist_node_t *prev);
+ds_status_t ds_dlist_unlink_member(ds_dlist_t *list, ds_dlist_node_t *node);
 void ds_dlist_delete(ds_dlist_t *list);
-void ds_dlist_destroy_node(ds_dlist_t *list, ds_dlist_node_t *node,
-                           void (*destroy)(ds_dlist_node_t *));
 void ds_dlist_destroy(ds_dlist_t *list, void (*destroy)(ds_dlist_node_t *));
 void ds_dlist_walk_forward(ds_dlist_t *list, ds_dlist_node_t *node,
                            void (*callback)(ds_dlist_node_t *));
 void ds_dlist_walk_backwards(ds_dlist_t *list, ds_dlist_node_t *node,
                              void (*callback)(ds_dlist_node_t *));
 bool ds_dlist_is_empty(ds_dlist_t *);
-/* Direct clone: NULL when the copy cannot be allocated, or when clone_node
- * returns NULL; the clones it made before are then not released (clone_ex
- * releases them). */
-ds_dlist_t *ds_dlist_clone(ds_dlist_t *list,
-                           ds_dlist_node_t *(*clone_node)(ds_dlist_node_t *));
 /* Strong failure guarantee: NULL from clone_node rolls back the clones
  * made so far through destroy_clone and returns DS_ERR_CALLBACK;
  * DS_ERR_ALLOC when the copy itself cannot be allocated. All callbacks
  * are required. On any error *out is NULL and the source is unchanged. */
-ds_status_t
-ds_dlist_clone_ex(const ds_dlist_t *list,
-                  ds_dlist_node_t *(*clone_node)(ds_dlist_node_t *),
-                  void (*destroy_clone)(ds_dlist_node_t *), ds_dlist_t **out);
+ds_status_t ds_dlist_clone(const ds_dlist_t *list,
+                           ds_dlist_node_t *(*clone_node)(ds_dlist_node_t *),
+                           void (*destroy_clone)(ds_dlist_node_t *),
+                           ds_dlist_t **out);
 
 /* Callback policies require stable topology during calls. Views are borrowed.
  * Walk stops on the first non-DS_OK result; find leaves out unchanged on
@@ -92,10 +94,8 @@ ds_status_t ds_dlist_clone_with(const ds_dlist_t *container,
                                 ds_context_t *context, ds_dlist_t **out);
 void ds_dlist_destroy_with(ds_dlist_t *container, ds_dlist_destroy_fn destroy,
                            void *user);
-ds_status_t ds_dlist_append_ex(ds_dlist_t *container, ds_dlist_node_t *node);
-ds_status_t ds_dlist_prepend_ex(ds_dlist_t *container, ds_dlist_node_t *node);
-/* Identity-based O(n) membership check before unlinking. */
-ds_status_t ds_dlist_remove_ex(ds_dlist_t *container, ds_dlist_node_t *target);
+ds_status_t ds_dlist_append(ds_dlist_t *container, ds_dlist_node_t *node);
+ds_status_t ds_dlist_prepend(ds_dlist_t *container, ds_dlist_node_t *node);
 
 /* Reverse traversal has the same callback contract as walk_with. */
 ds_status_t ds_dlist_walk_reverse_with(ds_dlist_t *container,

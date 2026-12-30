@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/octets.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/suffix_array.h>
@@ -212,6 +213,7 @@ static ds_status_t sa_core(const sa_text_t *s, size_t n, size_t k, size_t *sa,
 
 static ds_status_t sa_run(const sa_text_t *s, size_t n, size_t k,
                           size_t *out_sa, ds_context_t *ctx) {
+  ds_status_t alloc_status;
   size_t *sa;
   size_t bytes;
   ds_status_t st;
@@ -221,9 +223,9 @@ static ds_status_t sa_run(const sa_text_t *s, size_t n, size_t k,
   if (n == (size_t)-1 || !ds_size_mul(n + 1, sizeof(size_t), &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  sa = (size_t *)ds_context_alloc(ctx, bytes);
-  if (sa == NULL) {
-    return DS_ERR_ALLOC;
+  sa = (size_t *)ds_request_array(&alloc_status, ctx, bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   st = sa_core(s, n, k, sa, ctx);
   if (st == DS_OK) {
@@ -280,6 +282,7 @@ void ds_sa_inverse(const size_t *sa, size_t n, size_t *out_isa) {
 
 ds_status_t ds_sa_lcp(const unsigned char *s, size_t n, const size_t *sa,
                       size_t *out_lcp, ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t *rank;
   size_t i;
   size_t h = 0;
@@ -292,9 +295,9 @@ ds_status_t ds_sa_lcp(const unsigned char *s, size_t n, const size_t *sa,
   if (n > ((size_t)-1) / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  rank = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
-  if (rank == NULL) {
-    return DS_ERR_ALLOC;
+  rank = (size_t *)ds_request_array(&alloc_status, context, n, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   ds_sa_inverse(sa, n, rank);
   out_lcp[0] = 0;

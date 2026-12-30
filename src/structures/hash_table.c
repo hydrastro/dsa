@@ -1,3 +1,5 @@
+#include "core/requests.h"
+#include "core/callback.h"
 #include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/structures/hash_table.h>
@@ -42,8 +44,8 @@ static size_t hash_table_prime_capacity_at_least(size_t capacity) {
 }
 
 static bool hash_table_uses_probing(ds_hash_table_mode_t mode) {
-  return mode == HASH_LINEAR_PROBING || mode == HASH_QUADRATIC_PROBING ||
-         mode == HASH_CUSTOM_PROBING;
+  return mode == DS_HASH_LINEAR_PROBING || mode == DS_HASH_QUADRATIC_PROBING ||
+         mode == DS_HASH_CUSTOM_PROBING;
 }
 
 static void *ht_alloc(ds_hash_table_t *table, size_t size) {
@@ -115,11 +117,11 @@ static size_t ht_rebuild_capacity(const ds_hash_table_t *table) {
   double cap = (double)table->capacity;
   double live = (double)(table->size + 1);
   double used = live + (double)table->deleted;
-  if (used / cap <= HASH_TABLE_RESIZE_FACTOR) {
+  if (used / cap <= DS_HASH_TABLE_RESIZE_FACTOR) {
     return 0;
   }
   /* mostly tombstones: purge at the same capacity */
-  if (live / cap <= HASH_TABLE_RESIZE_FACTOR / 2.0) {
+  if (live / cap <= DS_HASH_TABLE_RESIZE_FACTOR / 2.0) {
     return table->capacity;
   }
   return ds_hash_next_prime_capacity(table->capacity);
@@ -159,9 +161,11 @@ static ds_hash_node_t *hash_table_first_node(const ds_hash_table_t *table) {
   return node;
 }
 
-static void *hash_table_list_bucket_create(ds_hash_table_t *table) {
+static ds_status_t hash_table_list_bucket_create(ds_hash_table_t *table,
+                                                  void **out) {
   (void)table;
-  return NULL;
+  *out = NULL;
+  return DS_OK;
 }
 
 static int hash_table_compare_keys(ds_hash_table_t *table, void *a, void *b,
@@ -190,13 +194,14 @@ hash_table_list_bucket_search(ds_hash_table_t *table, void *bucket, void *key,
   return NULL;
 }
 
-static void hash_table_list_bucket_insert(ds_hash_table_t *table,
+static ds_status_t hash_table_list_bucket_insert(ds_hash_table_t *table,
                                           void **bucket, ds_hash_node_t *node,
                                           int (*compare)(void *, void *)) {
   (void)table;
   (void)compare;
   node->next = (ds_hash_node_t *)*bucket;
   *bucket = node;
+  return DS_OK;
 }
 
 static ds_hash_node_t *
@@ -239,40 +244,33 @@ static void hash_table_list_bucket_destroy(ds_hash_table_t *table,
   }
 }
 
-static void hash_table_list_bucket_apply(ds_hash_table_t *table, void *bucket,
-                                         void (*callback)(ds_hash_node_t *,
-                                                          void *),
-                                         void *args) {
-  ds_hash_node_t *current;
-  ds_hash_node_t *next;
-  (void)table;
-  current = (ds_hash_node_t *)bucket;
-  while (current != NULL) {
-    next = current->next;
-    callback(current, args);
-    current = next;
-  }
-}
-
 static const ds_hash_bucket_store_t hash_table_list_bucket_store = {
     hash_table_list_bucket_create,  hash_table_list_bucket_search,
     hash_table_list_bucket_insert,  hash_table_list_bucket_remove,
-    hash_table_list_bucket_destroy, hash_table_list_bucket_apply};
+    hash_table_list_bucket_destroy};
 
-static bool hash_table_create_buckets(ds_hash_table_t *table) {
+static ds_status_t hash_table_create_buckets(ds_hash_table_t *table) {
   size_t i;
-  if (table->capacity > (size_t)-1 / sizeof(void *)) {
-    return false;
+  void *storage;
+  ds_status_t st = ds_context_try_alloc(table->context, table->capacity,
+                                        sizeof(void *), &storage);
+  if (st != DS_OK) {
+    return st;
   }
-  table->store.buckets =
-      (void **)ht_alloc(table, table->capacity * sizeof(void *));
-  if (table->store.buckets == NULL) {
-    return false;
-  }
+  table->store.buckets = (void **)storage;
   for (i = 0; i < table->capacity; i++) {
-    table->store.buckets[i] = table->bucket_store->create(table);
+    st = ds_callback_status(
+        table->bucket_store.create(table, &table->store.buckets[i]));
+    if (st != DS_OK) {
+      while (i != 0) {
+        --i;
+        table->bucket_store.destroy(table, table->store.buckets[i], NULL);
+      }
+      ht_free(table, table->store.buckets);
+      return st;
+    }
   }
-  return true;
+  return DS_OK;
 }
 
 static bool hash_table_create_entries(ds_hash_table_t *table) {
@@ -295,9 +293,9 @@ static bool hash_table_create_entries(ds_hash_table_t *table) {
 static void hash_table_destroy_store(ds_hash_table_t *table,
                                      void (*destroy)(ds_hash_node_t *)) {
   size_t i;
-  if (table->mode == HASH_CHAINING) {
+  if (table->mode == DS_HASH_CHAINING) {
     for (i = 0; i < table->capacity; i++) {
-      table->bucket_store->destroy(table, table->store.buckets[i], destroy);
+      table->bucket_store.destroy(table, table->store.buckets[i], destroy);
     }
     ht_free(table, table->store.buckets);
   } else if (hash_table_uses_probing(table->mode)) {
@@ -313,77 +311,95 @@ static void hash_table_destroy_store(ds_hash_table_t *table,
   }
 }
 
-static ds_hash_table_t *
-hash_table_create_internal(size_t capacity, ds_hash_table_mode_t mode,
-                           ds_hash_probing_func_t probing_func,
-                           const ds_hash_bucket_store_t *bucket_store,
-                           ds_context_t *context) {
+static ds_status_t ht_create(const ds_hash_table_config_t *config,
+                             ds_hash_table_t **out) {
+  ds_status_t alloc_status;
   ds_hash_table_t *table;
-  table = (ds_hash_table_t *)ds_context_alloc(context, sizeof(*table));
-  if (table == NULL) {
-    return NULL;
+  const ds_hash_bucket_store_t *store = config->bucket_store;
+  ds_hash_table_mode_t mode = config->mode;
+  size_t capacity = hash_table_prime_capacity_at_least(config->capacity);
+  ds_status_t st = DS_ERR_ALLOC;
+  *out = NULL;
+  if (mode == DS_HASH_CHAINING) {
+    if (store == NULL) {
+      store = &hash_table_list_bucket_store;
+    }
+    if (store->create == NULL || store->destroy == NULL ||
+        store->insert == NULL || store->remove == NULL ||
+        store->search == NULL) {
+      return DS_ERR_INVALID;
+    }
+    if (capacity > (size_t)-1 / sizeof(void *)) {
+      return DS_ERR_OVERFLOW;
+    }
+  } else if (!hash_table_uses_probing(mode)) {
+    return DS_ERR_INVALID;
+  } else if (capacity > (size_t)-1 / 2 / sizeof(ds_hash_node_t)) {
+    return DS_ERR_OVERFLOW;
   }
-
-  table->context = context != NULL ? context : ds_default_context();
-  table->deleted = 0;
-  table->capacity = hash_table_prime_capacity_at_least(capacity);
-  table->size = 0;
+  if (ds_context_check_allocator(config->context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  table = (ds_hash_table_t *)ds_request_array(
+      &alloc_status, config->context, sizeof(*table), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
+  }
+  DS_RESET_OBJECT(ds_hash_table_t, *table);
+  table->context = config->context != NULL ? config->context : ds_default_context();
+  table->capacity = capacity;
+  table->mode = mode;
+  if (mode == DS_HASH_CHAINING) {
+    table->bucket_store = *store;
+  }
+  table->probing_func = config->probing_func;
+  if (table->probing_func == NULL && mode != DS_HASH_CHAINING) {
+    table->probing_func = mode == DS_HASH_QUADRATIC_PROBING
+                              ? ds_hash_quadratic_probing : ds_hash_linear_probing;
+  }
+  table->config_hash = config->hash;
+  table->config_compare = config->compare;
+  table->config_clone_key = config->clone_key;
+  table->config_clone_value = config->clone_value;
+  table->config_clone_key_ex = config->clone_key_ex;
+  table->config_clone_value_ex = config->clone_value_ex;
+  table->config_destroy_key = config->destroy_key;
+  table->config_destroy_value = config->destroy_value;
+  table->config_user = config->user;
   table->nil = ht_alloc(table, sizeof(void *));
   table->tombstone = ht_alloc(table, sizeof(void *));
-  if (table->nil == NULL || table->tombstone == NULL) {
-    if (table->nil != NULL) {
-      ht_free(table, table->nil);
-    }
-    if (table->tombstone != NULL) {
-      ht_free(table, table->tombstone);
-    }
-    ds_context_free(context, table);
-    return NULL;
-  }
-  table->mode = mode;
-  table->last_node = NULL;
-  table->bucket_store = NULL;
-  table->config_hash = NULL;
-  table->config_compare = NULL;
-  table->config_clone_key = NULL;
-  table->config_clone_value = NULL;
-  table->config_clone_key_ex = NULL;
-  table->config_clone_value_ex = NULL;
-  table->config_destroy_key = NULL;
-  table->config_destroy_value = NULL;
-  table->config_user = NULL;
-
-  if (mode == HASH_CHAINING) {
-    if (bucket_store == NULL) {
-      table->bucket_store = ds_hash_table_linked_list_bucket_store();
-    } else {
-      table->bucket_store = bucket_store;
-    }
-    if (!hash_table_create_buckets(table)) {
-      goto fail;
-    }
-  } else if (hash_table_uses_probing(mode)) {
-    if (!hash_table_create_entries(table)) {
-      goto fail;
+  if (table->nil != NULL && table->tombstone != NULL) {
+    if (mode == DS_HASH_CHAINING) {
+      st = hash_table_create_buckets(table);
+    } else if (hash_table_create_entries(table)) {
+      st = DS_OK;
     }
   }
-
-  if (probing_func != NULL) {
-    table->probing_func = probing_func;
-  } else if (mode == HASH_LINEAR_PROBING || mode == HASH_CUSTOM_PROBING) {
-    table->probing_func = ds_hash_linear_probing;
-  } else if (mode == HASH_QUADRATIC_PROBING) {
-    table->probing_func = ds_hash_quadratic_probing;
-  } else {
-    table->probing_func = NULL;
+  if (st != DS_OK) {
+    ht_free(table, table->nil);
+    ht_free(table, table->tombstone);
+    ht_free(table, table);
+    return st;
   }
+  *out = table;
+  return DS_OK;
+}
 
-  return table;
-fail:
-  ht_free(table, table->nil);
-  ht_free(table, table->tombstone);
-  ds_context_free(context, table);
-  return NULL;
+static void ht_config(const ds_hash_table_t *table, ds_hash_table_config_t *c) {
+  c->capacity = table->capacity;
+  c->mode = table->mode;
+  c->probing_func = table->probing_func;
+  c->bucket_store = &table->bucket_store;
+  c->hash = table->config_hash;
+  c->compare = table->config_compare;
+  c->clone_key = table->config_clone_key;
+  c->clone_value = table->config_clone_value;
+  c->clone_key_ex = table->config_clone_key_ex;
+  c->clone_value_ex = table->config_clone_value_ex;
+  c->destroy_key = table->config_destroy_key;
+  c->destroy_value = table->config_destroy_value;
+  c->user = table->config_user;
+  c->context = table->context;
 }
 
 size_t ds_hash_quadratic_probing(size_t base_index, size_t iteration,
@@ -411,25 +427,23 @@ size_t ds_hash_func_string_djb2(void *key) {
 }
 
 size_t ds_hash_func_int(void *key) {
-  unsigned int num;
-  num = (unsigned int)*(int *)key;
-  num = ((num >> 16) ^ num) * 0x45d9f3bu;
-  num = ((num >> 16) ^ num) * 0x45d9f3bu;
-  num = (num >> 16) ^ num;
-  return (size_t)num;
+  unsigned long n = (unsigned int)*(int *)key;
+  n = (((n >> 16) ^ n) * 0x45d9f3bUL) & UINT_MAX;
+  n = (((n >> 16) ^ n) * 0x45d9f3bUL) & UINT_MAX;
+  return (size_t)((n >> 16) ^ n);
 }
 
 size_t ds_hash_func_size_t(void *key) {
-  size_t num;
-  num = *(size_t *)key;
-  num = (~num) + (num << 21);
-  num = num ^ (num >> 24);
-  num = (num + (num << 3)) + (num << 8);
-  num = num ^ (num >> 14);
-  num = (num + (num << 2)) + (num << 4);
-  num = num ^ (num >> 28);
-  num = num + (num << 31);
-  return num;
+  size_t n = *(const size_t *)key;
+  /* Promote shifts to at least unsigned long, including on narrow hosts.
+   * Reduce back to the key width after each mixing step. */
+  n = (size_t)(~(n + 0UL) + ((n + 0UL) << 21));
+  n = (size_t)(n ^ ((n + 0UL) >> 24));
+  n = (size_t)((n + 0UL) * 265UL);
+  n = (size_t)(n ^ ((n + 0UL) >> 14));
+  n = (size_t)((n + 0UL) * 21UL);
+  n = (size_t)(n ^ ((n + 0UL) >> 28));
+  return (size_t)(n + ((n + 0UL) << 31));
 }
 
 size_t ds_hash_func_pointer(void *key) { return (size_t)key; }
@@ -487,134 +501,44 @@ const ds_hash_bucket_store_t *ds_hash_table_linked_list_bucket_store(void) {
   return &hash_table_list_bucket_store;
 }
 
+static ds_hash_table_t *ht_direct(const ds_hash_table_config_t *config) {
+  ds_hash_table_t *table;
+  ds_status_t st;
+  if (config == NULL) {
+    return NULL;
+  }
+  st = ht_create(config, &table);
+  if (st != DS_OK) {
+    DS_CONTEXT_ERROR(config->context, st, "ds.hash_table/create_failed",
+                     "hash_table", "Could not create hash table");
+  }
+  return table;
+}
+
 ds_hash_table_t *ds_hash_table_create(size_t capacity,
                                       ds_hash_table_mode_t mode,
                                       ds_hash_probing_func_t probing_func,
                                       ds_context_t *context) {
-  return hash_table_create_internal(capacity, mode, probing_func, NULL,
-                                    context);
+  ds_hash_table_config_t config;
+  ds_hash_table_config_init(&config);
+  config.capacity = capacity;
+  config.mode = mode;
+  config.probing_func = probing_func;
+  config.context = context;
+  return ht_direct(&config);
 }
 
 ds_hash_table_t *
 ds_hash_table_create_chain(size_t capacity,
                            const ds_hash_bucket_store_t *bucket_store,
                            ds_context_t *context) {
-  return hash_table_create_internal(capacity, HASH_CHAINING, NULL,
-                                    bucket_store, context);
-}
-
-/* Rebuild at new_capacity, inserting the entries oldest first so that the
- * list keeps its insertion order. When memory runs out the current table
- * stays as it is, with every entry. */
-static void hash_table_resize_unlocked(ds_hash_table_t *table,
-                                       size_t new_capacity,
-                                       size_t (*hash_func)(void *),
-                                       int (*compare)(void *, void *)) {
-  ds_hash_table_t *new_table;
-  ds_hash_node_t *current;
-  void *old_nil;
-  void *old_tombstone;
-  new_table = hash_table_create_internal(new_capacity, table->mode,
-                                         table->probing_func,
-                                         table->bucket_store, table->context);
-  if (new_table == NULL) {
-    return; /* out of memory: keep the current table */
-  }
-  for (current = hash_table_first_node(table); current != NULL;
-       current = current->list_next) {
-    ds_hash_table_insert_with(new_table, current->key, current->value,
-                              hash_func, compare);
-  }
-  if (new_table->size != table->size) {
-    ds_hash_table_destroy_with(new_table, NULL);
-    return; /* out of memory: keep the current table */
-  }
-
-  hash_table_destroy_store(table, NULL);
-  old_nil = table->nil;
-  old_tombstone = table->tombstone;
-
-  table->capacity = new_table->capacity;
-  table->size = new_table->size;
-  table->store = new_table->store;
-  table->nil = new_table->nil;
-  table->tombstone = new_table->tombstone;
-  table->probing_func = new_table->probing_func;
-  table->bucket_store = new_table->bucket_store;
-  table->last_node = new_table->last_node;
-
-  ht_free(table, old_nil);
-  ht_free(table, old_tombstone);
-  ht_free(table, new_table);
-}
-
-void ds_hash_table_resize(ds_hash_table_t *table, size_t new_capacity,
-                          size_t (*hash_func)(void *),
-                          int (*compare)(void *, void *)) {
-  hash_table_resize_unlocked(table, new_capacity, hash_func, compare);
-}
-
-void ds_hash_table_insert_with(ds_hash_table_t *table, void *key, void *value,
-                               size_t (*hash_func)(void *),
-                               int (*compare)(void *, void *)) {
-  size_t base_index;
-  size_t index;
-  size_t iteration;
-  size_t tombstone_index;
-  ds_hash_node_t *new_node;
-  ds_hash_node_t *current;
-  if (table->mode == HASH_CHAINING) {
-    if ((double)table->size / (double)table->capacity >
-        HASH_TABLE_RESIZE_FACTOR) {
-      hash_table_resize_unlocked(table,
-                                 ds_hash_next_prime_capacity(table->capacity),
-                                 hash_func, compare);
-    }
-  } else if (ht_rebuild_capacity(table) != 0) {
-    hash_table_resize_unlocked(table, ht_rebuild_capacity(table), hash_func,
-                               compare);
-  }
-
-  base_index = hash_func(key) % table->capacity;
-  index = base_index;
-  iteration = 0;
-  tombstone_index = (size_t)-1;
-
-  if (table->mode == HASH_CHAINING) {
-    current = table->bucket_store->search(table, table->store.buckets[index],
-                                          key, compare);
-    if (current != NULL) {
-      current->value = value;
-      return;
-    }
-    new_node = ds_hash_node_create(table, key, value);
-    if (new_node == NULL) {
-      return; /* out of memory: not inserted (lookups will tell) */
-    }
-    hash_table_link_node(table, new_node);
-    table->bucket_store->insert(table, &table->store.buckets[index], new_node,
-                                compare);
-  } else if (hash_table_uses_probing(table->mode)) {
-    (void)iteration;
-    index = ht_find_slot(table, base_index, key, compare, &tombstone_index);
-    if (index != HT_NONE) {
-      table->store.entries[index].value = value;
-      return;
-    }
-    index = tombstone_index;
-    if (index == HT_NONE) {
-      return; /* cannot happen: the load stays below 1 */
-    }
-    if (table->store.entries[index].key == table->tombstone) {
-      table->deleted--;
-    }
-    table->store.entries[index].key = key;
-    table->store.entries[index].value = value;
-    table->store.entries[index].next = NULL;
-    hash_table_link_node(table, &table->store.entries[index]);
-  }
-
-  table->size++;
+  ds_hash_table_config_t config;
+  ds_hash_table_config_init(&config);
+  config.mode = DS_HASH_CHAINING;
+  config.capacity = capacity;
+  config.bucket_store = bucket_store;
+  config.context = context;
+  return ht_direct(&config);
 }
 
 ds_hash_node_t *ds_hash_table_lookup_node(ds_hash_table_t *table, void *key,
@@ -626,8 +550,8 @@ ds_hash_node_t *ds_hash_table_lookup_node(ds_hash_table_t *table, void *key,
     return NULL;
   }
   base_index = hash_func(key) % table->capacity;
-  if (table->mode == HASH_CHAINING) {
-    return table->bucket_store->search(table, table->store.buckets[base_index],
+  if (table->mode == DS_HASH_CHAINING) {
+    return table->bucket_store.search(table, table->store.buckets[base_index],
                                        key, compare);
   }
   if (hash_table_uses_probing(table->mode)) {
@@ -644,23 +568,27 @@ void *ds_hash_table_lookup(ds_hash_table_t *table, void *key,
                            int (*compare)(void *, void *)) {
   ds_hash_node_t *node;
   node = ds_hash_table_lookup_node(table, key, hash_func, compare);
+  if (table == NULL) {
+    return NULL;
+  }
   return node != NULL ? node->value : table->nil;
 }
 
-void ds_hash_table_remove_with(ds_hash_table_t *table, void *key,
-                               size_t (*hash_func)(void *),
-                               int (*compare)(void *, void *),
-                               void (*destroy)(ds_hash_node_t *)) {
+ds_status_t ds_hash_table_remove_with(ds_hash_table_t *table, void *key,
+                                      size_t (*hash_func)(void *),
+                                      int (*compare)(void *, void *),
+                                      void (*destroy)(ds_hash_node_t *)) {
   size_t base_index;
   size_t index;
-  size_t iteration;
   ds_hash_node_t *current;
+  if (table == NULL || hash_func == NULL) {
+    return DS_ERR_NULL;
+  }
   base_index = hash_func(key) % table->capacity;
   index = base_index;
-  iteration = 0;
 
-  if (table->mode == HASH_CHAINING) {
-    current = table->bucket_store->remove(table, &table->store.buckets[index],
+  if (table->mode == DS_HASH_CHAINING) {
+    current = table->bucket_store.remove(table, &table->store.buckets[index],
                                           key, compare);
     if (current != NULL) {
       hash_table_unlink_node(table, current);
@@ -669,10 +597,9 @@ void ds_hash_table_remove_with(ds_hash_table_t *table, void *key,
         destroy(current);
       }
       ht_free(table, current);
-      return;
+      return DS_OK;
     }
   } else if (hash_table_uses_probing(table->mode)) {
-    (void)iteration;
     index = ht_find_slot(table, base_index, key, compare, NULL);
     if (index != HT_NONE) {
       if (destroy != NULL) {
@@ -684,8 +611,10 @@ void ds_hash_table_remove_with(ds_hash_table_t *table, void *key,
       table->store.entries[index].next = NULL;
       table->size--;
       table->deleted++;
+      return DS_OK;
     }
   }
+  return DS_NOT_FOUND;
 }
 
 void ds_hash_table_for_each(ds_hash_table_t *table,
@@ -707,101 +636,13 @@ bool ds_hash_table_is_empty(ds_hash_table_t *table) {
 
 void ds_hash_table_destroy_with(ds_hash_table_t *table,
                                 void (*destroy)(ds_hash_node_t *)) {
+  if (table == NULL) {
+    return;
+  }
   hash_table_destroy_store(table, destroy);
   ht_free(table, table->nil);
   ht_free(table, table->tombstone);
   ht_free(table, table);
-}
-
-ds_hash_table_t *ds_hash_table_clone_callbacks(ds_hash_table_t *table,
-                                               void *(*clone_key)(void *),
-                                               void *(*clone_value)(void *)) {
-  ds_hash_table_t *new_table;
-  void *key;
-  void *value;
-  size_t i;
-  ds_hash_node_t *current;
-  ds_hash_node_t *new_node;
-  if (table->mode == HASH_CHAINING &&
-      table->bucket_store != ds_hash_table_linked_list_bucket_store()) {
-    return NULL;
-  }
-
-  new_table = hash_table_create_internal(table->capacity, table->mode,
-                                         table->probing_func,
-                                         table->bucket_store, table->context);
-  if (new_table == NULL) {
-    return NULL;
-  }
-
-  if (table->mode == HASH_CHAINING) {
-    for (i = 0; i < table->capacity; i++) {
-      current = (ds_hash_node_t *)table->store.buckets[i];
-      while (current != NULL) {
-        key = clone_key != NULL ? clone_key(current->key) : current->key;
-        value =
-            clone_value != NULL ? clone_value(current->value) : current->value;
-        new_node = ds_hash_node_create(new_table, key, value);
-        if (new_node == NULL) {
-          ds_hash_table_destroy_with(new_table, NULL);
-          return NULL;
-        }
-        hash_table_link_node(new_table, new_node);
-        new_table->bucket_store->insert(
-            new_table, &new_table->store.buckets[i], new_node, NULL);
-        new_table->size++;
-        current = current->next;
-      }
-    }
-  } else if (hash_table_uses_probing(table->mode)) {
-    for (i = 0; i < table->capacity; i++) {
-      if (table->store.entries[i].key == table->tombstone) {
-        /* keep the probe chains running through deleted slots */
-        new_table->store.entries[i].key = new_table->tombstone;
-        new_table->deleted++;
-      } else if (table->store.entries[i].key != table->nil) {
-        key = clone_key != NULL ? clone_key(table->store.entries[i].key)
-                                : table->store.entries[i].key;
-        value = clone_value != NULL
-                    ? clone_value(table->store.entries[i].value)
-                    : table->store.entries[i].value;
-        new_table->store.entries[i].key = key;
-        new_table->store.entries[i].value = value;
-        hash_table_link_node(new_table, &new_table->store.entries[i]);
-        new_table->size++;
-      }
-    }
-  }
-
-  return new_table;
-}
-
-ds_hash_table_t *ds_hash_table_clone_with(ds_hash_table_t *table,
-                                          void *(*clone_key)(void *),
-                                          void *(*clone_value)(void *),
-                                          size_t (*hash_func)(void *),
-                                          int (*compare)(void *, void *)) {
-  ds_hash_table_t *new_table;
-  ds_hash_node_t *current;
-  void *key;
-  void *value;
-  if (hash_func == NULL || compare == NULL) {
-    return NULL;
-  }
-  new_table = hash_table_create_internal(table->capacity, table->mode,
-                                         table->probing_func,
-                                         table->bucket_store, table->context);
-  if (new_table == NULL) {
-    return NULL;
-  }
-  /* oldest first, so the clone keeps the insertion order */
-  for (current = hash_table_first_node(table); current != NULL;
-       current = current->list_next) {
-    key = clone_key != NULL ? clone_key(current->key) : current->key;
-    value = clone_value != NULL ? clone_value(current->value) : current->value;
-    ds_hash_table_insert_with(new_table, key, value, hash_func, compare);
-  }
-  return new_table;
 }
 
 static size_t hash_table_config_hash(ds_hash_table_t *table, void *key) {
@@ -838,7 +679,7 @@ void ds_hash_table_config_init(ds_hash_table_config_t *config) {
     return;
   }
   config->capacity = 17U;
-  config->mode = HASH_CHAINING;
+  config->mode = DS_HASH_CHAINING;
   config->probing_func = NULL;
   config->bucket_store = NULL;
   config->hash = NULL;
@@ -853,217 +694,186 @@ void ds_hash_table_config_init(ds_hash_table_config_t *config) {
   config->context = NULL;
 }
 
-ds_hash_table_t *
-ds_hash_table_create_config(const ds_hash_table_config_t *config) {
-  ds_hash_table_t *table;
-  ds_context_t *context;
-
-  if (config == NULL) {
-    return NULL;
+/* Place a known absent key. Commit the order link only after the bucket
+ * accepts the node. For probing, slot is the first reusable entry. */
+static ds_status_t ht_place(ds_hash_table_t *t, size_t slot, void *key,
+                            void *value, int (*compare)(void *, void *)) {
+  ds_hash_node_t *node;
+  if (slot == HT_NONE || t->size == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
   }
-  context = config->context != NULL ? config->context : ds_default_context();
-  table = hash_table_create_internal(config->capacity, config->mode,
-                                     config->probing_func,
-                                     config->bucket_store, config->context);
-  if (table == NULL) {
-    DS_CONTEXT_ERROR(context, DS_ERR_ALLOC, "ds.hash_table/create_failed",
-                     "hash_table", "failed to create hash table");
-    return NULL;
+  if (t->mode == DS_HASH_CHAINING) {
+    ds_status_t st;
+    node = ds_hash_node_create(t, key, value);
+    if (node == NULL) {
+      return DS_ERR_ALLOC;
+    }
+    st = ds_callback_status(t->bucket_store.insert(
+        t, &t->store.buckets[slot], node, compare));
+    if (st != DS_OK) {
+      ht_free(t, node);
+      return st;
+    }
+  } else {
+    node = &t->store.entries[slot];
+    if (node->key == t->tombstone) {
+      --t->deleted;
+    }
+    node->key = key;
+    node->value = value;
+    node->next = NULL;
   }
-  table->context = context != NULL ? context : ds_default_context();
-  table->config_hash = config->hash;
-  table->config_compare = config->compare;
-  table->config_clone_key = config->clone_key;
-  table->config_clone_value = config->clone_value;
-  table->config_clone_key_ex = config->clone_key_ex;
-  table->config_clone_value_ex = config->clone_value_ex;
-  table->config_destroy_key = config->destroy_key;
-  table->config_destroy_value = config->destroy_value;
-  table->config_user = config->user;
-  return table;
+  hash_table_link_node(t, node);
+  ++t->size;
+  return DS_OK;
 }
 
-static bool ds_hash_table_resize_config_unlocked(ds_hash_table_t *table,
-                                                 size_t new_capacity) {
-  ds_hash_table_t *new_table;
-  ds_hash_node_t *current;
-  ds_hash_node_t *next;
-  size_t base_index;
+static ds_hash_node_t *ht_locate(ds_hash_table_t *t, void *key,
+                                  size_t (*hash)(void *),
+                                  int (*compare)(void *, void *),
+                                  size_t *slot) {
   size_t index;
-  size_t iteration;
-  size_t i;
-  void *old_nil;
-  void *old_tombstone;
-
-  new_table = hash_table_create_internal(new_capacity, table->mode,
-                                         table->probing_func,
-                                         table->bucket_store, table->context);
-  if (new_table == NULL) {
-    return false;
+  size_t h = hash != NULL ? hash(key) : hash_table_config_hash(t, key);
+  *slot = h % t->capacity;
+  if (t->mode == DS_HASH_CHAINING) {
+    return t->bucket_store.search(t, t->store.buckets[*slot], key, compare);
   }
-  new_table->context = table->context;
-  new_table->config_hash = table->config_hash;
-  new_table->config_compare = table->config_compare;
-  new_table->config_clone_key = table->config_clone_key;
-  new_table->config_clone_value = table->config_clone_value;
-  new_table->config_clone_key_ex = table->config_clone_key_ex;
-  new_table->config_clone_value_ex = table->config_clone_value_ex;
-  new_table->config_destroy_key = table->config_destroy_key;
-  new_table->config_destroy_value = table->config_destroy_value;
-  new_table->config_user = table->config_user;
+  index = ht_find_slot(t, *slot, key, compare, slot);
+  return index == HT_NONE ? NULL : &t->store.entries[index];
+}
 
-  /* oldest first, so the list keeps its insertion order */
-  current = hash_table_first_node(table);
-  while (current != NULL) {
-    next = current->list_next;
-    base_index =
-        hash_table_config_hash(new_table, current->key) % new_table->capacity;
-    index = base_index;
-    iteration = 0U;
-    if (new_table->mode == HASH_CHAINING) {
-      ds_hash_node_t *new_node;
-      new_node = ds_hash_node_create(new_table, current->key, current->value);
-      if (new_node == NULL) {
-        hash_table_destroy_store(new_table, NULL);
-        ht_free(new_table, new_table->nil);
-        ht_free(new_table, new_table->tombstone);
-        ht_free(new_table, new_table);
-        return false;
-      }
-      hash_table_link_node(new_table, new_node);
-      new_table->bucket_store->insert(
-          new_table, &new_table->store.buckets[index], new_node, NULL);
-      new_table->size++;
-    } else if (hash_table_uses_probing(new_table->mode)) {
-      (void)iteration;
-      (void)ht_find_slot(new_table, base_index, current->key, NULL, &index);
-      new_table->store.entries[index].key = current->key;
-      new_table->store.entries[index].value = current->value;
-      new_table->store.entries[index].next = NULL;
-      hash_table_link_node(new_table, &new_table->store.entries[index]);
-      new_table->size++;
+/* Build oldest first. Stage a pending insertion with the resize so an
+ * allocation or bucket failure preserves every address in the old table. */
+static ds_status_t ht_rebuild(ds_hash_table_t *t, size_t capacity,
+                              size_t (*hash)(void *),
+                              int (*compare)(void *, void *),
+                              bool adding, void *key, void *value) {
+  ds_hash_table_config_t config;
+  ds_hash_table_t *copy;
+  ds_hash_node_t *cur;
+  ds_status_t st;
+  size_t slot;
+  ht_config(t, &config);
+  config.capacity = capacity;
+  if (t->mode != DS_HASH_CHAINING &&
+      hash_table_prime_capacity_at_least(capacity) < t->size) {
+    return DS_ERR_RANGE;
+  }
+  st = ht_create(&config, &copy);
+  if (st != DS_OK) {
+    return st;
+  }
+  for (cur = hash_table_first_node(t); cur != NULL; cur = cur->list_next) {
+    /* Existing keys are unique. Avoid scanning the chain on every move. */
+    if (copy->mode == DS_HASH_CHAINING) {
+      size_t h = hash != NULL ? hash(cur->key)
+                              : hash_table_config_hash(copy, cur->key);
+      slot = h % copy->capacity;
+    } else if (ht_locate(copy, cur->key, hash, compare, &slot) != NULL) {
+      st = DS_ERR_CALLBACK;
+      break;
     }
-    current = next;
+    st = ht_place(copy, slot, cur->key, cur->value, compare);
+    if (st != DS_OK) {
+      break;
+    }
   }
+  if (st == DS_OK && adding) {
+    if (ht_locate(copy, key, hash, compare, &slot) != NULL) {
+      st = DS_ERR_CALLBACK;
+    } else {
+      st = ht_place(copy, slot, key, value, compare);
+    }
+  }
+  if (st != DS_OK) {
+    ds_hash_table_destroy_with(copy, NULL);
+    return st;
+  }
+  hash_table_destroy_store(t, NULL);
+  ht_free(t, t->nil);
+  ht_free(t, t->tombstone);
+  *t = *copy;
+  ht_free(t, copy);
+  return DS_OK;
+}
 
-  hash_table_destroy_store(table, NULL);
-  old_nil = table->nil;
-  old_tombstone = table->tombstone;
+ds_status_t ds_hash_table_resize(ds_hash_table_t *table, size_t capacity,
+                                 size_t (*hash)(void *),
+                                 int (*compare)(void *, void *)) {
+  if (table == NULL || (hash == NULL && table->config_hash == NULL)) {
+    return DS_ERR_NULL;
+  }
+  return ht_rebuild(table, capacity, hash, compare, false, NULL, NULL);
+}
 
-  table->capacity = new_table->capacity;
-  table->size = new_table->size;
-  table->store = new_table->store;
-  table->nil = new_table->nil;
-  table->tombstone = new_table->tombstone;
-  table->probing_func = new_table->probing_func;
-  table->bucket_store = new_table->bucket_store;
-  table->last_node = new_table->last_node;
+static ds_status_t ht_put(ds_hash_table_t *t, void *key, void *value,
+                          size_t (*hash)(void *),
+                          int (*compare)(void *, void *), bool take_key,
+                          bool require_new) {
+  size_t slot, capacity;
+  ds_hash_node_t *old;
+  if (key == t->nil || key == t->tombstone) {
+    return DS_ERR_INVALID;
+  }
+  old = ht_locate(t, key, hash, compare, &slot);
+  if (old != NULL) {
+    if (require_new) {
+      return DS_ERR_CALLBACK;
+    }
+    if (hash == NULL) {
+      if (t->config_destroy_value != NULL && old->value != NULL &&
+          old->value != value) {
+        t->config_destroy_value(old->value, t->config_user);
+      }
+      if (take_key && t->config_destroy_key != NULL && key != old->key) {
+        t->config_destroy_key(key, t->config_user);
+      }
+    }
+    old->value = value;
+    return DS_OK;
+  }
+  if (t->size == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (t->mode == DS_HASH_CHAINING) {
+    capacity = (double)t->size / (double)t->capacity > DS_HASH_TABLE_RESIZE_FACTOR
+                   ? ds_hash_next_prime_capacity(t->capacity) : 0;
+  } else {
+    capacity = ht_rebuild_capacity(t);
+  }
+  if (capacity != 0) {
+    return ht_rebuild(t, capacity, hash, compare, true, key, value);
+  }
+  return ht_place(t, slot, key, value, compare);
+}
 
-  ht_free(table, old_nil);
-  ht_free(table, old_tombstone);
-  ht_free(table, new_table);
-  (void)i;
-  return true;
+ds_status_t ds_hash_table_insert_with(ds_hash_table_t *table, void *key,
+                                      void *value, size_t (*hash)(void *),
+                                      int (*compare)(void *, void *)) {
+  if (table == NULL || hash == NULL) {
+    return DS_ERR_NULL;
+  }
+  return ht_put(table, key, value, hash, compare, false, false);
 }
 
 static ds_status_t ds_hash_table_insert_internal(ds_hash_table_t *table,
                                                  void *key, void *value,
-                                                 int destroy_key_on_update) {
-  size_t base_index;
-  size_t index;
-  size_t iteration;
-  size_t tombstone_index;
-  ds_hash_node_t *new_node;
-  ds_hash_node_t *current;
-
+                                                 int take_key) {
+  ds_status_t st;
   if (table == NULL) {
     return DS_CONTEXT_ERROR(NULL, DS_ERR_NULL, "ds.hash_table/null_table",
                             "hash_table", "hash table pointer is NULL");
   }
   if (table->config_hash == NULL || table->config_compare == NULL) {
-    return DS_CONTEXT_ERROR(
-        table->context, DS_ERR_INVALID, "ds.hash_table/missing_callbacks",
-        "hash_table",
-        "configured hash table requires hash and compare callbacks");
-  }
-
-  if (table->mode == HASH_CHAINING
-          ? (double)table->size / (double)table->capacity >
-                HASH_TABLE_RESIZE_FACTOR
-          : ht_rebuild_capacity(table) != 0) {
-    if (!ds_hash_table_resize_config_unlocked(
-            table, table->mode == HASH_CHAINING
-                       ? ds_hash_next_prime_capacity(table->capacity)
-                       : ht_rebuild_capacity(table))) {
-      return DS_CONTEXT_ERROR(table->context, DS_ERR_ALLOC,
-                              "ds.hash_table/resize_failed", "hash_table",
-                              "failed to resize hash table");
-    }
-  }
-
-  base_index = hash_table_config_hash(table, key) % table->capacity;
-  index = base_index;
-  iteration = 0U;
-  tombstone_index = (size_t)-1;
-
-  if (table->mode == HASH_CHAINING) {
-    current = table->bucket_store->search(table, table->store.buckets[index],
-                                          key, NULL);
-    if (current != NULL) {
-      if (table->config_destroy_value != NULL && current->value != value) {
-        table->config_destroy_value(current->value, table->config_user);
-      }
-      if (destroy_key_on_update && table->config_destroy_key != NULL &&
-          key != current->key) {
-        table->config_destroy_key(key, table->config_user);
-      }
-      current->value = value;
-      return DS_OK;
-    }
-    new_node = ds_hash_node_create(table, key, value);
-    if (new_node == NULL) {
-      return DS_CONTEXT_ERROR(table->context, DS_ERR_ALLOC,
-                              "ds.hash_table/node_alloc_failed", "hash_table",
-                              "failed to allocate hash node");
-    }
-    hash_table_link_node(table, new_node);
-    table->bucket_store->insert(table, &table->store.buckets[index], new_node,
-                                NULL);
-  } else if (hash_table_uses_probing(table->mode)) {
-    (void)iteration;
-    index = ht_find_slot(table, base_index, key, NULL, &tombstone_index);
-    if (index != HT_NONE) {
-      ds_hash_node_t *e = &table->store.entries[index];
-      if (table->config_destroy_value != NULL && e->value != value) {
-        table->config_destroy_value(e->value, table->config_user);
-      }
-      if (destroy_key_on_update && table->config_destroy_key != NULL &&
-          key != e->key) {
-        table->config_destroy_key(key, table->config_user);
-      }
-      e->value = value;
-      return DS_OK;
-    }
-    index = tombstone_index;
-    if (index == HT_NONE) {
-      return DS_CONTEXT_ERROR(table->context, DS_ERR_INTERNAL,
-                              "ds.hash_table/full", "hash_table",
-                              "no free slot found");
-    }
-    if (table->store.entries[index].key == table->tombstone) {
-      table->deleted--;
-    }
-    table->store.entries[index].key = key;
-    table->store.entries[index].value = value;
-    table->store.entries[index].next = NULL;
-    hash_table_link_node(table, &table->store.entries[index]);
-  } else {
     return DS_CONTEXT_ERROR(table->context, DS_ERR_INVALID,
-                            "ds.hash_table/invalid_mode", "hash_table",
-                            "invalid hash table mode");
+                            "ds.hash_table/missing_callbacks", "hash_table",
+                            "Configured table needs hash and compare callbacks");
   }
-
-  table->size++;
+  st = ht_put(table, key, value, NULL, NULL, take_key != 0, false);
+  if (st != DS_OK) {
+    return DS_CONTEXT_ERROR(table->context, st, "ds.hash_table/insert_failed",
+                            "hash_table", "Could not insert hash table entry");
+  }
   return DS_OK;
 }
 
@@ -1079,9 +889,7 @@ ds_status_t ds_hash_table_insert_take_key(ds_hash_table_t *table, void *key,
 
 ds_status_t ds_hash_table_get(ds_hash_table_t *table, void *key,
                               void **out_value) {
-  size_t base_index;
-  size_t index;
-  size_t iteration;
+  size_t slot;
   ds_hash_node_t *current;
 
   if (out_value != NULL) {
@@ -1099,25 +907,12 @@ ds_status_t ds_hash_table_get(ds_hash_table_t *table, void *key,
         "configured hash table requires hash and compare callbacks");
   }
 
-  base_index = hash_table_config_hash(table, key) % table->capacity;
-  index = base_index;
-  iteration = 0U;
-  if (table->mode == HASH_CHAINING) {
-    current = table->bucket_store->search(table, table->store.buckets[index],
-                                          (void *)key, NULL);
-    if (current != NULL) {
-      *out_value = current->value;
-      return DS_OK;
-    }
-  } else if (hash_table_uses_probing(table->mode)) {
-    (void)iteration;
-    index = ht_find_slot(table, base_index, key, NULL, NULL);
-    if (index != HT_NONE) {
-      *out_value = table->store.entries[index].value;
-      return DS_OK;
-    }
+  current = ht_locate(table, key, NULL, NULL, &slot);
+  if (current == NULL) {
+    return DS_NOT_FOUND;
   }
-  return DS_NOT_FOUND;
+  *out_value = current->value;
+  return DS_OK;
 }
 
 ds_status_t ds_hash_table_contains(ds_hash_table_t *table, void *key) {
@@ -1128,18 +923,21 @@ ds_status_t ds_hash_table_contains(ds_hash_table_t *table, void *key) {
 ds_status_t ds_hash_table_remove(ds_hash_table_t *table, void *key) {
   size_t base_index;
   size_t index;
-  size_t iteration;
   ds_hash_node_t *current;
 
   if (table == NULL) {
     return DS_CONTEXT_ERROR(NULL, DS_ERR_NULL, "ds.hash_table/null_table",
                             "hash_table", "hash table pointer is NULL");
   }
+  if (table->config_hash == NULL || table->config_compare == NULL) {
+    return DS_CONTEXT_ERROR(table->context, DS_ERR_INVALID,
+                            "ds.hash_table/missing_callbacks", "hash_table",
+                            "Configured table needs hash and compare callbacks");
+  }
   base_index = hash_table_config_hash(table, key) % table->capacity;
   index = base_index;
-  iteration = 0U;
-  if (table->mode == HASH_CHAINING) {
-    current = table->bucket_store->remove(table, &table->store.buckets[index],
+  if (table->mode == DS_HASH_CHAINING) {
+    current = table->bucket_store.remove(table, &table->store.buckets[index],
                                           (void *)key, NULL);
     if (current != NULL) {
       hash_table_unlink_node(table, current);
@@ -1149,7 +947,6 @@ ds_status_t ds_hash_table_remove(ds_hash_table_t *table, void *key) {
       return DS_OK;
     }
   } else if (hash_table_uses_probing(table->mode)) {
-    (void)iteration;
     index = ht_find_slot(table, base_index, key, NULL, NULL);
     if (index != HT_NONE) {
       hash_table_config_destroy_node(table, &table->store.entries[index]);
@@ -1196,14 +993,75 @@ static ds_status_t ht_clone_part(void *source,
   *out = direct(source, user);
   return *out != NULL ? DS_OK : DS_ERR_CALLBACK;
 }
-ds_status_t ds_hash_table_clone_ex(ds_hash_table_t *table, bool borrowed,
-                                   ds_context_t *context,
-                                   ds_hash_table_t **out) {
+ds_status_t ds_hash_table_clone_with(const ds_hash_table_t *table,
+                                     const ds_hash_table_config_t *target,
+                                     ds_hash_table_t **out) {
   ds_hash_table_t *copy;
   ds_hash_node_t *current;
   bool keys, values;
   void *key, *value;
   ds_status_t status;
+  if (out == NULL) {
+    return DS_ERR_NULL;
+  }
+  *out = NULL;
+  if (table == NULL || target == NULL) {
+    return DS_ERR_NULL;
+  }
+  keys = target->clone_key_ex != NULL || target->clone_key != NULL;
+  values = target->clone_value_ex != NULL || target->clone_value != NULL;
+  if (keys != (target->destroy_key != NULL) ||
+      values != (target->destroy_value != NULL)) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  status = ds_hash_table_create_config(target, &copy);
+  if (status != DS_OK) {
+    return status;
+  }
+  for (current = hash_table_first_node(table); current != NULL;
+       current = current->list_next) {
+    key = current->key;
+    value = current->value;
+    if (keys) {
+      status =
+          ht_clone_part(current->key, copy->config_clone_key_ex,
+                        copy->config_clone_key, copy->config_user, &key);
+      if (status != DS_OK) {
+        ds_hash_table_destroy(copy);
+        return status;
+      }
+    }
+    if (values) {
+      status =
+          ht_clone_part(current->value, copy->config_clone_value_ex,
+                        copy->config_clone_value, copy->config_user, &value);
+      if (status != DS_OK) {
+        if (keys) {
+          copy->config_destroy_key(key, copy->config_user);
+        }
+        ds_hash_table_destroy(copy);
+        return status;
+      }
+    }
+    status = ht_put(copy, key, value, NULL, NULL, false, true);
+    if (status != DS_OK) {
+      if (keys) {
+        copy->config_destroy_key(key, copy->config_user);
+      }
+      if (values && value != NULL) {
+        copy->config_destroy_value(value, copy->config_user);
+      }
+      ds_hash_table_destroy(copy);
+      return status;
+    }
+  }
+  *out = copy;
+  return DS_OK;
+}
+
+ds_status_t ds_hash_table_clone(ds_hash_table_t *table, bool borrowed,
+                                ds_context_t *context, ds_hash_table_t **out) {
+  ds_hash_table_config_t target;
   if (out == NULL) {
     return DS_ERR_NULL;
   }
@@ -1214,91 +1072,19 @@ ds_status_t ds_hash_table_clone_ex(ds_hash_table_t *table, bool borrowed,
   if (table->config_hash == NULL || table->config_compare == NULL) {
     return DS_ERR_UNSUPPORTED;
   }
-  keys = !borrowed && (table->config_clone_key_ex != NULL ||
-                       table->config_clone_key != NULL);
-  values = !borrowed && (table->config_clone_value_ex != NULL ||
-                         table->config_clone_value != NULL);
-  if (!borrowed && (keys != (table->config_destroy_key != NULL) ||
-                    values != (table->config_destroy_value != NULL))) {
-    return DS_ERR_UNSUPPORTED;
+  ht_config(table, &target);
+  if (context != NULL) {
+    target.context = context;
   }
-  copy = hash_table_create_internal(
-      table->capacity, table->mode, table->probing_func, table->bucket_store,
-      context != NULL ? context : table->context);
-  if (copy == NULL) {
-    return DS_ERR_ALLOC;
+  if (borrowed) {
+    target.clone_key = NULL;
+    target.clone_value = NULL;
+    target.clone_key_ex = NULL;
+    target.clone_value_ex = NULL;
+    target.destroy_key = NULL;
+    target.destroy_value = NULL;
   }
-
-  copy->config_hash = table->config_hash;
-  copy->config_compare = table->config_compare;
-  copy->config_user = table->config_user;
-  copy->config_clone_key = borrowed ? NULL : table->config_clone_key;
-  copy->config_clone_value = borrowed ? NULL : table->config_clone_value;
-  copy->config_clone_key_ex = borrowed ? NULL : table->config_clone_key_ex;
-  copy->config_clone_value_ex = borrowed ? NULL : table->config_clone_value_ex;
-  copy->config_destroy_key = borrowed ? NULL : table->config_destroy_key;
-  copy->config_destroy_value = borrowed ? NULL : table->config_destroy_value;
-  for (current = hash_table_first_node(table); current != NULL;
-       current = current->list_next) {
-    key = current->key;
-    value = current->value;
-    if (keys) {
-      status =
-          ht_clone_part(current->key, table->config_clone_key_ex,
-                        table->config_clone_key, table->config_user, &key);
-      if (status != DS_OK) {
-        ds_hash_table_destroy(copy);
-        return status;
-      }
-    }
-    if (values) {
-      status =
-          ht_clone_part(current->value, table->config_clone_value_ex,
-                        table->config_clone_value, table->config_user, &value);
-      if (status != DS_OK) {
-        if (keys) {
-          table->config_destroy_key(key, table->config_user);
-        }
-        ds_hash_table_destroy(copy);
-        return status;
-      }
-    }
-    status = ds_hash_table_contains(copy, key);
-    if (status == DS_NOT_FOUND) {
-      status = ds_hash_table_insert(copy, key, value);
-    } else if (status == DS_OK) {
-      status = DS_ERR_CALLBACK;
-    }
-    if (status != DS_OK) {
-      if (keys) {
-        table->config_destroy_key(key, table->config_user);
-      }
-      if (values) {
-        table->config_destroy_value(value, table->config_user);
-      }
-      ds_hash_table_destroy(copy);
-      return status;
-    }
-  }
-  *out = copy;
-  return DS_OK;
-}
-static ds_hash_table_t *hash_table_clone_impl(ds_hash_table_t *table,
-                                              bool borrowed) {
-  ds_hash_table_t *copy;
-  ds_status_t status = ds_hash_table_clone_ex(table, borrowed, NULL, &copy);
-  if (status != DS_OK) {
-    (void)DS_CONTEXT_ERROR(table != NULL ? table->context : NULL, status,
-                           "ds.hash_table/clone_failed", "hash_table",
-                           "hash table clone failed");
-  }
-  return copy;
-}
-ds_hash_table_t *ds_hash_table_clone(ds_hash_table_t *table) {
-  return hash_table_clone_impl(table, false);
-}
-ds_hash_table_t *ds_hash_table_clone_borrowed(ds_hash_table_t *table) {
-  return hash_table_clone_impl(table, true);
+  return ds_hash_table_clone_with(table, &target, out);
 }
 
 static ds_status_t hash_table_step(ds_iter_t *it, bool reverse,
@@ -1344,47 +1130,14 @@ ds_status_t ds_hash_table_walk_with(ds_hash_table_t *table,
   }
   return DS_OK;
 }
-ds_status_t
-ds_hash_table_create_config_ex(const ds_hash_table_config_t *config,
-                               ds_hash_table_t **out) {
-  ds_hash_table_config_t normalized;
-  const ds_hash_bucket_store_t *store;
-  size_t capacity, limit;
+ds_status_t ds_hash_table_create_config(const ds_hash_table_config_t *config,
+                                        ds_hash_table_t **out) {
   if (out == NULL) {
     return DS_ERR_NULL;
   }
   *out = NULL;
-  if (config == NULL) {
+  if (config == NULL || config->hash == NULL || config->compare == NULL) {
     return DS_ERR_NULL;
   }
-  if (config->mode != HASH_CHAINING &&
-      !hash_table_uses_probing(config->mode)) {
-    return DS_ERR_INVALID;
-  }
-  if (config->hash == NULL || config->compare == NULL) {
-    return DS_ERR_NULL;
-  }
-  store = config->bucket_store;
-  if (config->mode == HASH_CHAINING && store != NULL &&
-      (store->create == NULL || store->search == NULL ||
-       store->insert == NULL || store->remove == NULL ||
-       store->destroy == NULL || store->apply == NULL)) {
-    return DS_ERR_INVALID;
-  }
-  limit = config->mode == HASH_CHAINING
-              ? (size_t)-1 / sizeof(void *)
-              : (size_t)-1 / 2 / sizeof(ds_hash_node_t);
-  if (config->capacity > limit) {
-    return DS_ERR_OVERFLOW;
-  }
-  capacity = hash_table_prime_capacity_at_least(config->capacity);
-  if (capacity < config->capacity || capacity > limit) {
-    return DS_ERR_OVERFLOW;
-  }
-  normalized = *config;
-  if (normalized.context == NULL) {
-    normalized.context = ds_default_context();
-  }
-  *out = ds_hash_table_create_config(&normalized);
-  return *out != NULL ? DS_OK : DS_ERR_ALLOC;
+  return ht_create(config, out);
 }

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/octets.h"
 #include <dsa/core/checked.h>
@@ -90,6 +91,7 @@ static unsigned ri_symbol(const unsigned char *text, const size_t *sa,
 ds_status_t ds_rindex_build(ds_rindex_t *r, const unsigned char *text,
                             size_t n, ds_fm_sa_builder_t builder,
                             ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t *sa;
   size_t rows;
   size_t bytes;
@@ -111,9 +113,9 @@ ds_status_t ds_rindex_build(ds_rindex_t *r, const unsigned char *text,
   if (!DS_OCTETS_FIT(text, n)) {
     return DS_ERR_RANGE;
   }
-  sa = (size_t *)ds_context_alloc(context, bytes);
-  if (sa == NULL) {
-    return DS_ERR_ALLOC;
+  sa = (size_t *)ds_request_array(&alloc_status, context, bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   /* row 0 is the marker suffix, then the text's suffixes in order */
   sa[0] = n;

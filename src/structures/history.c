@@ -646,6 +646,9 @@ ds_status_t ds_history_create_context(const ds_history_ops_t *ops,
       ops->destroy_state == NULL || ops->apply == NULL) {
     return DS_ERR_NULL;
   }
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = history_create(ops, config, context);
   return *out == NULL ? DS_ERR_ALLOC : DS_OK;
 }
@@ -686,7 +689,7 @@ void ds_history_set_checkpoint_interval(ds_history_t *history,
   history->checkpoint_interval = interval;
 }
 
-ds_status_t ds_history_transaction_begin_ex(ds_history_t *history) {
+ds_status_t ds_history_transaction_begin(ds_history_t *history) {
   if (history == NULL) {
     return DS_ERR_NULL;
   }
@@ -695,10 +698,6 @@ ds_status_t ds_history_transaction_begin_ex(ds_history_t *history) {
   }
   history->transaction_depth++;
   return DS_OK;
-}
-
-void ds_history_transaction_begin(ds_history_t *history) {
-  (void)ds_history_transaction_begin_ex(history);
 }
 
 void ds_history_transaction_commit(ds_history_t *history) {
@@ -1771,13 +1770,8 @@ static bool history_serialize_branches_portable(
   return true;
 }
 
-void ds_history_archive_init(ds_history_archive_t *archive,
-                             ds_context_t *context) {
-  (void)ds_history_archive_init_context(archive, context);
-}
-
-ds_status_t ds_history_archive_init_ex(ds_history_archive_t *a,
-                                       ds_context_t *context) {
+ds_status_t ds_history_archive_init(ds_history_archive_t *a,
+                                    ds_context_t *context) {
   if (a == NULL) {
     return DS_ERR_NULL;
   }
@@ -1788,7 +1782,7 @@ ds_status_t ds_history_archive_init_ex(ds_history_archive_t *a,
 
 ds_status_t ds_history_archive_init_context(ds_history_archive_t *a,
                                             ds_context_t *context) {
-  return ds_history_archive_init_ex(a, context);
+  return ds_history_archive_init(a, context);
 }
 
 ds_status_t ds_history_archive_status(const ds_history_archive_t *a) {

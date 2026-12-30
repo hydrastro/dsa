@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/octets.h"
 #include "core/pattern_masks.h"
 #include <dsa/core/checked.h>
@@ -1867,10 +1868,13 @@ static size_t cw_child(const cw_t *t, size_t v, unsigned char c) {
   return t->hkey[h] == 0 ? CW_NONE : t->hval[h];
 }
 
-ds_status_t ds_commentz_walter_search_ex(
-    const unsigned char *text, size_t n, const unsigned char *const *patterns,
-    const size_t *lengths, size_t count, ds_multi_match_func_t on_match,
-    void *user, size_t *out_count, ds_context_t *context) {
+ds_status_t ds_commentz_walter_search(const unsigned char *text, size_t n,
+                                      const unsigned char *const *patterns,
+                                      const size_t *lengths, size_t count,
+                                      ds_multi_match_func_t on_match,
+                                      void *user, size_t *out_count,
+                                      ds_context_t *context) {
+  ds_status_t alloc_status;
   cw_t t;
   size_t total = 1;
   size_t wmin = CW_NONE;
@@ -1932,9 +1936,9 @@ ds_status_t ds_commentz_walter_search_ex(
       !ds_size_mul_add(words, sizeof(size_t), total, &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  block = (size_t *)ds_context_alloc(context, bytes);
-  if (block == NULL) {
-    return DS_ERR_ALLOC;
+  block = (size_t *)ds_request_array(&alloc_status, context, bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t.depth = block;
   t.fail = t.depth + total;
@@ -2089,15 +2093,4 @@ done:
     *out_count = found;
   }
   return st;
-}
-
-size_t ds_commentz_walter_search(const unsigned char *text, size_t n,
-                                 const unsigned char *const *patterns,
-                                 const size_t *lengths, size_t count,
-                                 ds_multi_match_func_t on_match, void *user,
-                                 ds_context_t *context) {
-  size_t found = 0;
-  (void)ds_commentz_walter_search_ex(text, n, patterns, lengths, count,
-                                     on_match, user, &found, context);
-  return found;
 }

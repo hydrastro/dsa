@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/distance.h"
 #include <dsa/core/checked.h>
@@ -23,6 +24,7 @@ static ds_status_t graph_grown(size_t current, size_t minimum, size_t item,
 }
 
 static ds_status_t graph_reserve_vertices(ds_graph_t *graph, size_t capacity) {
+  ds_status_t alloc_status;
   ds_graph_vertex_t *vertices;
   size_t i;
   size_t bytes;
@@ -32,11 +34,11 @@ static ds_status_t graph_reserve_vertices(ds_graph_t *graph, size_t capacity) {
   if (!ds_size_mul(capacity, sizeof(*vertices), &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  vertices = (ds_graph_vertex_t *)ds_context_resize(
-      graph->context, graph->vertices, graph->vertex_count * sizeof(*vertices),
-      bytes);
-  if (vertices == NULL) {
-    return DS_ERR_ALLOC;
+  vertices = (ds_graph_vertex_t *)ds_request_resize(
+      &alloc_status, graph->context, graph->vertices,
+      graph->vertex_count * sizeof(*vertices), bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (i = graph->vertex_capacity; i < capacity; i++) {
     vertices[i].data = NULL;
@@ -51,6 +53,7 @@ static ds_status_t graph_reserve_vertices(ds_graph_t *graph, size_t capacity) {
 
 static ds_status_t graph_reserve_edges(ds_graph_t *graph, size_t vertex,
                                        size_t capacity) {
+  ds_status_t alloc_status;
   ds_graph_edge_t *edges;
   size_t bytes;
   if (capacity <= graph->vertices[vertex].edge_capacity) {
@@ -59,30 +62,44 @@ static ds_status_t graph_reserve_edges(ds_graph_t *graph, size_t vertex,
   if (!ds_size_mul(capacity, sizeof(*edges), &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  edges = (ds_graph_edge_t *)ds_context_resize(
-      graph->context, graph->vertices[vertex].edges,
-      graph->vertices[vertex].edge_count * sizeof(*edges), bytes);
-  if (edges == NULL) {
-    return DS_ERR_ALLOC;
+  edges = (ds_graph_edge_t *)ds_request_resize(
+      &alloc_status, graph->context, graph->vertices[vertex].edges,
+      graph->vertices[vertex].edge_count * sizeof(*edges), bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   graph->vertices[vertex].edges = edges;
   graph->vertices[vertex].edge_capacity = capacity;
   return DS_OK;
 }
 
-ds_graph_t *ds_graph_create(ds_context_t *context) {
+ds_status_t ds_graph_create_context(ds_context_t *context, ds_graph_t **out) {
   ds_graph_t *graph;
+  ds_status_t st;
+  if (out == NULL) {
+    return DS_ERR_NULL;
+  }
+  *out = NULL;
   if (context == NULL) {
     context = ds_default_context();
   }
-  graph = (ds_graph_t *)ds_context_alloc(context, sizeof(*graph));
-  if (graph == NULL) {
-    return NULL;
+  graph = (ds_graph_t *)ds_request_array(&st, context, 1, sizeof(*graph));
+  if (st != DS_OK) {
+    return st;
   }
   graph->vertices = NULL;
   graph->vertex_count = 0U;
   graph->vertex_capacity = 0U;
-  graph->context = context != NULL ? context : ds_default_context();
+  graph->context = context;
+  *out = graph;
+  return DS_OK;
+}
+
+ds_graph_t *ds_graph_create(ds_context_t *context) {
+  ds_graph_t *graph;
+  if (ds_graph_create_context(context, &graph) != DS_OK) {
+    return NULL;
+  }
   return graph;
 }
 
@@ -279,6 +296,7 @@ size_t ds_graph_edge_count(ds_graph_t *graph, size_t vertex) {
 
 ds_status_t ds_graph_bfs(ds_graph_t *graph, size_t start,
                          ds_graph_visit_func_t visit, void *user) {
+  ds_status_t alloc_status;
   bool *seen;
   size_t *queue;
   size_t head;
@@ -292,16 +310,16 @@ ds_status_t ds_graph_bfs(ds_graph_t *graph, size_t start,
   if (start >= graph->vertex_count) {
     return DS_ERR_RANGE;
   }
-  seen = (bool *)ds_context_calloc(graph->context, graph->vertex_count,
-                                   sizeof(*seen));
-  if (seen == NULL) {
-    return DS_ERR_ALLOC;
+  seen = (bool *)ds_request_zeroed(
+      &alloc_status, graph->context, graph->vertex_count, sizeof(*seen));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
-  queue = (size_t *)ds_context_alloc_array(
-      graph->context, graph->vertex_count, sizeof(*queue));
-  if (queue == NULL) {
+  queue = (size_t *)ds_request_array(
+      &alloc_status, graph->context, graph->vertex_count, sizeof(*queue));
+  if (alloc_status != DS_OK) {
     ds_context_free(graph->context, seen);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
   head = 0U;
   tail = 0U;
@@ -398,6 +416,7 @@ ds_status_t ds_graph_dfs(ds_graph_t *graph, size_t start,
 
 ds_status_t ds_graph_topological_sort(ds_graph_t *graph, size_t *out_order,
                                       size_t capacity, size_t *out_count) {
+  ds_status_t alloc_status;
   size_t *indegree;
   size_t *queue;
   size_t head;
@@ -415,16 +434,16 @@ ds_status_t ds_graph_topological_sort(ds_graph_t *graph, size_t *out_order,
   if (capacity < graph->vertex_count) {
     return DS_ERR_RANGE;
   }
-  indegree = (size_t *)ds_context_calloc(graph->context, graph->vertex_count,
-                                         sizeof(*indegree));
-  if (indegree == NULL) {
-    return DS_ERR_ALLOC;
+  indegree = (size_t *)ds_request_zeroed(
+      &alloc_status, graph->context, graph->vertex_count, sizeof(*indegree));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
-  queue = (size_t *)ds_context_alloc_array(
-      graph->context, graph->vertex_count, sizeof(*queue));
-  if (queue == NULL) {
+  queue = (size_t *)ds_request_array(
+      &alloc_status, graph->context, graph->vertex_count, sizeof(*queue));
+  if (alloc_status != DS_OK) {
     ds_context_free(graph->context, indegree);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
   for (i = 0U; i < graph->vertex_count; i++) {
     for (j = 0U; j < graph->vertices[i].edge_count; j++) {
@@ -466,6 +485,7 @@ ds_status_t ds_graph_topological_sort(ds_graph_t *graph, size_t *out_order,
 ds_status_t ds_graph_dijkstra(ds_graph_t *graph, size_t start,
                               double *out_distances, size_t *out_previous,
                               size_t capacity) {
+  ds_status_t alloc_status;
   bool *done;
   size_t i;
   size_t j;
@@ -489,10 +509,10 @@ ds_status_t ds_graph_dijkstra(ds_graph_t *graph, size_t start,
     }
   }
 
-  done = (bool *)ds_context_calloc(graph->context, graph->vertex_count,
-                                   sizeof(*done));
-  if (done == NULL) {
-    return DS_ERR_ALLOC;
+  done = (bool *)ds_request_zeroed(
+      &alloc_status, graph->context, graph->vertex_count, sizeof(*done));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
 
   for (i = 0U; i < graph->vertex_count; i++) {
@@ -752,6 +772,7 @@ static size_t graph_uf_find(size_t *parent, size_t index) {
 }
 
 static ds_status_t graph_build_mst(ds_graph_t *graph, ds_graph_t *out_tree) {
+  ds_status_t alloc_status;
   graph_mst_edge_t *edges;
   size_t edge_total;
   size_t edge_index;
@@ -776,9 +797,10 @@ static ds_status_t graph_build_mst(ds_graph_t *graph, ds_graph_t *out_tree) {
     if (!ds_size_mul(edge_total, sizeof(*edges), &bytes)) {
       return DS_ERR_OVERFLOW;
     }
-    edges = (graph_mst_edge_t *)ds_context_alloc(graph->context, bytes);
-    if (edges == NULL) {
-      return DS_ERR_ALLOC;
+    edges = (graph_mst_edge_t *)ds_request_array(
+        &alloc_status, graph->context, bytes, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
   }
   parent = (size_t *)ds_context_alloc_array(
@@ -852,9 +874,9 @@ ds_status_t ds_graph_minimum_spanning_tree(ds_graph_t *graph,
   if (graph->vertex_count == 0) {
     return DS_OK;
   }
-  candidate = ds_graph_create(out_tree->context);
-  if (candidate == NULL) {
-    return DS_ERR_ALLOC;
+  st = ds_graph_create_context(out_tree->context, &candidate);
+  if (st != DS_OK) {
+    return st;
   }
   st = graph_build_mst(graph, candidate);
   if (st == DS_OK) {

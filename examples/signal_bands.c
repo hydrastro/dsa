@@ -35,8 +35,12 @@ int main(void) {
   size_t i;
 
   ds_context_init(&context);
-  ds_arena_init(&arena, storage, sizeof storage);
-  ds_context_use_arena(&context, &arena);
+  if (ds_arena_init(&arena, storage, sizeof storage) != DS_OK) {
+    return EXIT_FAILURE;
+  }
+  if (ds_context_use_arena(&context, &arena) != DS_OK) {
+    return EXIT_FAILURE;
+  }
   status = ds_yfast_init_buckets(&bands, 8, sizeof labels[0],
                                  ds_map_swiss_ops(), ds_ordered_array_ops(),
                                  &context);
@@ -52,7 +56,7 @@ int main(void) {
     }
     ds_yfast_destroy(&bands);
   }
-  ds_arena_destroy(&arena, NULL);
+  ds_arena_destroy(&arena);
   if (status != DS_OK) {
     fprintf(stderr, "Band lookup failed (%s)\n", ds_status_name(status));
     return EXIT_FAILURE;

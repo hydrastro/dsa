@@ -2,7 +2,7 @@
  * AVL tree as an ordered set of integers.
  *
  * Like all the intrusive trees here, you supply a comparison function over the
- * embedded nodes and recover your record with CAST(). An in-order walk visits
+ * embedded nodes and recover your record with DS_CAST(). An in-order walk visits
  * keys in sorted order.
  */
 #include <dsa.h>
@@ -15,27 +15,25 @@ typedef struct entry {
 } entry_t;
 
 static int compare_entries(ds_avl_node_t *a, ds_avl_node_t *b) {
-  return CAST(a, entry_t)->key - CAST(b, entry_t)->key;
+  int x = DS_CAST(a, entry_t)->key;
+  int y = DS_CAST(b, entry_t)->key;
+  return (x > y) - (x < y);
 }
 
 static void print_key(ds_avl_node_t *node) {
-  printf("%d ", CAST(node, entry_t)->key);
-}
-
-static void free_entry(ds_avl_node_t *node) { free(node); }
-
-static entry_t *make_entry(int key) {
-  entry_t *e = (entry_t *)malloc(sizeof(entry_t));
-  e->key = key;
-  return e;
+  printf("%d ", DS_CAST(node, entry_t)->key);
 }
 
 int main(void) {
   ds_avl_t *tree = ds_avl_create(NULL);
   int keys[7];
   int i;
+  entry_t records[7];
   entry_t probe;
 
+  if (tree == NULL) {
+    return EXIT_FAILURE;
+  }
   keys[0] = 50;
   keys[1] = 30;
   keys[2] = 70;
@@ -44,9 +42,12 @@ int main(void) {
   keys[5] = 60;
   keys[6] = 80;
 
-  /* the tree owns the heap entries because we pass free_entry to destroy */
   for (i = 0; i < 7; ++i) {
-    ds_avl_insert(tree, &make_entry(keys[i])->node, compare_entries);
+    records[i].key = keys[i];
+    if (ds_avl_insert(tree, &records[i].node, compare_entries) != DS_OK) {
+      ds_avl_destroy_tree(tree, NULL);
+      return EXIT_FAILURE;
+    }
   }
 
   printf("in-order (sorted): ");
@@ -63,6 +64,6 @@ int main(void) {
     printf("41 is absent\n");
   }
 
-  ds_avl_destroy_tree(tree, free_entry);
+  ds_avl_destroy_tree(tree, NULL);
   return EXIT_SUCCESS;
 }

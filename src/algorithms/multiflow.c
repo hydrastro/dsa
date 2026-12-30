@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/algorithms/multiflow.h>
 #include <dsa/core/checked.h>
@@ -194,6 +195,7 @@ ds_status_t ds_multiflow_solve(const ds_multiflow_model_t *m,
                                const ds_multiflow_policy_t *policy,
                                double *flows, double *delivered,
                                ds_multiflow_result_t *out) {
+  ds_status_t alloc_status;
   ds_multiflow_policy_t defaults;
   ds_multiflow_result_t result;
   const ds_multiflow_policy_t *p = policy;
@@ -220,10 +222,10 @@ ds_status_t ds_multiflow_solve(const ds_multiflow_model_t *m,
   if (m->integer == NULL || lp->c == NULL) {
     return DS_ERR_STATE;
   }
-  x = (double *)ds_context_alloc_array(
-      context, lp->cols > 0 ? lp->cols : 1, sizeof(double));
-  if (x == NULL) {
-    return DS_ERR_ALLOC;
+  x = (double *)ds_request_array(
+      &alloc_status, context, lp->cols > 0 ? lp->cols : 1, sizeof(double));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (j = 0; j < lp->cols; j++) {
     x[j] = -DBL_MAX;

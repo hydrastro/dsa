@@ -4,7 +4,7 @@
  *
  * The defining idea of an intrusive container: you embed the library's node
  * struct as a member of your own struct, hand the address of that member to
- * the list, and recover your struct from a node pointer with CAST(). The list
+ * the list, and recover your struct from a node pointer with DS_CAST(). The list
  * never allocates your elements, so you stay in full control of their memory.
  */
 #include <dsa.h>
@@ -36,14 +36,17 @@ int main(void) {
   c.priority = 3;
 
   /* append the embedded nodes (no allocation by the list) */
-  ds_list_append(list, &a.node);
-  ds_list_append(list, &b.node);
-  ds_list_append(list, &c.node);
+  if (ds_list_append(list, &a.node) != DS_OK ||
+      ds_list_append(list, &b.node) != DS_OK ||
+      ds_list_append(list, &c.node) != DS_OK) {
+    ds_list_destroy(list, NULL);
+    return EXIT_FAILURE;
+  }
 
-  /* walk from head to the nil sentinel, recovering each task with CAST() */
+  /* walk from head to the nil sentinel, recovering each task with DS_CAST() */
   printf("tasks in insertion order:\n");
   for (it = list->head; it != list->nil; it = it->next) {
-    task_t *t = CAST(it, task_t);
+    task_t *t = DS_CAST(it, task_t);
     printf("  [%d] %s\n", t->priority, t->name);
   }
 

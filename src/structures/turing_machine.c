@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/grow.h"
 #include <dsa/structures/turing_machine.h>
@@ -8,6 +9,7 @@
 ds_status_t ds_tm_init(ds_tm_t *tm, size_t states, unsigned symbols,
                        size_t tapes, unsigned char blank, size_t start,
                        ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t i;
   size_t pw = 1;
   if (tm == NULL) {
@@ -24,9 +26,10 @@ ds_status_t ds_tm_init(ds_tm_t *tm, size_t states, unsigned symbols,
     }
     pw *= symbols;
   }
-  tm->kind = (unsigned char *)ds_context_calloc(context, states, 1);
-  if (tm->kind == NULL) {
-    return DS_ERR_ALLOC;
+  tm->kind = (unsigned char *)ds_request_zeroed(
+      &alloc_status, context, states, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   tm->states = states;
   tm->tapes = tapes;
@@ -318,6 +321,7 @@ static unsigned char tm_cell(const ds_tm_tape_t *t, long pos,
 
 static ds_status_t tm_ensure(ds_context_t *ctx, ds_tm_tape_t *t, long pos,
                              unsigned char blank) {
+  ds_status_t alloc_status;
   long i = pos - t->base;
   size_t nc;
   size_t shift;
@@ -335,9 +339,9 @@ static ds_status_t tm_ensure(ds_context_t *ctx, ds_tm_tape_t *t, long pos,
       nc *= 2;
     }
   }
-  c = (unsigned char *)ds_context_alloc(ctx, nc);
-  if (c == NULL) {
-    return DS_ERR_ALLOC;
+  c = (unsigned char *)ds_request_array(&alloc_status, ctx, nc, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   memset(c, blank, nc);
   if (t->capacity == 0) {
@@ -585,6 +589,7 @@ ds_status_t ds_tm_run(ds_tm_t *tm, ds_tm_config_t *cfg,
 ds_status_t ds_tm_accepts(ds_tm_t *tm, const unsigned char *input,
                           size_t length, unsigned long max_steps,
                           size_t max_configs, ds_tm_outcome_t *out) {
+  ds_status_t alloc_status;
   ds_tm_config_t *cur;
   ds_tm_config_t *nxt;
   size_t ncur = 0;
@@ -599,10 +604,10 @@ ds_status_t ds_tm_accepts(ds_tm_t *tm, const unsigned char *input,
   if (max_configs == 0) {
     return DS_ERR_INVALID;
   }
-  cur = (ds_tm_config_t *)ds_context_alloc_array(
-      tm->context, max_configs, 2 * sizeof(ds_tm_config_t));
-  if (cur == NULL) {
-    return DS_ERR_ALLOC;
+  cur = (ds_tm_config_t *)ds_request_array(
+      &alloc_status, tm->context, max_configs, 2 * sizeof(ds_tm_config_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   nxt = cur + max_configs;
   st = ds_tm_config_init(&cur[0], tm, input, length, tm->context);
@@ -755,6 +760,7 @@ ds_status_t ds_tm_busy_beaver_search(size_t n, unsigned long max_steps,
                                      unsigned long *steps,
                                      unsigned long *undecided,
                                      ds_context_t *context) {
+  ds_status_t alloc_status;
   unsigned char *stack;
   size_t top = 0;
   size_t width;
@@ -773,9 +779,9 @@ ds_status_t ds_tm_busy_beaver_search(size_t n, unsigned long max_steps,
   width = 2 * n;
   /* depth <= 2n, at most 4n + 1 children per level */
   cap = (2 * n + 1) * (4 * n + 1);
-  stack = (unsigned char *)ds_context_alloc_array(context, cap, width);
-  if (stack == NULL) {
-    return DS_ERR_ALLOC;
+  stack = (unsigned char *)ds_request_array(&alloc_status, context, cap, width);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   DS_RESET_OBJECT(ds_tm_tape_t, tape);
   memset(stack, BB_UNDEF, width);

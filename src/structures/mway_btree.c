@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/mway_btree.h>
 #include <string.h>
@@ -63,6 +64,7 @@ size_t ds_mway_btree_height(const ds_mway_btree_t *t) {
 
 /* Room for `extra` more nodes beyond the slots handed out. */
 static ds_status_t mw_reserve(ds_mway_btree_t *t, size_t extra) {
+  ds_status_t alloc_status;
   size_t cap;
   void *p;
   if (extra <= t->capacity - t->nodes) {
@@ -80,28 +82,31 @@ static ds_status_t mw_reserve(ds_mway_btree_t *t, size_t extra) {
       cap * (t->order + 1) > ((size_t)-1) / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  p = ds_context_resize_array(
-      t->context, t->keys, t->capacity, cap, t->order * t->elem_size);
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->keys, t->capacity, cap,
+      t->order * t->elem_size);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->keys = (unsigned char *)p;
-  p = ds_context_resize(
-      t->context, t->child, t->capacity * (t->order + 1) * sizeof(size_t),
-      cap * (t->order + 1) * sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->child,
+      t->capacity * (t->order + 1) * sizeof(size_t),
+      cap * (t->order + 1) * sizeof(size_t), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->child = (size_t *)p;
-  p = ds_context_resize_array(
-      t->context, t->count, t->capacity, cap, sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->count, t->capacity, cap, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->count = (size_t *)p;
-  p = ds_context_resize(t->context, t->leaf, t->capacity, cap);
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->leaf, t->capacity, cap, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->leaf = (unsigned char *)p;
   t->capacity = cap;
@@ -133,14 +138,16 @@ static void mw_free(ds_mway_btree_t *t, size_t v) {
 }
 
 static ds_status_t mw_path(ds_mway_btree_t *t) {
+  ds_status_t alloc_status;
   size_t need = 2 * (t->height + 2);
   void *p;
   if (need <= t->path_capacity) {
     return DS_OK;
   }
-  p = ds_context_resize(t->context, t->path, 0, need * sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->path, 0, need * sizeof(size_t), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->path = (size_t *)p;
   t->path_capacity = need;

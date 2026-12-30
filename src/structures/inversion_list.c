@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/structures/inversion_list.h>
 #include <limits.h>
 #include <string.h>
@@ -84,6 +85,7 @@ void ds_inversion_list_clear(ds_inversion_list_t *list) {
 
 ds_status_t ds_inversion_list_reserve(ds_inversion_list_t *list,
                                       size_t count) {
+  ds_status_t alloc_status;
   size_t cap;
   unsigned long *grown;
   if (list == NULL) {
@@ -106,11 +108,11 @@ ds_status_t ds_inversion_list_reserve(ds_inversion_list_t *list,
   if (cap > ((size_t)-1) / sizeof(unsigned long)) {
     return DS_ERR_OVERFLOW;
   }
-  grown = (unsigned long *)ds_context_resize_array(
-      list->context, list->bounds, list->capacity, cap,
+  grown = (unsigned long *)ds_request_resize(
+      &alloc_status, list->context, list->bounds, list->capacity, cap,
       sizeof(unsigned long));
-  if (grown == NULL) {
-    return DS_ERR_ALLOC;
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   list->bounds = grown;
   list->capacity = cap;
@@ -473,6 +475,7 @@ ds_status_t ds_inversion_list_combine(ds_inversion_list_t *out,
                                       const ds_inversion_list_t *a,
                                       const ds_inversion_list_t *b,
                                       unsigned table) {
+  ds_status_t alloc_status;
   size_t n;
   unsigned long *tmp;
   ds_context_t *ctx;
@@ -495,10 +498,10 @@ ds_status_t ds_inversion_list_combine(ds_inversion_list_t *out,
     return DS_ERR_OVERFLOW;
   }
   ctx = out->context;
-  tmp = (unsigned long *)ds_context_alloc_array(
-      ctx, n == 0 ? 1 : n, sizeof(unsigned long));
-  if (tmp == NULL) {
-    return DS_ERR_ALLOC;
+  tmp = (unsigned long *)ds_request_array(
+      &alloc_status, ctx, n == 0 ? 1 : n, sizeof(unsigned long));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   il_merge(a, b, table, tmp);
   st = ds_inversion_list_reserve(out, n);

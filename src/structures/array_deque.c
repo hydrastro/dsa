@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/structures/array_deque.h>
 #include <string.h>
 
@@ -56,6 +57,7 @@ static void adq_copy_out(const ds_array_deque_t *deque, unsigned char *dst) {
 }
 
 static ds_status_t adq_set_capacity(ds_array_deque_t *deque, size_t capacity) {
+  ds_status_t alloc_status;
   unsigned char *data;
   size_t es = deque->elem_size;
   if (deque->fixed) {
@@ -71,9 +73,10 @@ static ds_status_t adq_set_capacity(ds_array_deque_t *deque, size_t capacity) {
     deque->head = 0;
     return DS_OK;
   }
-  data = (unsigned char *)ds_context_alloc_array(deque->context, capacity, es);
-  if (data == NULL) {
-    return DS_ERR_ALLOC;
+  data = (unsigned char *)ds_request_array(
+      &alloc_status, deque->context, capacity, es);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   adq_copy_out(deque, data);
   ds_context_free(deque->context, deque->data);
@@ -90,6 +93,7 @@ static ds_status_t adq_set_capacity(ds_array_deque_t *deque, size_t capacity) {
  * and in place the free slot is not one of them. */
 static ds_status_t adq_stage(ds_array_deque_t *deque, const void *elem,
                              bool front) {
+  ds_status_t alloc_status;
   size_t es = deque->elem_size;
   size_t capacity;
   unsigned char *data;
@@ -103,10 +107,10 @@ static ds_status_t adq_stage(ds_array_deque_t *deque, const void *elem,
     } else {
       capacity = deque->capacity > limit / 2 ? limit : deque->capacity * 2;
     }
-    data = (unsigned char *)ds_context_alloc_array(
-        deque->context, capacity, es);
-    if (data == NULL) {
-      return DS_ERR_ALLOC;
+    data = (unsigned char *)ds_request_array(
+        &alloc_status, deque->context, capacity, es);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     adq_copy_out(deque, front ? data + es : data);
     memcpy(front ? data : data + deque->size * es, elem, es);

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/callback.h"
 #include "core/reset.h"
 #include "format.h"
@@ -150,6 +151,7 @@ static const char *diag_string_copy(const char *s, char **cursor) {
 static ds_status_t diag_snapshot(ds_diagnostic_snapshot_t **out,
                                  const ds_diagnostic_t *d,
                                  ds_context_t *context) {
+  ds_status_t alloc_status;
   ds_diagnostic_snapshot_t *s;
   ds_diagnostic_arg_t *args;
   size_t head, bytes, strings = 0, i;
@@ -184,9 +186,10 @@ static ds_status_t diag_snapshot(ds_diagnostic_snapshot_t **out,
   if (!ds_size_add(bytes, strings, &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  s = (ds_diagnostic_snapshot_t *)ds_context_alloc(context, bytes);
-  if (s == NULL) {
-    return DS_ERR_ALLOC;
+  s = (ds_diagnostic_snapshot_t *)ds_request_array(
+      &alloc_status, context, bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   s->refs = 1;
   s->context = context != NULL ? context : ds_default_context();
@@ -237,10 +240,6 @@ void ds_diagnostic_snapshot_release(ds_diagnostic_snapshot_t *s) {
 const ds_diagnostic_t *
 ds_diagnostic_snapshot_get(const ds_diagnostic_snapshot_t *s) {
   return s == NULL ? NULL : &s->diagnostic;
-}
-
-static void *diag_alloc(ds_diagnostics_t *d, size_t n) {
-  return ds_context_alloc(d->context, n);
 }
 
 static void diag_free(ds_diagnostics_t *d, void *p) {
@@ -315,7 +314,8 @@ ds_status_t ds_diagnostics_destroy(ds_diagnostics_t *d) {
 }
 
 static ds_status_t diag_reserve(ds_diagnostics_t *d, size_t need) {
-  size_t cap, bytes;
+  size_t cap;
+  ds_status_t st;
   ds_diagnostic_t *items;
   ds_diagnostic_snapshot_t **snapshots;
   if (need <= d->capacity) {
@@ -335,21 +335,16 @@ static ds_status_t diag_reserve(ds_diagnostics_t *d, size_t need) {
   if (cap > d->limit) {
     cap = d->limit;
   }
-  if (!ds_size_mul(cap, sizeof(*items), &bytes)) {
-    return DS_ERR_OVERFLOW;
+  items = (ds_diagnostic_t *)ds_request_array(
+      &st, d->context, cap, sizeof(*items));
+  if (st != DS_OK) {
+    return st;
   }
-  items = (ds_diagnostic_t *)diag_alloc(d, bytes);
-  if (items == NULL) {
-    return DS_ERR_ALLOC;
-  }
-  if (!ds_size_mul(cap, sizeof(*snapshots), &bytes)) {
+  snapshots = (ds_diagnostic_snapshot_t **)ds_request_array(
+      &st, d->context, cap, sizeof(*snapshots));
+  if (st != DS_OK) {
     diag_free(d, items);
-    return DS_ERR_OVERFLOW;
-  }
-  snapshots = (ds_diagnostic_snapshot_t **)diag_alloc(d, bytes);
-  if (snapshots == NULL) {
-    diag_free(d, items);
-    return DS_ERR_ALLOC;
+    return st;
   }
   if (d->size != 0) {
     memcpy(items, d->items, d->size * sizeof(*items));

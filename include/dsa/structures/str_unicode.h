@@ -4,7 +4,6 @@
 #include <dsa/core/common.h>
 #include <dsa/structures/str.h>
 #include <dsa/structures/str_io.h>
-#include <dsa/structures/unicode_runtime.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -24,7 +23,22 @@ extern "C" {
 #define DS_U8_REPLACEMENT_CHAR 0xFFFDu
 
 typedef struct {
-  ds__grapheme_iter_t _it;
+  const char *buf;
+  size_t len;
+  size_t i;
+  size_t cur_start;
+  int have_prev;
+
+  unsigned long prev_prop;
+  int ri_run_len;
+  int prev_is_zwj_ign_ext;
+  int last_base_is_EP;
+  int incb_state; /* GB9c: 1 after Consonant [Extend Linker]*, 2 once a
+                     Linker is among them */
+
+  unsigned long cp, prop;
+  int break_here;
+  int prev_is_Control, cur_is_Control;
 } ds_u8_grapheme_iter_t;
 
 typedef enum ds_u8_width_flags {
@@ -32,10 +46,6 @@ typedef enum ds_u8_width_flags {
   DS_WIDTH_EMOJI_IS_DOUBLE = 1u << 0,
   DS_WIDTH_AMBIG_IS_DOUBLE = 1u << 1
 } ds_u8_width_flags;
-
-typedef struct {
-  unsigned long a, b;
-} ds__range;
 
 int ds_str_u8_cp_width(unsigned long cp, unsigned int flags);
 
@@ -106,14 +116,6 @@ long ds_str_find_ascii_folded(ds_str_t *s, const void *needle, size_t n,
 
 long ds_str_u8_len_graphemes(const ds_str_t *s);
 
-int ds__is_nonchar(unsigned long cp);
-int ds__decode_one(const unsigned char *s, size_t n, size_t *adv,
-                   unsigned long *out, unsigned int flags);
-size_t ds__encode_one(unsigned long cp, unsigned char out[4]);
-unsigned char ds__ascii_lower(unsigned char c);
-unsigned char ds__ascii_upper(unsigned char c);
-unsigned char ds__ascii_fold(unsigned char c);
-
 int ds_str_u8_backspace_one_egc(ds_str_t *s);
 
 int ds_str_u8_truncate_graphemes(ds_str_t *s, size_t max_gc);
@@ -138,10 +140,6 @@ size_t ds_str_u8_cursor_next(const ds_str_t *s, size_t cursor_byte);
 int ds_str_u8_backspace(ds_str_t *s, size_t cursor_byte, size_t *new_cursor);
 
 int ds_str_u8_delete(ds_str_t *s, size_t cursor_byte, size_t *new_cursor);
-
-int ds__is_c0_c1(unsigned long cp);
-
-int ds__in_ranges(unsigned long cp, const ds__range *r, size_t n);
 
 #ifdef __cplusplus
 }

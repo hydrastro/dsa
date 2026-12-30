@@ -11,10 +11,10 @@
 extern "C" {
 #endif
 
-typedef struct treap_node {
-  struct treap_node *left;
-  struct treap_node *right;
-  struct treap_node *parent;
+typedef struct ds_treap_node {
+  struct ds_treap_node *left;
+  struct ds_treap_node *right;
+  struct ds_treap_node *parent;
   unsigned long priority;
 } ds_treap_node_t;
 
@@ -33,7 +33,7 @@ typedef struct ds_treap_config {
   void *priority_user;
 } ds_treap_config_t;
 
-typedef struct treap {
+typedef struct ds_treap {
   ds_treap_node_t *root;
   ds_treap_node_t *nil;
   size_t size;
@@ -58,7 +58,7 @@ void ds_treap_config_init(ds_treap_config_t *config);
 ds_status_t ds_treap_create_with(const ds_treap_config_t *config,
                                  ds_treap_t **out);
 /* DS_EXISTS leaves the incoming node unchanged. */
-ds_status_t ds_treap_insert_ex(ds_treap_t *treap, ds_treap_node_t *node);
+ds_status_t ds_treap_insert(ds_treap_t *treap, ds_treap_node_t *node);
 ds_status_t ds_treap_find_ex(ds_treap_t *treap, ds_treap_node_t *key,
                              ds_treap_node_t **out);
 ds_status_t ds_treap_remove_ex(ds_treap_t *treap, ds_treap_node_t *key,
@@ -81,7 +81,6 @@ ds_treap_t *ds_treap_create(int (*compare)(ds_treap_node_t *,
                                            ds_treap_node_t *),
                             unsigned long seed, ds_context_t *context);
 void ds_treap_node_init(ds_treap_node_t *node);
-void ds_treap_insert(ds_treap_t *treap, ds_treap_node_t *node);
 ds_treap_node_t *ds_treap_search(ds_treap_t *treap, ds_treap_node_t *node);
 ds_treap_node_t *ds_treap_remove(ds_treap_t *treap, ds_treap_node_t *node);
 ds_treap_node_t *ds_treap_minimum(ds_treap_t *treap, ds_treap_node_t *node);
@@ -94,19 +93,14 @@ void ds_treap_inorder_walk(ds_treap_t *treap, ds_treap_node_t *node,
 void ds_treap_inorder_walk_tree(ds_treap_t *treap,
                                 void (*callback)(ds_treap_node_t *));
 void ds_treap_destroy(ds_treap_t *treap, void (*destroy)(ds_treap_node_t *));
-/* Direct clone: NULL when the copy cannot be allocated, or when clone_node
- * returns NULL; the clones it made before are then not released (clone_ex
- * releases them). */
-ds_treap_t *ds_treap_clone(ds_treap_t *treap,
-                           ds_treap_node_t *(*clone_node)(ds_treap_node_t *));
 /* Strong failure guarantee: NULL from clone_node rolls back the clones
  * made so far through destroy_clone and returns DS_ERR_CALLBACK;
  * DS_ERR_ALLOC when the copy itself cannot be allocated. All callbacks
  * are required. On any error *out is NULL and the source is unchanged. */
-ds_status_t
-ds_treap_clone_ex(const ds_treap_t *treap,
-                  ds_treap_node_t *(*clone_node)(ds_treap_node_t *),
-                  void (*destroy_clone)(ds_treap_node_t *), ds_treap_t **out);
+ds_status_t ds_treap_clone(const ds_treap_t *treap,
+                           ds_treap_node_t *(*clone_node)(ds_treap_node_t *),
+                           void (*destroy_clone)(ds_treap_node_t *),
+                           ds_treap_t **out);
 
 #ifdef __cplusplus
 }

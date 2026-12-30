@@ -2,11 +2,19 @@
 #include <stdlib.h>
 #include <string.h>
 
+typedef struct ds_hamt_node ds_hamt_node_t;
+
+struct ds_hamt {
+  ds_hamt_node_t *root;
+  size_t size;
+  ds_context_t *context; /* borrowed allocation owner */
+};
+
 #define DS_HAMT_BITS 5
 #define DS_HAMT_MASK 31U
 #define DS_HAMT_MAX_LEVEL 6 /* 6 * 5 = 30 bits of a 32-bit hash */
 
-struct hamt_node {
+struct ds_hamt_node {
   bool is_leaf;
   /* branch fields */
   unsigned long bitmap;      /* occupancy of the 32 slots */
@@ -17,7 +25,7 @@ struct hamt_node {
   size_t key_length;
   void *value;
   unsigned long hash;
-  struct hamt_node *next; /* collision chain at terminal level */
+  struct ds_hamt_node *next; /* collision chain at terminal level */
 };
 
 static unsigned long hamt_hash(const void *key, size_t length) {
@@ -128,6 +136,10 @@ ds_status_t ds_hamt_create_context(ds_context_t *context, ds_hamt_t **out) {
   if (out == NULL) {
     return DS_ERR_NULL;
   }
+  *out = NULL;
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out =
       hamt_create_internal(context != NULL ? context : ds_default_context());
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
@@ -220,8 +232,8 @@ static ds_hamt_node_t *hamt_split_leaf(ds_hamt_t *hamt,
   return branch;
 }
 
-ds_status_t ds_hamt_insert_ex(ds_hamt_t *hamt, const void *key,
-                              size_t key_length, void *value) {
+ds_status_t ds_hamt_insert(ds_hamt_t *hamt, const void *key, size_t key_length,
+                           void *value) {
   unsigned long hash;
   ds_hamt_node_t *node;
   int level = 0;
@@ -297,11 +309,6 @@ ds_status_t ds_hamt_insert_ex(ds_hamt_t *hamt, const void *key,
       }
     }
   }
-}
-
-bool ds_hamt_insert(ds_hamt_t *hamt, const void *key, size_t key_length,
-                    void *value) {
-  return ds_hamt_insert_ex(hamt, key, key_length, value) == DS_OK;
 }
 
 static ds_hamt_node_t *hamt_find_leaf(ds_hamt_t *hamt, const void *key,

@@ -10,19 +10,19 @@
 extern "C" {
 #endif
 
-typedef struct btree_node {
-  struct btree_internal_node *internal;
+typedef struct ds_btree_node {
+  struct ds_btree_internal_node *internal;
 } ds_btree_node_t;
 
-typedef struct btree_internal_node {
+typedef struct ds_btree_internal_node {
   int num_keys;
   bool is_leaf;
-  struct btree_internal_node **children;
-  struct btree_internal_node *parent;
+  struct ds_btree_internal_node **children;
+  struct ds_btree_internal_node *parent;
   ds_btree_node_t **data;
 } ds_btree_internal_node_t;
 
-typedef struct btree {
+typedef struct ds_btree {
   int degree;
   ds_btree_internal_node_t *root;
   ds_btree_node_t *nil;
@@ -46,17 +46,15 @@ ds_status_t ds_btree_create_context(int degree, ds_context_t *context,
                                     ds_btree_t **out);
 /* Strong allocation guarantee: required split nodes are staged before edits;
  * an error preserves the tree, size and incoming node. No allocation occurs
- * when the selected path has no full nodes. Direct void insert discards
- * status. Helpers insert_non_full/split_child do not update the tree's size.
+ * when the selected path has no full nodes. Helpers insert_non_full/split_child do not update the tree's size.
  */
 ds_status_t ds_btree_insert_with(ds_btree_t *tree, ds_btree_node_t *node,
                                  ds_btree_compare_fn compare, void *user);
-ds_status_t ds_btree_insert_ex(ds_btree_t *tree, ds_btree_node_t *node,
-                               int (*compare)(ds_btree_node_t *,
-                                              ds_btree_node_t *));
-ds_status_t ds_btree_split_child_ex(ds_btree_t *tree,
-                                    ds_btree_internal_node_t *parent,
-                                    int index);
+ds_status_t ds_btree_insert(
+    ds_btree_t *tree, ds_btree_node_t *node,
+    int (*compare)(ds_btree_node_t *, ds_btree_node_t *));
+ds_status_t ds_btree_split_child(ds_btree_t *tree,
+                                 ds_btree_internal_node_t *parent, int index);
 ds_status_t ds_btree_find_with(ds_btree_t *tree, ds_btree_node_t *key,
                                ds_btree_compare_fn compare, void *user,
                                ds_btree_node_t **out);
@@ -83,14 +81,9 @@ ds_btree_internal_node_t *ds_btree_create_node(ds_btree_t *tree, bool is_leaf);
  * 2t - 1 keys), one too large to size the nodes, or on allocation failure. */
 
 ds_btree_t *ds_btree_create(int degree, ds_context_t *context);
-void ds_btree_split_child(ds_btree_t *tree, ds_btree_internal_node_t *parent,
-                          int index);
-void ds_btree_insert_non_full(ds_btree_t *tree, ds_btree_internal_node_t *node,
-                              ds_btree_node_t *data,
-                              int (*compare)(ds_btree_node_t *,
-                                             ds_btree_node_t *));
-void ds_btree_insert(ds_btree_t *tree, ds_btree_node_t *data,
-                     int (*compare)(ds_btree_node_t *, ds_btree_node_t *));
+ds_status_t ds_btree_insert_non_full(
+    ds_btree_t *tree, ds_btree_internal_node_t *node, ds_btree_node_t *data,
+    int (*compare)(ds_btree_node_t *, ds_btree_node_t *));
 ds_btree_node_t *
 ds_btree_search_node(ds_btree_t *tree, ds_btree_internal_node_t *node,
                      ds_btree_node_t *key,
@@ -133,24 +126,15 @@ void ds_btree_postorder_walk(ds_btree_t *tree, ds_btree_internal_node_t *node,
                              void (*callback)(ds_btree_node_t *));
 void ds_btree_postorder_walk_tree(ds_btree_t *tree,
                                   void (*callback)(ds_btree_node_t *));
-ds_btree_internal_node_t *
-ds_btree_clone_recursive(ds_btree_t *tree, ds_btree_t *new_tree,
-                         ds_btree_internal_node_t *node,
-                         ds_btree_node_t *(*clone_node)(ds_btree_node_t *));
-/* Direct clone: NULL when the copy cannot be allocated, or when clone_node
- * returns NULL; the clones it made before are then not released (clone_ex
- * releases them). */
-ds_btree_t *ds_btree_clone(ds_btree_t *tree,
-                           ds_btree_node_t *(*clone_node)(ds_btree_node_t *));
 /* Strong failure guarantee: NULL from clone_node rolls back the clones
  * made so far through destroy_clone and returns DS_ERR_CALLBACK;
  * DS_ERR_ALLOC when memory runs out (the clones are rolled back too). All
  * callbacks are required. On any error *out is NULL and the source is
  * unchanged. */
-ds_status_t
-ds_btree_clone_ex(const ds_btree_t *tree,
-                  ds_btree_node_t *(*clone_node)(ds_btree_node_t *),
-                  void (*destroy_clone)(ds_btree_node_t *), ds_btree_t **out);
+ds_status_t ds_btree_clone(const ds_btree_t *tree,
+                           ds_btree_node_t *(*clone_node)(ds_btree_node_t *),
+                           void (*destroy_clone)(ds_btree_node_t *),
+                           ds_btree_t **out);
 
 #ifdef __cplusplus
 }

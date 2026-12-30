@@ -33,7 +33,7 @@ int main(void) {
     return EXIT_FAILURE;
   }
 
-  status = ds_commentz_walter_search_ex(packet, sizeof packet, markers,
+  status = ds_commentz_walter_search(packet, sizeof packet, markers,
                                         lengths, 2, first_marker, &found,
                                         NULL, NULL);
   if (status == DS_STOP) {

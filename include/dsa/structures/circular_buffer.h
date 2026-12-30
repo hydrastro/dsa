@@ -11,11 +11,11 @@
 extern "C" {
 #endif
 
-typedef struct circular_buffer_node {
-  struct circular_buffer_node *placeholder;
+typedef struct ds_circular_buffer_node {
+  struct ds_circular_buffer_node *placeholder;
 } ds_circular_buffer_node_t;
 
-typedef struct circular_buffer {
+typedef struct ds_circular_buffer {
   ds_circular_buffer_node_t **data;
   size_t head;
   size_t tail;
@@ -34,16 +34,13 @@ ds_circular_buffer_t *ds_circular_buffer_create(size_t capacity,
                                                 ds_context_t *context);
 bool ds_circular_buffer_is_empty(ds_circular_buffer_t *buffer);
 bool ds_circular_buffer_is_full(ds_circular_buffer_t *buffer);
-bool ds_circular_buffer_push(ds_circular_buffer_t *buffer,
-                             ds_circular_buffer_node_t *node);
 /* Checked push reports DS_ERR_OVERFLOW when full and overwrite is disabled.
  * On success out_evicted (optional) receives the displaced node, or NULL.
  * Checked pop returns DS_EMPTY without changing *out. Payloads remain owned
  * by the caller; reporting an evicted node lets it release that payload. */
-ds_status_t
-ds_circular_buffer_push_ex(ds_circular_buffer_t *buffer,
-                           ds_circular_buffer_node_t *node,
-                           ds_circular_buffer_node_t **out_evicted);
+ds_status_t ds_circular_buffer_push(ds_circular_buffer_t *buffer,
+                                    ds_circular_buffer_node_t *node,
+                                    ds_circular_buffer_node_t **out_evicted);
 ds_status_t ds_circular_buffer_pop_ex(ds_circular_buffer_t *buffer,
                                       ds_circular_buffer_node_t **out);
 ds_circular_buffer_node_t *
@@ -60,17 +57,11 @@ void ds_circular_buffer_walk_forward(
 void ds_circular_buffer_clear(ds_circular_buffer_t *buffer);
 void ds_circular_buffer_destroy(ds_circular_buffer_t *buffer,
                                 void (*destroy)(ds_circular_buffer_node_t *));
-/* Direct clone: NULL when the copy cannot be allocated, or when clone_node
- * returns NULL; the clones it made before are then not released (clone_ex
- * releases them). */
-ds_circular_buffer_t *ds_circular_buffer_clone(
-    ds_circular_buffer_t *buffer,
-    ds_circular_buffer_node_t *(*clone_node)(ds_circular_buffer_node_t *));
 /* Strong failure guarantee: NULL from clone_node rolls back the clones
  * made so far through destroy_clone and returns DS_ERR_CALLBACK;
  * DS_ERR_ALLOC when the copy itself cannot be allocated. All callbacks
  * are required. On any error *out is NULL and the source is unchanged. */
-ds_status_t ds_circular_buffer_clone_ex(
+ds_status_t ds_circular_buffer_clone(
     const ds_circular_buffer_t *buffer,
     ds_circular_buffer_node_t *(*clone_node)(ds_circular_buffer_node_t *),
     void (*destroy_clone)(ds_circular_buffer_node_t *),

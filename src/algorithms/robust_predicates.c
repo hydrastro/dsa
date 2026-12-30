@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/algorithms/robust_predicates.h>
 #include <string.h>
 
@@ -419,6 +420,7 @@ static ds_status_t rp_insphere_exact(const double *a, const double *b,
                                      const double *c, const double *d,
                                      const double *e, double *out,
                                      ds_context_t *context) {
+  ds_status_t alloc_status;
   rp_d3_t A, B, C, D;
   double ab[16], bc[16], cd[16], da[16], ac[16], bd[16];
   size_t nab, nbc, ncd, nda, nac, nbd;
@@ -469,10 +471,10 @@ static ds_status_t rp_insphere_exact(const double *a, const double *b,
       scr_need = need;
     }
   }
-  buf = (double *)ds_context_alloc(context, (2 * tot + tot + scr_need) *
-                                                sizeof(double));
-  if (buf == NULL) {
-    return DS_ERR_ALLOC;
+  buf = (double *)ds_request_array(
+      &alloc_status, context, (2 * tot + tot + scr_need) * sizeof(double), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t[0] = buf;
   for (i = 1; i < 4; i++) {

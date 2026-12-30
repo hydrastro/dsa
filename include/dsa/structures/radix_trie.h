@@ -11,23 +11,8 @@
 extern "C" {
 #endif
 
-typedef struct radix_trie_node {
-  unsigned char *edge;
-  size_t edge_length;
-  struct radix_trie_node **children;
-  size_t num_children;
-  bool is_terminal;
-  void *value;
-  struct radix_trie_node *parent;
-} ds_radix_trie_node_t;
+typedef struct ds_radix_trie ds_radix_trie_t;
 
-typedef struct radix_trie {
-  ds_radix_trie_node_t *root;
-  size_t size;
-  ds_context_t *context; /* borrowed allocation owner */
-} ds_radix_trie_t;
-
-/* NULL when memory runs out */
 /* Context owns all internal storage and must outlive the container. NULL
  * context selects the default. On failure *out is NULL. The context is
  * borrowed. */
@@ -37,11 +22,8 @@ ds_status_t ds_radix_trie_create_context(ds_context_t *context,
 ds_radix_trie_t *ds_radix_trie_create(ds_context_t *context);
 /* DS_OK/new or DS_EXISTS/update. Allocation failure leaves the tree unchanged.
  */
-ds_status_t ds_radix_trie_insert_ex(ds_radix_trie_t *trie, const void *key,
-                                    size_t length, void *value);
-/* true only for a new key; false on update or failure. */
-bool ds_radix_trie_insert(ds_radix_trie_t *trie, const void *key,
-                          size_t length, void *value);
+ds_status_t ds_radix_trie_insert(ds_radix_trie_t *trie, const void *key,
+                                 size_t length, void *value);
 bool ds_radix_trie_contains(ds_radix_trie_t *trie, const void *key,
                             size_t length);
 void *ds_radix_trie_get(ds_radix_trie_t *trie, const void *key, size_t length);

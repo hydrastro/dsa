@@ -28,7 +28,7 @@ typedef enum {
   DS_SEGMENT_TREE_MAX
 } ds_segment_tree_op_t;
 
-typedef struct segment_tree {
+typedef struct ds_segment_tree {
   long *tree;    /* aggregate per node */
   long *minimum; /* per-element extrema for checked range additions */
   long *maximum;
@@ -46,14 +46,6 @@ typedef struct segment_tree {
 ds_segment_tree_t *ds_segment_tree_create(const long *values, size_t n,
                                           ds_segment_tree_op_t op,
                                           ds_context_t *context);
-/* add delta to every element in [left, right] */
-void ds_segment_tree_update_add(ds_segment_tree_t *st, size_t left,
-                                size_t right, long delta);
-/* set every element in [left, right] to value */
-void ds_segment_tree_update_assign(ds_segment_tree_t *st, size_t left,
-                                   size_t right, long value);
-/* aggregate query over [left, right] */
-long ds_segment_tree_query(ds_segment_tree_t *st, size_t left, size_t right);
 size_t ds_segment_tree_size(ds_segment_tree_t *st);
 void ds_segment_tree_destroy(ds_segment_tree_t *st);
 
@@ -67,20 +59,17 @@ void ds_segment_tree_destroy(ds_segment_tree_t *st);
  * preserve out on error. All materialized node sums and lazy tags must fit
  * long: an operation may report overflow even if its final requested aggregate
  * fits after cancellation. A deferred child sum can overflow when a later
- * operation materializes it. Direct modifiers ignore status (failure leaves
- * the tree unchanged); direct query returns the aggregate identity on error.
- * Public layouts have changed. */
+ * operation materializes it. */
 ds_status_t ds_segment_tree_create_context(const long *values, size_t n,
                                            ds_segment_tree_op_t op,
                                            ds_context_t *context,
                                            ds_segment_tree_t **out);
-ds_status_t ds_segment_tree_update_add_ex(ds_segment_tree_t *st, size_t left,
-                                          size_t right, long delta);
-ds_status_t ds_segment_tree_update_assign_ex(ds_segment_tree_t *st,
-                                             size_t left, size_t right,
-                                             long value);
-ds_status_t ds_segment_tree_query_ex(ds_segment_tree_t *st, size_t left,
-                                     size_t right, long *out);
+ds_status_t ds_segment_tree_update_add(ds_segment_tree_t *st, size_t left,
+                                       size_t right, long delta);
+ds_status_t ds_segment_tree_update_assign(ds_segment_tree_t *st, size_t left,
+                                          size_t right, long value);
+ds_status_t ds_segment_tree_query(ds_segment_tree_t *st, size_t left,
+                                  size_t right, long *out);
 
 #ifdef __cplusplus
 }

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/tst.h>
 #include <string.h>
@@ -32,6 +33,7 @@ void ds_tst_destroy(ds_tst_t *t) {
 size_t ds_tst_size(const ds_tst_t *t) { return t == NULL ? 0 : t->keys; }
 
 static ds_status_t ts_stack(ds_tst_t *t, size_t need) {
+  ds_status_t alloc_status;
   size_t cap;
   void *p;
   if (need <= t->stack_capacity) {
@@ -44,10 +46,11 @@ static ds_status_t ts_stack(ds_tst_t *t, size_t need) {
     }
     cap *= 2;
   }
-  p = ds_context_resize_array(
-      t->context, t->stack, t->stack_capacity, cap, sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->stack, t->stack_capacity, cap,
+      sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->stack = (size_t *)p;
   t->stack_capacity = cap;
@@ -55,6 +58,7 @@ static ds_status_t ts_stack(ds_tst_t *t, size_t need) {
 }
 
 static ds_status_t ts_node(ds_tst_t *t, unsigned char c, size_t *out) {
+  ds_status_t alloc_status;
   size_t cap;
   void *p;
   size_t v;
@@ -67,38 +71,41 @@ static ds_status_t ts_node(ds_tst_t *t, unsigned char c, size_t *out) {
       if (cap <= t->capacity || cap > ((size_t)-1) / sizeof(size_t)) {
         return DS_ERR_OVERFLOW;
       }
-      p = ds_context_resize(t->context, t->split, t->capacity, cap);
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->split, t->capacity, cap, 1);
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->split = (unsigned char *)p;
-      p = ds_context_resize(t->context, t->terminal, t->capacity, cap);
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->terminal, t->capacity, cap, 1);
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->terminal = (unsigned char *)p;
-      p = ds_context_resize_array(
-          t->context, t->lo, t->capacity, cap, sizeof(size_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->lo, t->capacity, cap, sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->lo = (size_t *)p;
-      p = ds_context_resize_array(
-          t->context, t->eq, t->capacity, cap, sizeof(size_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->eq, t->capacity, cap, sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->eq = (size_t *)p;
-      p = ds_context_resize_array(
-          t->context, t->hi, t->capacity, cap, sizeof(size_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->hi, t->capacity, cap, sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->hi = (size_t *)p;
-      p = ds_context_resize_array(
-          t->context, t->value, t->capacity, cap, sizeof(size_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->value, t->capacity, cap,
+          sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->value = (size_t *)p;
       t->capacity = cap;

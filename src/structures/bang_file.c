@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/coordinates.h"
 #include <dsa/structures/bang_file.h>
@@ -126,6 +127,7 @@ static double bf_mindist2(const double *b, const double *p, size_t d) {
 static ds_status_t bf_append(ds_context_t *ctx, double **items, size_t **vals,
                              size_t *count, size_t *cap, size_t width,
                              const double *item, size_t value) {
+  ds_status_t alloc_status;
   if (*count == *cap) {
     size_t nc = *cap < 4 ? 4 : *cap * 2;
     void *p = ds_context_resize_array(
@@ -134,9 +136,9 @@ static ds_status_t bf_append(ds_context_t *ctx, double **items, size_t **vals,
       return DS_ERR_ALLOC;
     }
     *items = (double *)p;
-    p = ds_context_resize_array(ctx, *vals, *cap, nc, sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(&alloc_status, ctx, *vals, *cap, nc, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     *vals = (size_t *)p;
     *cap = nc;
@@ -326,6 +328,7 @@ static void ex_free_bucket(ds_excell_t *e, size_t b) {
 ds_status_t ds_excell_init(ds_excell_t *e, size_t dim, const double *domain,
                            size_t bucket, size_t max_depth,
                            ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t b;
   ds_status_t st;
   if (e == NULL || domain == NULL) {
@@ -351,9 +354,10 @@ ds_status_t ds_excell_init(ds_excell_t *e, size_t dim, const double *domain,
   memcpy(e->domain, domain, 2 * dim * sizeof(double));
   e->free_list = BF_NONE;
   e->context = context != NULL ? context : ds_default_context();
-  e->dir = (size_t *)ds_context_alloc(context, sizeof(size_t));
-  if (e->dir == NULL) {
-    return DS_ERR_ALLOC;
+  e->dir = (size_t *)ds_request_array(
+      &alloc_status, context, sizeof(size_t), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   st = ex_new_bucket(e, &b);
   if (st != DS_OK) {
@@ -626,6 +630,7 @@ ds_status_t ds_excell_query(const ds_excell_t *e, const double *box,
 ds_status_t ds_excell_nearest(const ds_excell_t *e, const double *point,
                               size_t k, size_t *out_values, double *out_dist,
                               size_t *out_found) {
+  ds_status_t alloc_status;
   double *boxes;
   size_t b;
   ds_status_t st;
@@ -637,10 +642,10 @@ ds_status_t ds_excell_nearest(const ds_excell_t *e, const double *point,
   if (k == 0 || e->size == 0) {
     return DS_OK;
   }
-  boxes = (double *)ds_context_alloc_matrix(
-      e->context, e->buckets, e->dim, 2 * sizeof(double));
-  if (boxes == NULL) {
-    return DS_ERR_ALLOC;
+  boxes = (double *)ds_request_matrix(
+      &alloc_status, e->context, e->buckets, e->dim, 2 * sizeof(double));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (b = 0; b < e->buckets; b++) {
     if (e->alive[b]) {
@@ -1220,6 +1225,7 @@ ds_status_t ds_bang_file_query(const ds_bang_file_t *f, const double *box,
 ds_status_t ds_bang_file_nearest(const ds_bang_file_t *f, const double *point,
                                  size_t k, size_t *out_values,
                                  double *out_dist, size_t *out_found) {
+  ds_status_t alloc_status;
   const ds_bang_base_t *t;
   double *boxes;
   size_t b;
@@ -1235,10 +1241,10 @@ ds_status_t ds_bang_file_nearest(const ds_bang_file_t *f, const double *point,
     return DS_OK;
   }
   d = t->dim;
-  boxes = (double *)ds_context_alloc_matrix(
-      t->context, t->buckets, d, 2 * sizeof(double));
-  if (boxes == NULL) {
-    return DS_ERR_ALLOC;
+  boxes = (double *)ds_request_matrix(
+      &alloc_status, t->context, t->buckets, d, 2 * sizeof(double));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (b = 0; b < t->buckets; b++) {
     if (t->alive[b]) {

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/structures/slot_map.h>
 #include <string.h>
 
@@ -12,6 +13,7 @@ static unsigned char *slot_map_value(const ds_slot_map_t *map, size_t dense) {
 /* Copy the incoming value while the old storage is still alive. */
 static ds_status_t slot_map_set_capacity(ds_slot_map_t *map, size_t capacity,
                                          const void *stage) {
+  ds_status_t alloc_status;
   ds_slot_map_slot_t *slots;
   size_t *dense;
   unsigned char *values;
@@ -22,20 +24,23 @@ static ds_status_t slot_map_set_capacity(ds_slot_map_t *map, size_t capacity,
       capacity > SLOT_MAP_SIZE_MAX / sizeof(ds_slot_map_slot_t)) {
     return DS_ERR_OVERFLOW;
   }
-  dense = ds_context_alloc_array(map->context, capacity, sizeof(*dense));
-  if (dense == NULL) {
-    return DS_ERR_ALLOC;
+  dense = ds_request_array(
+      &alloc_status, map->context, capacity, sizeof(*dense));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
-  slots = ds_context_alloc_array(map->context, capacity, sizeof(*slots));
-  if (slots == NULL) {
+  slots = ds_request_array(
+      &alloc_status, map->context, capacity, sizeof(*slots));
+  if (alloc_status != DS_OK) {
     ds_context_free(map->context, dense);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
-  values = ds_context_alloc_array(map->context, capacity, map->elem_size);
-  if (values == NULL) {
+  values = ds_request_array(
+      &alloc_status, map->context, capacity, map->elem_size);
+  if (alloc_status != DS_OK) {
     ds_context_free(map->context, dense);
     ds_context_free(map->context, slots);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
   if (map->slot_count > 0) {
     memcpy(slots, map->slots, map->slot_count * sizeof(*slots));

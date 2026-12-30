@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/algorithms/hash.h>
@@ -94,6 +95,7 @@ ds_status_t ds_signature_file_add(ds_signature_file_t *f,
                                   const unsigned char *const *words,
                                   const size_t *lens, size_t count,
                                   size_t *out_record) {
+  ds_status_t alloc_status;
   size_t cap;
   size_t i;
   void *p;
@@ -110,10 +112,10 @@ ds_status_t ds_signature_file_add(ds_signature_file_t *f,
     if (cap <= f->capacity || cap > ((size_t)-1) / f->row_bytes) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_resize_array(
-        f->context, f->rows, f->capacity, cap, f->row_bytes);
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, f->context, f->rows, f->capacity, cap, f->row_bytes);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     f->rows = (unsigned char *)p;
     f->capacity = cap;
@@ -131,6 +133,7 @@ ds_status_t ds_signature_file_query(const ds_signature_file_t *f,
                                     const size_t *lens, size_t count,
                                     bool (*visit)(size_t record, void *user),
                                     void *user) {
+  ds_status_t alloc_status;
   unsigned char *q;
   const unsigned char *row;
   size_t r;
@@ -144,9 +147,10 @@ ds_status_t ds_signature_file_query(const ds_signature_file_t *f,
       return DS_ERR_NULL;
     }
   }
-  q = (unsigned char *)ds_context_alloc(f->context, f->row_bytes);
-  if (q == NULL) {
-    return DS_ERR_ALLOC;
+  q = (unsigned char *)ds_request_array(
+      &alloc_status, f->context, f->row_bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   sf_build(f, words, lens, count, q);
   for (r = 0; r < f->records; r++) {

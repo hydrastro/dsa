@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/coordinates.h"
 #include <dsa/structures/grid_file.h>
@@ -92,6 +93,7 @@ static void gf_best_push(double *dk, size_t *vk, size_t k, size_t *found,
 static ds_status_t gf_append(ds_context_t *ctx, double **items, size_t **vals,
                              size_t *count, size_t *cap, size_t width,
                              const double *item, size_t value) {
+  ds_status_t alloc_status;
   if (*count == *cap) {
     size_t nc = *cap < 4 ? 4 : *cap * 2;
     void *p = ds_context_resize_array(
@@ -100,9 +102,9 @@ static ds_status_t gf_append(ds_context_t *ctx, double **items, size_t **vals,
       return DS_ERR_ALLOC;
     }
     *items = (double *)p;
-    p = ds_context_resize_array(ctx, *vals, *cap, nc, sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(&alloc_status, ctx, *vals, *cap, nc, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     *vals = (size_t *)p;
     *cap = nc;
@@ -503,6 +505,7 @@ static void gf_free_bucket(ds_grid_file_t *g, size_t b) {
 static ds_status_t gf_init_any(ds_grid_file_t *g, size_t dim, size_t width,
                                size_t bucket, size_t max_cells,
                                ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t b;
   size_t a;
   ds_status_t st;
@@ -525,9 +528,10 @@ static ds_status_t gf_init_any(ds_grid_file_t *g, size_t dim, size_t width,
   g->max_cells = max_cells;
   g->free_list = GF_NONE;
   g->context = context != NULL ? context : ds_default_context();
-  g->dir = (size_t *)ds_context_alloc(context, sizeof(size_t));
-  if (g->dir == NULL) {
-    return DS_ERR_ALLOC;
+  g->dir = (size_t *)ds_request_array(
+      &alloc_status, context, sizeof(size_t), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   g->dir_size = 1;
   st = gf_new_bucket(g, &b);
@@ -589,6 +593,7 @@ size_t ds_grid_file_cells(const ds_grid_file_t *g) {
 /* Insert split value x on axis a, adding a directory slice. DS_EXISTS when
  * x already is a split; DS_ERR_OVERFLOW past max_cells. */
 static ds_status_t gf_refine(ds_grid_file_t *g, size_t a, double x) {
+  ds_status_t alloc_status;
   size_t d = g->dim;
   size_t j = gf_cell(g, a, x);
   size_t n = g->scale_count[a];
@@ -616,9 +621,10 @@ static ds_status_t gf_refine(ds_grid_file_t *g, size_t a, double x) {
     g->scale[a] = (double *)p;
     g->scale_capacity[a] = nc;
   }
-  nd = (size_t *)ds_context_alloc_array(g->context, ns, sizeof(size_t));
-  if (nd == NULL) {
-    return DS_ERR_ALLOC;
+  nd = (size_t *)ds_request_array(
+      &alloc_status, g->context, ns, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   /* fill the new directory from the old one */
   for (k = 0; k < d; k++) {

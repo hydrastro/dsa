@@ -21,13 +21,12 @@ For config-based hash tables:
 - `destroy_value == NULL`: values are borrowed.
 - `destroy_value != NULL`: values are owned by the table.
 
-Clone callbacks follow the same rule, without ever duplicating destruction
-rights. A part (keys or values) that the table does not destroy is shared by
-a clone. A part that the table destroys must have a clone callback: the clone
-then owns its own copies. If it does not, `ds_hash_table_clone` refuses
-(`DS_ERR_UNSUPPORTED` on the context) instead of letting two tables free the
-same pointer; `ds_hash_table_clone_borrowed` makes a clone that owns nothing
-and must not outlive the source's entries.
+For an owning copy, pair each clone callback with its destructor.
+`ds_hash_table_clone` returns `DS_ERR_UNSUPPORTED` for a mismatched pair.
+Set `borrowed` to true for a copy that shares the original entries and
+must not outlive them. Use `ds_hash_table_clone_with` with a target
+configuration to change backend or ownership policy. Earlier entries
+and any completed part of the current entry are released on failure.
 
 Replacing a value with the same pointer, or passing the already stored key
 pointer to `ds_hash_table_insert_take_key`, destroys nothing.
@@ -54,6 +53,20 @@ function.
 
 Destroy callbacks must match the structure's ownership policy. Passing a destroy
 callback for stack-allocated or borrowed nodes is a caller bug.
+
+When copying an intrusive list, pass both a node copier and a matching
+release function. A failed copy releases completed nodes and sets the output
+to NULL. The callback owns any unfinished node. Use the `_with` form for
+a status-returning callback with user state. The [owned list
+example](../examples/owned_list_clone.c) copies records from the stack.
+
+For singly and doubly linked lists, `insert_before`, `insert_after`,
+`delete_node` and `destroy_node` check membership by address. A foreign
+position or removal target returns `DS_NOT_FOUND`. Insert only detached
+nodes. For a known position, `ds_list_link_after_member` and
+`ds_dlist_link_after_member` link in constant time. Use
+`ds_dlist_unlink_member` for a known live member of that doubly linked list.
+These faster operations rely on the caller's membership guarantee.
 
 ## Persistent versions
 
@@ -147,6 +160,17 @@ release functions at the application boundary. It adds a size header to support
 allocate/copy/release resizing. The adapter state and context must outlive all
 allocations made through them. Containers themselves only see the context.
 
+Check the status from every `ds_context_use_*` adapter before using the
+context. A rejected adapter leaves the previous allocator in place. The
+function-pair adapter requires both allocate and release. A debug allocator
+can wrap another debug allocator, provided the chain has no cycle.
+
+An arena or pool initialized over a buffer borrows its storage. One created
+with `ds_arena_create` or `ds_pool_create` saves the release callback and
+its user argument. Call `ds_arena_destroy(&arena)` or `ds_pool_destroy(&pool)`
+after the last use. The backing allocator state must still be live. Repeating
+destruction is safe. Resetting an arena invalidates every allocation in it.
+
 ## Allocation failure
 
 Failure reporting and rollback guarantees belong to each operation. An
@@ -170,28 +194,25 @@ Where that cannot hold, the header states exactly what remains, for example:
   when a write fails, so the close can be retried, and `ds_pager_discard`
   drops them explicitly.
 
-Release paths are written not to need fresh memory: the trie child stores,
-for instance, fall back to visiting children in place when they cannot
-take a snapshot. A release path that still allocates says what it does on
-failure.
+A generic trie copies its store operations at construction. The store's
+`next` operation supplies the traversal order for copies and destruction.
+Destroying the trie walks the nodes without allocating. Each child store
+must detach an existing child without allocation and release its own storage
+without freeing the child nodes. A removed terminal prefix can remain as a
+branch, with its payload cleared.
 
-**Pointer, boolean and void APIs.** Constructors return NULL on allocation
-failure. A return type alone does not imply an infallible allocator. Checked insertion is available for the heap, skip list, B-tree, treap,
-B+ tree (including B*), HAMT, radix trie and ART; Aho-Corasick also has checked
-add, compile and query functions. Rope edits have checked variants. These
-prepare allocations before changing existing content. Pointer, boolean and void forms
-cannot distinguish all operational failures from ordinary conditions; use a
-status-returning form when that distinction matters.
-
-An operation whose header explicitly assumes allocation success
-requires an allocator that handles exhaustion itself. Do not infer a stronger
-failure guarantee for an adapter than its underlying operation provides.
+**Choosing a return type.** A pointer-returning constructor signals failure
+with NULL. Where a `create_context` form is available, use it for the
+specific status and an output handle. Inspect the result of every fallible
+edit before continuing. Some conditions still publish a value. For example,
+a duplicate Aho–Corasick pattern returns its existing ID with `DS_EXISTS`.
 
 ART and radix-trie deletion may keep a larger layout or unary node when
 optional compression cannot allocate. The key is still removed. Rope edits
-share immutable AVL subtrees while preparing a replacement root; a failed edit
-leaves the old root intact. The rope's public node fields are read-only, and
-concatenation requires compatible contexts (`ds_context_compatible`).
+share immutable AVL subtrees while preparing a replacement root. A failed
+edit leaves the old root intact. Concatenation requires compatible contexts
+(`ds_context_compatible`). Release materialized text with
+`ds_rope_free_string` while the source rope is live.
 
 **Allocator limits.** A fixed pool can refuse an oversized request even
 with free slots. An arena can grow a container by allocating another

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/core/platform.h>
 #include <dsa/structures/packed_array.h>
 #include <limits.h>
@@ -59,6 +60,7 @@ static void pa_write(ds_packed_array_t *array, size_t index,
 }
 
 static ds_status_t pa_set_words(ds_packed_array_t *array, size_t word_count) {
+  ds_status_t alloc_status;
   unsigned long *words;
   size_t used;
   if (array->fixed) {
@@ -68,11 +70,11 @@ static ds_status_t pa_set_words(ds_packed_array_t *array, size_t word_count) {
     return DS_ERR_OVERFLOW;
   }
   used = ds_packed_array_words_for(array->size, array->bits);
-  words = (unsigned long *)ds_context_resize(
-      array->context, array->words, used * sizeof(*words),
-      word_count * sizeof(*words));
-  if (words == NULL) {
-    return DS_ERR_ALLOC;
+  words = (unsigned long *)ds_request_resize(
+      &alloc_status, array->context, array->words, used * sizeof(*words),
+      word_count * sizeof(*words), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   array->words = words;
   array->word_count = word_count;

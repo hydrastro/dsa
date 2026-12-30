@@ -1,9 +1,11 @@
+#include "core/requests.h"
 #include <dsa/core/stage.h>
 #include <string.h>
 
 ds_status_t ds_stage_copy(ds_stage_t *stage, ds_context_t *context,
                           bool may_allocate, const void *key, size_t key_size,
                           const void *value, size_t value_size) {
+  ds_status_t alloc_status;
   size_t key_room;
   size_t total;
   unsigned char *to;
@@ -35,9 +37,10 @@ ds_status_t ds_stage_copy(ds_stage_t *stage, ds_context_t *context,
   if (total <= DS_STAGE_BYTES) {
     to = stage->room.bytes;
   } else if (may_allocate) {
-    stage->block = (unsigned char *)ds_context_alloc(context, total);
-    if (stage->block == NULL) {
-      return DS_ERR_ALLOC;
+    stage->block = (unsigned char *)ds_request_array(
+        &alloc_status, context, total, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     to = stage->block;
   } else if (key_size <= DS_STAGE_BYTES) {

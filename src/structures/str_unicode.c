@@ -1,3 +1,5 @@
+#include "core/str_internal.h"
+#include "unicode_runtime.h"
 #include "core/octets.h"
 #include <dsa/structures/str_unicode.h>
 #include <limits.h>
@@ -121,7 +123,7 @@ int ds_str_u8_push_cp(ds_str_t *s, unsigned long cp) {
     cp = DS_U8_REPLACEMENT_CHAR;
   }
   k = ds__encode_one(cp, buf);
-  return ds_str_append(s, buf, k);
+  return ds_str_append(s, buf, k) == DS_OK ? 0 : -1;
 }
 
 int ds_str_u8_pop_cp(ds_str_t *s, unsigned long *out_cp) {
@@ -149,7 +151,7 @@ int ds_str_u8_pop_cp(ds_str_t *s, unsigned long *out_cp) {
       if (out_cp) {
         *out_cp = cp;
       }
-      return ds_str_erase(s, i - 1, adv);
+      return ds_str_erase(s, i - 1, adv) == DS_OK ? 0 : -1;
     }
     --i;
     if (len - i > 4) {
@@ -337,7 +339,7 @@ int ds_str_u8_slice_cp(ds_str_t *dst, const ds_str_t *src, size_t start_cp,
 
   /* Assignment handles overlap, so a self-slice needs no scratch allocation.
    */
-  return ds_str_assign(dst, b != a ? src->buf + a : NULL, b - a);
+  return ds_str_assign(dst, b != a ? src->buf + a : NULL, b - a) == DS_OK ? 0 : -1;
 }
 
 int ds_str_u8_sanitize(ds_str_t *dst, const ds_str_t *src,
@@ -358,7 +360,7 @@ int ds_str_u8_sanitize(ds_str_t *dst, const ds_str_t *src,
     }
     rc = ds_str_u8_sanitize(tmp, src, flags);
     if (rc == 0) {
-      rc = ds_str_assign(dst, tmp->buf, tmp->len);
+      rc = ds_str_assign(dst, tmp->buf, tmp->len) == DS_OK ? 0 : -1;
     }
     ds_str_destroy(tmp);
     return rc;
@@ -398,8 +400,7 @@ int ds_str_u8_strip_bom(ds_str_t *s) {
   if ((unsigned char)s->buf[0] == bom[0] &&
       (unsigned char)s->buf[1] == bom[1] &&
       (unsigned char)s->buf[2] == bom[2]) {
-    (void)ds_str_erase(s, 0u, 3u);
-    return 1;
+    return ds_str_erase(s, 0u, 3u) == DS_OK ? 1 : -1;
   }
   return 0;
 }
@@ -565,10 +566,7 @@ int ds_str_u8_grapheme_iter_init(ds_u8_grapheme_iter_t *it,
   if (!it || !s) {
     return -1;
   }
-  if (ds_ucd_init_once() != 0) {
-    return -1;
-  }
-  return ds__grapheme_iter_init(&it->_it, s->buf, s->len);
+  return ds__grapheme_iter_init(it, s->buf, s->len);
 }
 
 int ds_str_u8_grapheme_next(ds_u8_grapheme_iter_t *it, size_t *out_start,
@@ -576,7 +574,7 @@ int ds_str_u8_grapheme_next(ds_u8_grapheme_iter_t *it, size_t *out_start,
   if (!it) {
     return -1;
   }
-  return ds__grapheme_iter_next(&it->_it, out_start, out_len);
+  return ds__grapheme_iter_next(it, out_start, out_len);
 }
 
 int ds_str_view_u8_grapheme_next(ds_u8_grapheme_iter_t *it,
@@ -586,9 +584,9 @@ int ds_str_view_u8_grapheme_next(ds_u8_grapheme_iter_t *it,
   if (!it || !out_view) {
     return -1;
   }
-  r = ds__grapheme_iter_next(&it->_it, &a, &n);
+  r = ds__grapheme_iter_next(it, &a, &n);
   if (r == 1) {
-    out_view->data = it->_it.buf + a;
+    out_view->data = it->buf + a;
     out_view->len = n;
   }
   return r;
@@ -602,9 +600,6 @@ int ds_str_u8_slice_graphemes(ds_str_t *dst, const ds_str_t *src,
   int r;
 
   if (!dst || !src) {
-    return -1;
-  }
-  if (ds_ucd_init_once() != 0) {
     return -1;
   }
 
@@ -621,7 +616,7 @@ int ds_str_u8_slice_graphemes(ds_str_t *dst, const ds_str_t *src,
       if (count_gc == (size_t)-1) {
         end_byte = src->len;
         return ds_str_assign(dst, src->buf + start_byte,
-                             end_byte - start_byte);
+                             end_byte - start_byte) == DS_OK ? 0 : -1;
       }
 
       {
@@ -637,12 +632,12 @@ int ds_str_u8_slice_graphemes(ds_str_t *dst, const ds_str_t *src,
       }
       return ds_str_assign(dst, src->buf + start_byte,
                            (end_byte > start_byte) ? (end_byte - start_byte)
-                                                   : 0);
+                                                   : 0) == DS_OK ? 0 : -1;
     }
     ++gc;
   }
 
-  return ds_str_assign(dst, "", 0u);
+  return ds_str_assign(dst, "", 0u) == DS_OK ? 0 : -1;
 }
 
 int ds_str_u8_backspace_one_egc(ds_str_t *s) {
@@ -656,9 +651,6 @@ int ds_str_u8_backspace_one_egc(ds_str_t *s) {
   }
   if (s->len == 0) {
     return 0;
-  }
-  if (ds_ucd_init_once() != 0) {
-    return -1;
   }
 
   if (ds_str_u8_grapheme_iter_init(&it, s) != 0) {
@@ -690,9 +682,6 @@ int ds_str_u8_truncate_graphemes(ds_str_t *s, size_t max_gc) {
   if (!s) {
     return -1;
   }
-  if (ds_ucd_init_once() != 0) {
-    return -1;
-  }
 
   if (ds_str_u8_grapheme_iter_init(&it, s) != 0) {
     return -1;
@@ -713,7 +702,7 @@ int ds_str_u8_truncate_graphemes(ds_str_t *s, size_t max_gc) {
     return 0;
   }
 
-  return ds_str_erase(s, cut_byte, s->len - cut_byte);
+  return ds_str_erase(s, cut_byte, s->len - cut_byte) == DS_OK ? 0 : -1;
 }
 
 int ds_str_u8_grapheme_to_byte(const ds_str_t *s, size_t gi,
@@ -723,9 +712,6 @@ int ds_str_u8_grapheme_to_byte(const ds_str_t *s, size_t gi,
   int r;
 
   if (!s || !byte_out) {
-    return -1;
-  }
-  if (ds_ucd_init_once() != 0) {
     return -1;
   }
 
@@ -764,9 +750,6 @@ int ds_str_u8_byte_to_grapheme(const ds_str_t *s, size_t byte,
   if (byte > s->len) {
     byte = s->len;
   }
-  if (ds_ucd_init_once() != 0) {
-    return -1;
-  }
 
   if (ds_str_u8_grapheme_iter_init(&it, s) != 0) {
     return -1;
@@ -795,9 +778,6 @@ int ds_str_u8_delete_grapheme_at(ds_str_t *s, size_t gi) {
   if (!s) {
     return -1;
   }
-  if (ds_ucd_init_once() != 0) {
-    return -1;
-  }
 
   if (ds_str_u8_grapheme_iter_init(&it, s) != 0) {
     return -1;
@@ -824,7 +804,7 @@ int ds_str_u8_insert_at_grapheme(ds_str_t *s, size_t gi, const void *data,
   if (ds_str_u8_grapheme_to_byte(s, gi, &byte) != 0) {
     return -1;
   }
-  return ds_str_insert(s, byte, data, n);
+  return ds_str_insert(s, byte, data, n) == DS_OK ? 0 : -1;
 }
 
 int ds_str_u8_delete_next_egc_from_byte(ds_str_t *s, size_t cursor_byte) {
@@ -837,9 +817,6 @@ int ds_str_u8_delete_next_egc_from_byte(ds_str_t *s, size_t cursor_byte) {
   }
   if (cursor_byte >= s->len) {
     return 0;
-  }
-  if (ds_ucd_init_once() != 0) {
-    return -1;
   }
 
   if (ds_str_u8_grapheme_iter_init(&it, s) != 0) {
@@ -859,9 +836,6 @@ long ds_str_u8_find_folded(const ds_str_t *s, const ds_str_t *needle) {
   long pos = -1;
 
   if (!s || !needle) {
-    return -1;
-  }
-  if (ds_ucd_init_once() != 0) {
     return -1;
   }
 
@@ -909,9 +883,6 @@ size_t ds_str_u8_cursor_prev(const ds_str_t *s, size_t cursor_byte) {
   if (cursor_byte > s->len) {
     cursor_byte = s->len;
   }
-  if (ds_ucd_init_once() != 0) {
-    return ((size_t)-1);
-  }
 
   if (ds_str_u8_grapheme_iter_init(&it, s) != 0) {
     return ((size_t)-1);
@@ -940,9 +911,6 @@ size_t ds_str_u8_cursor_next(const ds_str_t *s, size_t cursor_byte) {
   }
   if (cursor_byte >= s->len) {
     return s->len;
-  }
-  if (ds_ucd_init_once() != 0) {
-    return ((size_t)-1);
   }
 
   if (ds_str_u8_grapheme_iter_init(&it, s) != 0) {
@@ -980,9 +948,6 @@ int ds_str_u8_backspace(ds_str_t *s, size_t cursor_byte, size_t *new_cursor) {
   }
   if (cursor_byte > s->len) {
     cursor_byte = s->len;
-  }
-  if (ds_ucd_init_once() != 0) {
-    return -1;
   }
 
   if (ds_str_u8_grapheme_iter_init(&it, s) != 0) {
@@ -1051,9 +1016,6 @@ int ds_str_u8_delete(ds_str_t *s, size_t cursor_byte, size_t *new_cursor) {
       *new_cursor = s->len;
     }
     return 0;
-  }
-  if (ds_ucd_init_once() != 0) {
-    return -1;
   }
 
   if (ds_str_u8_grapheme_iter_init(&it, s) != 0) {
@@ -1128,9 +1090,6 @@ int ds_str_u8_width(const ds_str_t *s, unsigned int flags, size_t *out_width) {
   size_t total = 0;
 
   if (!s || !out_width) {
-    return -1;
-  }
-  if (ds_ucd_init_once() != 0) {
     return -1;
   }
 

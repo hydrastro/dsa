@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/cellular_automaton.h>
 #include <limits.h>
@@ -81,6 +82,7 @@ void ds_ca1_set_outside(ds_ca1_t *ca, unsigned char value) {
 
 static ds_status_t ca1_table(ds_ca1_t *ca, size_t size,
                              const unsigned char *src, ds_ca_rule_kind_t k) {
+  ds_status_t alloc_status;
   unsigned char *t;
   size_t i;
   for (i = 0; src != NULL && i < size; i++) {
@@ -88,9 +90,9 @@ static ds_status_t ca1_table(ds_ca1_t *ca, size_t size,
       return DS_ERR_RANGE;
     }
   }
-  t = (unsigned char *)ds_context_alloc(ca->context, size);
-  if (t == NULL) {
-    return DS_ERR_ALLOC;
+  t = (unsigned char *)ds_request_array(&alloc_status, ca->context, size, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   if (src != NULL) {
     memcpy(t, src, size);
@@ -156,6 +158,7 @@ ds_status_t ds_ca1_set_totalistic(ds_ca1_t *ca, const unsigned char *by_sum) {
 }
 
 ds_status_t ds_ca1_set_totalistic_code(ds_ca1_t *ca, unsigned long code) {
+  ds_status_t alloc_status;
   size_t size;
   size_t s;
   ds_status_t st;
@@ -164,9 +167,9 @@ ds_status_t ds_ca1_set_totalistic_code(ds_ca1_t *ca, unsigned long code) {
     return DS_ERR_NULL;
   }
   size = ca1_sum_size(ca);
-  t = (unsigned char *)ds_context_alloc(ca->context, size);
-  if (t == NULL) {
-    return DS_ERR_ALLOC;
+  t = (unsigned char *)ds_request_array(&alloc_status, ca->context, size, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (s = 0; s < size; s++) {
     t[s] = (unsigned char)(code % ca->states);
@@ -388,6 +391,7 @@ static const char *ca_number(const char *p, unsigned long *out) {
 }
 
 ds_status_t ds_ca2_parse_rule(ds_ca2_t *ca, const char *rule) {
+  ds_status_t alloc_status;
   bool *b;
   bool *s;
   const char *p;
@@ -397,9 +401,10 @@ ds_status_t ds_ca2_parse_rule(ds_ca2_t *ca, const char *rule) {
     return DS_ERR_NULL;
   }
   m = ca->max_neighbors;
-  b = (bool *)ds_context_calloc(ca->context, 2 * (m + 1), sizeof(bool));
-  if (b == NULL) {
-    return DS_ERR_ALLOC;
+  b = (bool *)ds_request_zeroed(
+      &alloc_status, ca->context, 2 * (m + 1), sizeof(bool));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   s = b + m + 1;
   p = rule;

@@ -1,3 +1,4 @@
+#include "core/str_internal.h"
 #include <dsa/algorithms/str_algo.h>
 #include <stdlib.h>
 #include <string.h>

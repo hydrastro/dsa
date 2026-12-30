@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/segment_tree.h>
 #include <limits.h>
@@ -84,6 +85,7 @@ static void seg_journal_init(seg_journal_t *journal, ds_segment_tree_t *tree) {
   journal->capacity = SEG_LOCAL_UNDO;
 }
 static ds_status_t seg_record(seg_journal_t *journal, size_t node) {
+  ds_status_t alloc_status;
   ds_segment_tree_t *st = journal->tree;
   seg_snapshot_t *entry;
   if (journal->size == journal->capacity) {
@@ -93,10 +95,10 @@ static ds_status_t seg_record(seg_journal_t *journal, size_t node) {
       return DS_ERR_OVERFLOW;
     }
     capacity = journal->capacity * 2;
-    data = (seg_snapshot_t *)ds_context_alloc_array(
-        st->context, capacity, sizeof(*data));
-    if (data == NULL) {
-      return DS_ERR_ALLOC;
+    data = (seg_snapshot_t *)ds_request_array(
+        &alloc_status, st->context, capacity, sizeof(*data));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     memcpy(data, journal->data, journal->size * sizeof(*data));
     if (journal->data != journal->local) {
@@ -258,6 +260,7 @@ static ds_status_t seg_create_internal(const long *values, size_t n,
                                        ds_segment_tree_op_t op,
                                        ds_context_t *context,
                                        ds_segment_tree_t **out) {
+  ds_status_t alloc_status;
   ds_segment_tree_t *st;
   ds_status_t status;
   size_t capacity, i;
@@ -273,9 +276,13 @@ static ds_status_t seg_create_internal(const long *values, size_t n,
     return DS_ERR_OVERFLOW;
   }
   capacity = (n == 0 ? 1 : n) * 4;
-  st = (ds_segment_tree_t *)ds_context_alloc(context, sizeof(*st));
-  if (st == NULL) {
-    return DS_ERR_ALLOC;
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  st = (ds_segment_tree_t *)ds_request_array(
+      &alloc_status, context, sizeof(*st), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   st->context = context != NULL ? context : ds_default_context();
 
@@ -389,22 +396,13 @@ static ds_status_t seg_update_checked(ds_segment_tree_t *st, size_t left,
   seg_journal_end(&journal, status != DS_OK);
   return status;
 }
-ds_status_t ds_segment_tree_update_add_ex(ds_segment_tree_t *st, size_t left,
-                                          size_t right, long value) {
+ds_status_t ds_segment_tree_update_add(ds_segment_tree_t *st, size_t left,
+                                       size_t right, long value) {
   return seg_update_checked(st, left, right, value, false);
 }
-ds_status_t ds_segment_tree_update_assign_ex(ds_segment_tree_t *st,
-                                             size_t left, size_t right,
-                                             long value) {
+ds_status_t ds_segment_tree_update_assign(ds_segment_tree_t *st, size_t left,
+                                          size_t right, long value) {
   return seg_update_checked(st, left, right, value, true);
-}
-void ds_segment_tree_update_add(ds_segment_tree_t *st, size_t left,
-                                size_t right, long value) {
-  (void)ds_segment_tree_update_add_ex(st, left, right, value);
-}
-void ds_segment_tree_update_assign(ds_segment_tree_t *st, size_t left,
-                                   size_t right, long value) {
-  (void)ds_segment_tree_update_assign_ex(st, left, right, value);
 }
 static ds_status_t seg_query(seg_journal_t *journal, size_t node, size_t left,
                              size_t right, size_t ql, size_t qr, long *out) {
@@ -434,8 +432,8 @@ static ds_status_t seg_query(seg_journal_t *journal, size_t node, size_t left,
   }
   return seg_combine(journal->tree, a, b, out) ? DS_OK : DS_ERR_OVERFLOW;
 }
-ds_status_t ds_segment_tree_query_ex(ds_segment_tree_t *st, size_t left,
-                                     size_t right, long *out) {
+ds_status_t ds_segment_tree_query(ds_segment_tree_t *st, size_t left,
+                                  size_t right, long *out) {
   seg_journal_t journal;
   ds_status_t status;
   long result;
@@ -452,15 +450,6 @@ ds_status_t ds_segment_tree_query_ex(ds_segment_tree_t *st, size_t left,
     *out = result;
   }
   return status;
-}
-long ds_segment_tree_query(ds_segment_tree_t *st, size_t left, size_t right) {
-  long result;
-  if (st == NULL) {
-    return 0;
-  }
-  result = seg_identity(st);
-  (void)ds_segment_tree_query_ex(st, left, right, &result);
-  return result;
 }
 size_t ds_segment_tree_size(ds_segment_tree_t *st) {
   return st != NULL ? st->n : 0;

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/hash_heap.h>
 #include <string.h>
@@ -117,14 +118,16 @@ static void hh_down(ds_hash_heap_t *h, size_t i) {
 }
 
 static ds_status_t hh_rehash(ds_hash_heap_t *h, size_t slots) {
+  ds_status_t alloc_status;
   size_t *nt;
   size_t i;
   if (slots > ((size_t)-1) / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  nt = (size_t *)ds_context_calloc(h->context, slots, sizeof(size_t));
-  if (nt == NULL) {
-    return DS_ERR_ALLOC;
+  nt = (size_t *)ds_request_zeroed(
+      &alloc_status, h->context, slots, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   ds_context_free(h->context, h->table);
   h->table = nt;
@@ -158,6 +161,7 @@ static void hh_erase_slot(ds_hash_heap_t *h, size_t i) {
 
 ds_status_t ds_hash_heap_push(ds_hash_heap_t *h, const void *key,
                               const void *prio) {
+  ds_status_t alloc_status;
   size_t s;
   size_t pos;
   size_t cap;
@@ -182,16 +186,16 @@ ds_status_t ds_hash_heap_push(ds_hash_heap_t *h, const void *key,
         cap > ((size_t)-1) / h->prio_size) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_resize_array(
-        h->context, h->keys, h->capacity, cap, h->key_size);
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, h->context, h->keys, h->capacity, cap, h->key_size);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     h->keys = (unsigned char *)p;
-    p = ds_context_resize_array(
-        h->context, h->prios, h->capacity, cap, h->prio_size);
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, h->context, h->prios, h->capacity, cap, h->prio_size);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     h->prios = (unsigned char *)p;
     h->capacity = cap;

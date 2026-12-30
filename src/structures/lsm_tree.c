@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/image.h"
 #include "core/image64.h"
@@ -340,6 +341,7 @@ static size_t lsm_page_size(const ds_lsm_t *l) {
  * that references it (l->seq + 1 for pages not yet published) */
 static ds_status_t lsm_ext_insert(ds_lsm_t *l, unsigned long start,
                                   unsigned long pages, unsigned long seq) {
+  ds_status_t alloc_status;
   size_t i = 0;
   size_t need;
   if (start < 2 || pages == 0 || start > (unsigned long)-1 - pages) {
@@ -365,11 +367,11 @@ static ds_status_t lsm_ext_insert(ds_lsm_t *l, unsigned long start,
     if (!ds_size_mul(nc, sizeof(ds_lsm_extent_t), &bytes)) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_resize(
-        l->config.context, l->extents,
-        l->extent_count * sizeof(*l->extents), bytes);
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, l->config.context, l->extents,
+        l->extent_count * sizeof(*l->extents), bytes, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     l->extents = (ds_lsm_extent_t *)p;
     l->extent_capacity = nc;
@@ -450,14 +452,16 @@ static unsigned long lsm_pages_for(const ds_lsm_t *l, size_t len) {
 /* len bytes at page start, the last page padded with zeros */
 static ds_status_t lsm_write_run(ds_lsm_t *l, unsigned long start,
                                  const unsigned char *data, size_t len) {
+  ds_status_t alloc_status;
   size_t ps = lsm_page_size(l);
   unsigned long pages = lsm_pages_for(l, len);
   unsigned long k;
   unsigned char *buf;
   ds_status_t st = DS_OK;
-  buf = (unsigned char *)ds_context_alloc(l->config.context, ps);
-  if (buf == NULL) {
-    return DS_ERR_ALLOC;
+  buf = (unsigned char *)ds_request_array(
+      &alloc_status, l->config.context, ps, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (k = 0; k < pages && st == DS_OK; k++) {
     size_t off = (size_t)k * ps;
@@ -476,6 +480,7 @@ static ds_status_t lsm_write_run(ds_lsm_t *l, unsigned long start,
 
 static ds_status_t lsm_read_run(ds_lsm_t *l, unsigned long start, size_t len,
                                 unsigned char **out, bool *read_failed) {
+  ds_status_t alloc_status;
   size_t ps = lsm_page_size(l);
   unsigned long pages = lsm_pages_for(l, len);
   unsigned long k;
@@ -489,9 +494,10 @@ static ds_status_t lsm_read_run(ds_lsm_t *l, unsigned long start, size_t len,
   if (!ds_size_mul((size_t)pages, ps, &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  buf = (unsigned char *)ds_context_alloc(l->config.context, bytes);
-  if (buf == NULL) {
-    return DS_ERR_ALLOC;
+  buf = (unsigned char *)ds_request_array(
+      &alloc_status, l->config.context, bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (k = 0; k < pages && st == DS_OK; k++) {
     st = ds_page_store_read(l->config.store, start + k, buf + (size_t)k * ps);
@@ -531,6 +537,7 @@ static ds_status_t lsm_store_table(ds_lsm_t *l, ds_lsm_table_t *t) {
 }
 
 static ds_status_t lsm_pending_reserve(ds_lsm_t *l, size_t extra) {
+  ds_status_t alloc_status;
   size_t need;
   if (!ds_size_add(l->pending_len, extra, &need)) {
     return DS_ERR_OVERFLOW;
@@ -544,10 +551,11 @@ static ds_status_t lsm_pending_reserve(ds_lsm_t *l, size_t extra) {
       }
       nc *= 2;
     }
-    p = ds_context_resize(
-        l->config.context, l->pending, l->pending_capacity, nc);
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, l->config.context, l->pending, l->pending_capacity, nc,
+        1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     l->pending = (unsigned char *)p;
     l->pending_capacity = nc;
@@ -728,6 +736,7 @@ ds_status_t ds_lsm_sync(ds_lsm_t *lsm) {
 static ds_status_t lsm_encode_manifest(ds_lsm_t *l, unsigned long seq,
                                        unsigned long log_head,
                                        unsigned char **out, size_t *len) {
+  ds_status_t alloc_status;
   size_t n = l->l0_count;
   size_t i;
   size_t k = 0;
@@ -736,9 +745,10 @@ static ds_status_t lsm_encode_manifest(ds_lsm_t *l, unsigned long seq,
     n += l->levels[i].len != 0 ? 1U : 0U;
   }
   *len = 8 + 8 * 8 + n * 32;
-  p = (unsigned char *)ds_context_alloc(l->config.context, *len);
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = (unsigned char *)ds_request_array(
+      &alloc_status, l->config.context, *len, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   memcpy(p, lsm_man_magic, 8);
   image_put64(p + 8, seq);
@@ -1185,6 +1195,7 @@ static ds_status_t lsm_start(ds_lsm_t *l, unsigned char *page) {
 
 /* opens the tree a store holds, or starts one in an empty store */
 static ds_status_t lsm_recover(ds_lsm_t *l) {
+  ds_status_t alloc_status;
   lsm_slot_t slots[2];
   int ok[2];
   int order[2];
@@ -1194,9 +1205,10 @@ static ds_status_t lsm_recover(ds_lsm_t *l) {
   unsigned char *buf;
   ds_status_t st = DS_ERR_INVALID;
   bool marked = false;
-  buf = (unsigned char *)ds_context_alloc(l->config.context, lsm_page_size(l));
-  if (buf == NULL) {
-    return DS_ERR_ALLOC;
+  buf = (unsigned char *)ds_request_array(
+      &alloc_status, l->config.context, lsm_page_size(l), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   if (ds_page_store_count(l->config.store) == 0) {
     st = lsm_start(l, buf);
@@ -1286,6 +1298,7 @@ void ds_lsm_config_init(ds_lsm_config_t *config) {
 }
 
 ds_status_t ds_lsm_init(ds_lsm_t *lsm, const ds_lsm_config_t *config) {
+  ds_status_t alloc_status;
   ds_lsm_config_t def;
   if (lsm == NULL) {
     return DS_ERR_NULL;
@@ -1354,10 +1367,11 @@ ds_status_t ds_lsm_init(ds_lsm_t *lsm, const ds_lsm_config_t *config) {
   lsm->config.key_hash = NULL;
   if (lsm->config.memtable == DS_LSM_MEMTABLE_SKIPLIST) {
     size_t i;
-    lsm->skip_head = ds_context_alloc(
-        config->context, sizeof(lsm_sl_t) + LSM_SL_MAX * sizeof(lsm_sl_t *));
-    if (lsm->skip_head == NULL) {
-      return DS_ERR_ALLOC;
+    lsm->skip_head = ds_request_array(
+        &alloc_status, config->context,
+        sizeof(lsm_sl_t) + LSM_SL_MAX * sizeof(lsm_sl_t *), 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     ((lsm_sl_t *)lsm->skip_head)->level = LSM_SL_MAX;
     for (i = 0; i < LSM_SL_MAX; i++) {
@@ -1598,6 +1612,7 @@ static void ent_fill(lsm_ent_t *e, const void *key, size_t klen,
 static ds_status_t sl_set(ds_lsm_t *l, const void *key, size_t klen,
                           const void *value, size_t vlen, int tomb,
                           size_t bytes) {
+  ds_status_t alloc_status;
   lsm_sl_t *update[LSM_SL_MAX];
   lsm_sl_t *old = sl_find(l, (const unsigned char *)key, klen, update);
   lsm_sl_t *n;
@@ -1612,9 +1627,9 @@ static ds_status_t sl_set(ds_lsm_t *l, const void *key, size_t klen,
       !ds_size_add(total, bytes, &total)) {
     return DS_ERR_OVERFLOW;
   }
-  n = (lsm_sl_t *)ds_context_alloc(l->config.context, total);
-  if (n == NULL) {
-    return DS_ERR_ALLOC;
+  n = (lsm_sl_t *)ds_request_array(&alloc_status, l->config.context, total, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   n->level = level;
   ent_fill(sl_ent(n), key, klen, value, vlen, tomb);
@@ -1644,6 +1659,7 @@ static ds_status_t sl_set(ds_lsm_t *l, const void *key, size_t klen,
 static ds_status_t arr_set(ds_lsm_t *l, const void *key, size_t klen,
                            const void *value, size_t vlen, int tomb,
                            size_t bytes) {
+  ds_status_t alloc_status;
   size_t pos = mem_lower(l, (const unsigned char *)key, klen);
   lsm_ent_t *e;
   if (pos == l->mem_count ||
@@ -1656,26 +1672,29 @@ static ds_status_t arr_set(ds_lsm_t *l, const void *key, size_t klen,
           !ds_size_mul(cap, sizeof(void *), &b2)) {
         return DS_ERR_OVERFLOW;
       }
-      m = (void **)ds_context_resize(
-          l->config.context, l->mem, l->mem_count * sizeof(*l->mem), b2);
-      if (m == NULL) {
-        return DS_ERR_ALLOC;
+      m = (void **)ds_request_resize(
+          &alloc_status, l->config.context, l->mem,
+          l->mem_count * sizeof(*l->mem), b2, 1);
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       l->mem = m;
       l->mem_capacity = cap;
     }
-    e = (lsm_ent_t *)ds_context_alloc(l->config.context, bytes);
-    if (e == NULL) {
-      return DS_ERR_ALLOC;
+    e = (lsm_ent_t *)ds_request_array(
+        &alloc_status, l->config.context, bytes, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     memmove(l->mem + pos + 1, l->mem + pos,
             (l->mem_count - pos) * sizeof(void *));
     l->mem_count++;
   } else {
     lsm_ent_t *old = mem_at(l, pos);
-    e = (lsm_ent_t *)ds_context_alloc(l->config.context, bytes);
-    if (e == NULL) {
-      return DS_ERR_ALLOC;
+    e = (lsm_ent_t *)ds_request_array(
+        &alloc_status, l->config.context, bytes, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     l->mem_bytes -= sizeof(lsm_ent_t) + old->klen + old->vlen;
     ds_context_free(l->config.context, old);

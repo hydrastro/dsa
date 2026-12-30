@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/algorithms/parallel_sim.h>
@@ -142,6 +143,7 @@ static ds_status_t pr_jump_run(const ds_executor_t *executor,
                                size_t *out_rounds, ds_context_t *context,
                                bool roots, bool allocate, size_t *buf,
                                size_t capacity) {
+  ds_status_t alloc_status;
   ds_task_fn task = roots ? pr_roots_task : pr_rank_task;
   ds_executor_t ex;
   pr_jump_t j;
@@ -162,9 +164,10 @@ static ds_status_t pr_jump_run(const ds_executor_t *executor,
     return st;
   }
   if (allocate) {
-    buf = (size_t *)ds_context_alloc_array(context, words, sizeof(size_t));
-    if (buf == NULL) {
-      return DS_ERR_ALLOC;
+    buf = (size_t *)ds_request_array(
+        &alloc_status, context, words, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
   } else if (capacity < words) {
     return DS_ERR_RANGE;
@@ -285,6 +288,7 @@ ds_status_t ds_pram_list_scan_on(const ds_executor_t *ex, const size_t *next,
                                  size_t elem_size, ds_pram_op_func_t op,
                                  void *user, void *out, size_t *out_rounds,
                                  ds_context_t *context) {
+  ds_status_t alloc_status;
   pr_scan_t j;
   ds_executor_t schedule;
   size_t *nbuf;
@@ -308,19 +312,20 @@ ds_status_t ds_pram_list_scan_on(const ds_executor_t *ex, const size_t *next,
       !ds_size_mul(n, elem_size, &bytes) || bytes > (size_t)-1 / 2) {
     return DS_ERR_OVERFLOW;
   }
-  nbuf = (size_t *)ds_context_alloc(context, indices);
-  if (nbuf == NULL) {
-    return DS_ERR_ALLOC;
+  nbuf = (size_t *)ds_request_array(&alloc_status, context, indices, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   st = pr_validate(next, n, false, (unsigned char *)nbuf);
   if (st != DS_OK) {
     ds_context_free(context, nbuf);
     return st;
   }
-  vbuf = (unsigned char *)ds_context_alloc(context, 2 * bytes);
-  if (vbuf == NULL) {
+  vbuf = (unsigned char *)ds_request_array(
+      &alloc_status, context, 2 * bytes, 1);
+  if (alloc_status != DS_OK) {
     ds_context_free(context, nbuf);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
   j.flag = (unsigned char *)nbuf + (indices - j.tasks);
   j.es = elem_size;
@@ -477,6 +482,7 @@ ds_status_t ds_pram_list_contract_rank_on(const ds_executor_t *ex,
                                           size_t *rank, unsigned long seed,
                                           size_t *out_rounds,
                                           ds_context_t *context) {
+  ds_status_t alloc_status;
   pr_contract_t j;
   ds_executor_t schedule;
   size_t *buf;
@@ -502,9 +508,9 @@ ds_status_t ds_pram_list_contract_rank_on(const ds_executor_t *ex,
       !ds_size_mul(words, sizeof(size_t), &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  buf = (size_t *)ds_context_alloc(context, bytes);
-  if (buf == NULL) {
-    return DS_ERR_ALLOC;
+  buf = (size_t *)ds_request_array(&alloc_status, context, bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   st = pr_validate(next, n, false, (unsigned char *)buf);
   if (st != DS_OK) {
@@ -751,6 +757,7 @@ ds_status_t ds_pram_expr_eval_on(const ds_executor_t *ex, const size_t *left,
                                  const double *value, size_t n, size_t root,
                                  double *out_value, size_t *out_rounds,
                                  ds_context_t *context) {
+  ds_status_t alloc_status;
   pr_tree_t j;
   ds_executor_t schedule;
   ds_status_t st = DS_OK;
@@ -792,16 +799,16 @@ ds_status_t ds_pram_expr_eval_on(const ds_executor_t *ex, const size_t *left,
     }
   }
   DS_RESET_OBJECT(pr_tree_t, j);
-  buf = (size_t *)ds_context_alloc(context, bytes);
-  if (buf == NULL) {
-    return DS_ERR_ALLOC;
+  buf = (size_t *)ds_request_array(&alloc_status, context, bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   j.left_child = (unsigned char *)buf + (bytes - n);
   memset(j.left_child, 0, n);
-  j.fa = (double *)ds_context_alloc(context, values);
-  if (j.fa == NULL) {
+  j.fa = (double *)ds_request_array(&alloc_status, context, values, 1);
+  if (alloc_status != DS_OK) {
     ds_context_free(context, buf);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
   j.l = buf;
   j.r = buf + n;

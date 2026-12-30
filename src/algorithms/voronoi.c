@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/algorithms/robust_predicates.h>
 #include <dsa/algorithms/voronoi.h>
@@ -435,6 +436,7 @@ static size_t vo_clip(const double *src, size_t m, double *dst,
 ds_status_t ds_voronoi_cell_clip(const ds_voronoi_t *vd, const double *xy,
                                  size_t s, const double box[4], double *out,
                                  size_t cap, size_t *count) {
+  ds_status_t alloc_status;
   size_t deg;
   size_t need;
   size_t m = 4;
@@ -462,10 +464,10 @@ ds_status_t ds_voronoi_cell_clip(const ds_voronoi_t *vd, const double *xy,
     *count = need;
     return out == NULL ? DS_ERR_NULL : DS_ERR_RANGE;
   }
-  work = (double *)ds_context_alloc_array(
-      vd->context, need, 2 * sizeof(double));
-  if (work == NULL) {
-    return DS_ERR_ALLOC;
+  work = (double *)ds_request_array(
+      &alloc_status, vd->context, need, 2 * sizeof(double));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   /* an even number of cuts must end in out */
   src = deg % 2 == 0 ? out : work;

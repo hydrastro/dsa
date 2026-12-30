@@ -11,11 +11,11 @@
 extern "C" {
 #endif
 
-typedef struct stack_node {
-  struct stack_node *next;
+typedef struct ds_stack_node {
+  struct ds_stack_node *next;
 } ds_stack_node_t;
 
-typedef struct stack {
+typedef struct ds_stack {
   ds_stack_node_t *top;
   ds_stack_node_t *nil;
   size_t size;
@@ -29,7 +29,6 @@ typedef struct stack {
 ds_status_t ds_stack_create_context(ds_context_t *context, ds_stack_t **out);
 
 ds_stack_t *ds_stack_create(ds_context_t *context);
-void ds_stack_push(ds_stack_t *stack, ds_stack_node_t *node);
 ds_stack_node_t *ds_stack_pop(ds_stack_t *stack);
 ds_stack_node_t *ds_stack_peek(ds_stack_t *stack);
 bool ds_stack_is_empty(ds_stack_t *stack);
@@ -50,19 +49,14 @@ void ds_stack_walk_forward(ds_stack_t *stack, ds_stack_node_t *node,
  * stack) and restored by the time it returns */
 void ds_stack_walk_backwards(ds_stack_t *stack, ds_stack_node_t *node,
                              void (*callback)(ds_stack_node_t *));
-/* Direct clone: NULL when the copy cannot be allocated, or when clone_node
- * returns NULL; the clones it made before are then not released (clone_ex
- * releases them). */
-ds_stack_t *ds_stack_clone(ds_stack_t *stack,
-                           ds_stack_node_t *(*clone_node)(ds_stack_node_t *));
 /* Strong failure guarantee: NULL from clone_node rolls back the clones
  * made so far through destroy_clone and returns DS_ERR_CALLBACK;
  * DS_ERR_ALLOC when the copy itself cannot be allocated. All callbacks
  * are required. On any error *out is NULL and the source is unchanged. */
-ds_status_t
-ds_stack_clone_ex(const ds_stack_t *stack,
-                  ds_stack_node_t *(*clone_node)(ds_stack_node_t *),
-                  void (*destroy_clone)(ds_stack_node_t *), ds_stack_t **out);
+ds_status_t ds_stack_clone(const ds_stack_t *stack,
+                           ds_stack_node_t *(*clone_node)(ds_stack_node_t *),
+                           void (*destroy_clone)(ds_stack_node_t *),
+                           ds_stack_t **out);
 
 /* Callback policies require stable topology during calls. Views are borrowed.
  * Walk stops on the first non-DS_OK result; find leaves out unchanged on
@@ -90,7 +84,7 @@ ds_status_t ds_stack_clone_with(const ds_stack_t *container,
                                 ds_context_t *context, ds_stack_t **out);
 void ds_stack_destroy_with(ds_stack_t *container, ds_stack_destroy_fn destroy,
                            void *user);
-ds_status_t ds_stack_push_ex(ds_stack_t *container, ds_stack_node_t *node);
+ds_status_t ds_stack_push(ds_stack_t *container, ds_stack_node_t *node);
 ds_status_t ds_stack_pop_ex(ds_stack_t *container, ds_stack_node_t **out);
 /* Identity-based O(n) membership check before unlinking. */
 ds_status_t ds_stack_remove_ex(ds_stack_t *container, ds_stack_node_t *target);

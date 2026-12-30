@@ -44,15 +44,15 @@ int main(void) {
     goto cleanup;
   }
   for (i = 0; i < 4; i++) {
-    st = ds_art_insert_ex(art, keys[i], lengths[i], &values[i]);
+    st = ds_art_insert(art, keys[i], lengths[i], &values[i]);
     if (DS_FAILED(st)) {
       goto cleanup;
     }
-    st = ds_radix_trie_insert_ex(radix, keys[i], lengths[i], &values[i]);
+    st = ds_radix_trie_insert(radix, keys[i], lengths[i], &values[i]);
     if (DS_FAILED(st)) {
       goto cleanup;
     }
-    st = ds_hamt_insert_ex(hamt, keys[i], lengths[i], &values[i]);
+    st = ds_hamt_insert(hamt, keys[i], lengths[i], &values[i]);
     if (DS_FAILED(st)) {
       goto cleanup;
     }
@@ -66,11 +66,11 @@ int main(void) {
 
   /* These different strings share the 32-bit FNV-1a hash 0x5e4daa9d.
    * A collision list must keep both exact keys available. */
-  st = ds_hamt_insert_ex(hamt, "costarring", 10, &values[4]);
+  st = ds_hamt_insert(hamt, "costarring", 10, &values[4]);
   if (DS_FAILED(st)) {
     goto cleanup;
   }
-  st = ds_hamt_insert_ex(hamt, "liquid", 6, &values[5]);
+  st = ds_hamt_insert(hamt, "liquid", 6, &values[5]);
   if (DS_FAILED(st)) {
     goto cleanup;
   }

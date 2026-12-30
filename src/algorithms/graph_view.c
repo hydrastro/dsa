@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/distance.h"
 #include <dsa/algorithms/graph_view.h>
@@ -764,6 +765,7 @@ ds_status_t ds_gview_workspace_init(ds_gview_workspace_t *w, size_t vertices,
 
 ds_status_t ds_gview_workspace_reserve(ds_gview_workspace_t *w,
                                        size_t vertices) {
+  ds_status_t alloc_status;
   size_t hb;
   size_t kb;
   void *h;
@@ -781,20 +783,20 @@ ds_status_t ds_gview_workspace_reserve(ds_gview_workspace_t *w,
   }
   /* Scratch is overwritten at the start of every run. Only publish
    * the new buffers once all three allocations have succeeded. */
-  h = ds_context_alloc(w->context, hb);
-  if (h == NULL) {
-    return DS_ERR_ALLOC;
+  h = ds_request_array(&alloc_status, w->context, hb, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
-  s = ds_context_alloc(w->context, vertices);
-  if (s == NULL) {
+  s = ds_request_array(&alloc_status, w->context, vertices, 1);
+  if (alloc_status != DS_OK) {
     ds_context_free(w->context, h);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
-  k = ds_context_alloc(w->context, kb);
-  if (k == NULL) {
+  k = ds_request_array(&alloc_status, w->context, kb, 1);
+  if (alloc_status != DS_OK) {
     ds_context_free(w->context, s);
     ds_context_free(w->context, h);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
   ds_context_free(w->context, w->handle);
   ds_context_free(w->context, w->state);

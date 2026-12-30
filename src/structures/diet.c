@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/diet.h>
 #include <limits.h>
@@ -84,6 +85,7 @@ static size_t dt_balance(ds_diet_t *d, size_t v) {
 
 static ds_status_t dt_node(ds_diet_t *d, unsigned long lo, unsigned long hi,
                            size_t *out) {
+  ds_status_t alloc_status;
   size_t cap;
   void *p;
   size_t v;
@@ -96,33 +98,37 @@ static ds_status_t dt_node(ds_diet_t *d, unsigned long lo, unsigned long hi,
       if (cap <= d->capacity || cap > ((size_t)-1) / sizeof(size_t)) {
         return DS_ERR_OVERFLOW;
       }
-      p = ds_context_resize_array(
-          d->context, d->lo, d->capacity, cap, sizeof(unsigned long));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, d->context, d->lo, d->capacity, cap,
+          sizeof(unsigned long));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       d->lo = (unsigned long *)p;
-      p = ds_context_resize_array(
-          d->context, d->hi, d->capacity, cap, sizeof(unsigned long));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, d->context, d->hi, d->capacity, cap,
+          sizeof(unsigned long));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       d->hi = (unsigned long *)p;
-      p = ds_context_resize_array(
-          d->context, d->left, d->capacity, cap, sizeof(size_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, d->context, d->left, d->capacity, cap, sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       d->left = (size_t *)p;
-      p = ds_context_resize_array(
-          d->context, d->right, d->capacity, cap, sizeof(size_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, d->context, d->right, d->capacity, cap,
+          sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       d->right = (size_t *)p;
-      p = ds_context_resize(d->context, d->height, d->capacity, cap);
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, d->context, d->height, d->capacity, cap, 1);
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       d->height = (unsigned char *)p;
       d->capacity = cap;

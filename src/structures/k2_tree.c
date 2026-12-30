@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/k2_tree.h>
 #include <stdlib.h>
@@ -263,6 +264,7 @@ typedef struct k2_frame {
 ds_status_t ds_k2_tree_range(const ds_k2_tree_t *t, size_t r0, size_t r1,
                              size_t c0, size_t c1, ds_k2_visit_func_t visit,
                              void *user) {
+  ds_status_t alloc_status;
   k2_frame_t *stack;
   size_t top = 0;
   size_t kk;
@@ -280,10 +282,10 @@ ds_status_t ds_k2_tree_range(const ds_k2_tree_t *t, size_t r0, size_t r1,
     c1 = t->n - 1;
   }
   kk = t->k * t->k;
-  stack = (k2_frame_t *)ds_context_alloc(t->context, (t->height * kk + 1) *
-                                                         sizeof(k2_frame_t));
-  if (stack == NULL) {
-    return DS_ERR_ALLOC;
+  stack = (k2_frame_t *)ds_request_array(
+      &alloc_status, t->context, (t->height * kk + 1) * sizeof(k2_frame_t), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   stack[top].base = 0;
   stack[top].r = 0;

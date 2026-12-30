@@ -55,6 +55,9 @@ ds_status_t ds_pairing_heap_create_context(ds_pairing_heap_compare_fn compare,
     return DS_ERR_NULL;
   }
 
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = pairing_heap_create_internal(
       NULL, context != NULL ? context : ds_default_context(), compare, user);
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
@@ -96,8 +99,8 @@ static ds_pairing_heap_node_t *pairing_heap_link(ds_pairing_heap_t *heap,
   return a;
 }
 
-void ds_pairing_heap_insert(ds_pairing_heap_t *heap,
-                            ds_pairing_heap_node_t *node) {
+static void pairing_heap_insert_unchecked(ds_pairing_heap_t *heap,
+                                          ds_pairing_heap_node_t *node) {
   if (node == heap->nil || node == NULL) {
     return;
   }
@@ -181,25 +184,36 @@ ds_pairing_heap_node_t *ds_pairing_heap_extract(ds_pairing_heap_t *heap) {
   return root;
 }
 
-void ds_pairing_heap_decrease_key(ds_pairing_heap_t *heap,
-                                  ds_pairing_heap_node_t *node) {
-  if (node == heap->nil || node == NULL || node == heap->root) {
-    return;
+ds_status_t ds_pairing_heap_decrease_key(ds_pairing_heap_t *heap,
+                                         ds_pairing_heap_node_t *node) {
+  if (heap == NULL || node == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (node == heap->nil) {
+    return DS_ERR_INVALID;
+  }
+  if (heap->root == NULL || heap->size == 0) {
+    return DS_ERR_STATE;
+  }
+  if (node == heap->root) {
+    return DS_OK;
+  }
+  if (node->prev == NULL) {
+    return DS_ERR_INVALID;
   }
   /* detach node (with its subtree) from its current position */
-  if (node->prev != NULL) {
-    if (node->prev->child == node) {
-      node->prev->child = node->sibling;
-    } else {
-      node->prev->sibling = node->sibling;
-    }
-    if (node->sibling != NULL) {
-      node->sibling->prev = node->prev;
-    }
+  if (node->prev->child == node) {
+    node->prev->child = node->sibling;
+  } else {
+    node->prev->sibling = node->sibling;
+  }
+  if (node->sibling != NULL) {
+    node->sibling->prev = node->prev;
   }
   node->sibling = NULL;
   node->prev = NULL;
   heap->root = pairing_heap_link(heap, heap->root, node);
+  return DS_OK;
 }
 
 bool ds_pairing_heap_is_empty(ds_pairing_heap_t *heap) {
@@ -214,8 +228,8 @@ size_t ds_pairing_heap_size(ds_pairing_heap_t *heap) {
   return result;
 }
 
-ds_status_t ds_pairing_heap_merge_ex(ds_pairing_heap_t *heap,
-                                     ds_pairing_heap_t *other) {
+ds_status_t ds_pairing_heap_merge(ds_pairing_heap_t *heap,
+                                  ds_pairing_heap_t *other) {
   if (heap == NULL || other == NULL) {
     return DS_ERR_NULL;
   }
@@ -235,9 +249,6 @@ ds_status_t ds_pairing_heap_merge_ex(ds_pairing_heap_t *heap,
   other->root = NULL;
   other->size = 0;
   return DS_OK;
-}
-void ds_pairing_heap_merge(ds_pairing_heap_t *heap, ds_pairing_heap_t *other) {
-  (void)ds_pairing_heap_merge_ex(heap, other);
 }
 ds_status_t ds_pairing_heap_extract_ex(ds_pairing_heap_t *heap,
                                        ds_pairing_heap_node_t **out) {
@@ -351,8 +362,8 @@ ds_status_t ds_pairing_heap_walk_with(const ds_pairing_heap_t *container,
   return DS_OK;
 }
 
-ds_status_t ds_pairing_heap_insert_ex(ds_pairing_heap_t *container,
-                                      ds_pairing_heap_node_t *node) {
+ds_status_t ds_pairing_heap_insert(ds_pairing_heap_t *container,
+                                   ds_pairing_heap_node_t *node) {
   if (container == NULL || node == NULL) {
     return DS_ERR_NULL;
   }
@@ -362,7 +373,7 @@ ds_status_t ds_pairing_heap_insert_ex(ds_pairing_heap_t *container,
   if (container->size == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
-  ds_pairing_heap_insert(container, node);
+  pairing_heap_insert_unchecked(container, node);
   return DS_OK;
 }
 
@@ -380,7 +391,7 @@ static ds_status_t pairing_heap_clone_visit(ds_pairing_heap_node_t *source,
   if (st != DS_OK || node == NULL) {
     return st < 0 ? st : DS_ERR_CALLBACK;
   }
-  st = ds_pairing_heap_insert_ex(policy->copy, node);
+  st = ds_pairing_heap_insert(policy->copy, node);
   if (st != DS_OK) {
     policy->destroy(node, policy->user);
     return st < 0 ? st : DS_ERR_CALLBACK;

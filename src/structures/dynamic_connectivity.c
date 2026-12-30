@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/dynamic_connectivity.h>
 #include <string.h>
@@ -197,6 +198,7 @@ static void dc_unlink_both(ds_dynconn_t *g, size_t e, unsigned level,
 /* ---- edge records ---- */
 
 static ds_status_t dc_new_edge(ds_dynconn_t *g, size_t *out) {
+  ds_status_t alloc_status;
   size_t e;
   if (g->free_edge != DC_NONE) {
     e = g->free_edge;
@@ -208,10 +210,11 @@ static ds_status_t dc_new_edge(ds_dynconn_t *g, size_t *out) {
       if (cap > (size_t)-1 / sizeof(ds_dc_edge_t)) {
         return DS_ERR_OVERFLOW;
       }
-      p = (ds_dc_edge_t *)ds_context_resize_array(
-          g->context, g->edge, g->edge_capacity, cap, sizeof(ds_dc_edge_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = (ds_dc_edge_t *)ds_request_resize(
+          &alloc_status, g->context, g->edge, g->edge_capacity, cap,
+          sizeof(ds_dc_edge_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       g->edge = p;
       g->edge_capacity = cap;

@@ -15,15 +15,15 @@ extern "C" {
 #define DS_SKIP_LIST_MAX_LEVEL 32
 #endif
 
-typedef struct skip_list_node {
-  struct skip_list_node **forward;
+typedef struct ds_skip_list_node {
+  struct ds_skip_list_node **forward;
   size_t level;
 } ds_skip_list_node_t;
 
 typedef int (*ds_skip_list_compare_fn)(ds_skip_list_node_t *,
                                        ds_skip_list_node_t *, void *);
 
-typedef struct skip_list {
+typedef struct ds_skip_list {
   ds_skip_list_node_t *header;
   ds_skip_list_node_t *nil;
   size_t level;
@@ -44,13 +44,10 @@ ds_skip_list_t *ds_skip_list_create(int (*compare)(ds_skip_list_node_t *,
                                     size_t max_level, unsigned long seed,
                                     ds_context_t *context);
 void ds_skip_list_node_init(ds_skip_list_node_t *node);
-/* Direct insert: when the node's links cannot be allocated, it is not
- * inserted (the size is unchanged); insert_ex reports it */
-void ds_skip_list_insert(ds_skip_list_t *list, ds_skip_list_node_t *node);
 /* DS_ERR_ALLOC when the node's links cannot be allocated, with the list
  * unchanged; DS_ERR_INVALID for the list's nil */
-ds_status_t ds_skip_list_insert_ex(ds_skip_list_t *list,
-                                   ds_skip_list_node_t *node);
+ds_status_t ds_skip_list_insert(ds_skip_list_t *list,
+                                ds_skip_list_node_t *node);
 ds_skip_list_node_t *ds_skip_list_search(ds_skip_list_t *list,
                                          ds_skip_list_node_t *node);
 ds_skip_list_node_t *ds_skip_list_remove(ds_skip_list_t *list,
@@ -66,26 +63,19 @@ void ds_skip_list_walk_forward(ds_skip_list_t *list, ds_skip_list_node_t *node,
                                void (*callback)(ds_skip_list_node_t *));
 void ds_skip_list_destroy(ds_skip_list_t *list,
                           void (*destroy)(ds_skip_list_node_t *));
-/* Direct clone: NULL when the copy cannot be allocated, or when clone_node
- * returns NULL; the clones it made before are then not released (clone_ex
- * releases them). */
-ds_skip_list_t *
-ds_skip_list_clone(ds_skip_list_t *list,
-                   ds_skip_list_node_t *(*clone_node)(ds_skip_list_node_t *));
 /* Strong failure guarantee: NULL from clone_node rolls back the clones
  * made so far through destroy_clone and returns DS_ERR_CALLBACK;
  * DS_ERR_ALLOC when memory runs out (the clones are rolled back too). All
  * callbacks are required. On any error *out is NULL and the source is
  * unchanged. */
-ds_status_t ds_skip_list_clone_ex(
+ds_status_t ds_skip_list_clone(
     const ds_skip_list_t *list,
     ds_skip_list_node_t *(*clone_node)(ds_skip_list_node_t *),
     void (*destroy_clone)(ds_skip_list_node_t *), ds_skip_list_t **out);
 
 /* Context owns internal allocations and must outlive the container; NULL
  * selects the default. Comparison/user state must remain stable and alive.
- * Output is NULL on failure. Allocator-pair constructors use the supplied
- * allocation functions. */
+ * Output is NULL on failure. */
 ds_status_t ds_skip_list_create_context(size_t max_level, unsigned long seed,
                                         ds_skip_list_compare_fn compare,
                                         void *user, ds_context_t *context,

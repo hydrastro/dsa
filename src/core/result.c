@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/result.h>
@@ -92,6 +93,7 @@ ds_status_t ds_result_value_take(ds_result_value_t *out, void *data,
                                  void (*destroy)(void *, void *), void *user,
                                  ds_context_t *context) {
   ds_result_owner_t *o;
+  ds_status_t alloc_status;
   if (out == NULL) {
     return DS_ERR_NULL;
   }
@@ -102,10 +104,12 @@ ds_status_t ds_result_value_take(ds_result_value_t *out, void *data,
   if (result_owns(out, data)) {
     return DS_ERR_INVALID;
   }
-  DS_ALLOC_ZEROED(ds_result_owner_t, o, context, 1);
-  if (o == NULL) {
-    return DS_ERR_ALLOC;
+  o = (ds_result_owner_t *)ds_request_array(
+      &alloc_status, context, 1, sizeof(*o));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
+  DS_RESET_OBJECT(ds_result_owner_t, *o);
   o->refs = 1;
   o->data = data;
   o->context = context != NULL ? context : ds_default_context();
@@ -121,6 +125,7 @@ ds_status_t ds_result_value_from_schema(ds_result_value_t *out,
                                         const void *data,
                                         const ds_schema_t *schema,
                                         ds_context_t *context) {
+  ds_status_t alloc_status;
   ds_result_owner_t *o;
   ds_status_t st;
   if (out == NULL || data == NULL || schema == NULL) {
@@ -133,14 +138,16 @@ ds_status_t ds_result_value_from_schema(ds_result_value_t *out,
   if (schema->size == 0) {
     return DS_ERR_INVALID;
   }
-  DS_ALLOC_ZEROED(ds_result_owner_t, o, context, 1);
-  if (o == NULL) {
-    return DS_ERR_ALLOC;
+  o = (ds_result_owner_t *)ds_request_array(
+      &alloc_status, context, 1, sizeof(*o));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
-  o->data = ds_context_alloc(context, schema->size);
-  if (o->data == NULL) {
+  DS_RESET_OBJECT(ds_result_owner_t, *o);
+  o->data = ds_request_array(&alloc_status, context, schema->size, 1);
+  if (alloc_status != DS_OK) {
     ds_context_free(context, o);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
   st = ds_schema_copy(schema, o->data, data);
   if (st != DS_OK) {

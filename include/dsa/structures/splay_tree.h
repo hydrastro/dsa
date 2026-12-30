@@ -11,16 +11,16 @@
 extern "C" {
 #endif
 
-typedef struct splay_tree_node {
-  struct splay_tree_node *left;
-  struct splay_tree_node *right;
-  struct splay_tree_node *parent;
+typedef struct ds_splay_tree_node {
+  struct ds_splay_tree_node *left;
+  struct ds_splay_tree_node *right;
+  struct ds_splay_tree_node *parent;
 } ds_splay_tree_node_t;
 
 typedef int (*ds_splay_tree_compare_fn)(ds_splay_tree_node_t *,
                                         ds_splay_tree_node_t *, void *);
 
-typedef struct splay_tree {
+typedef struct ds_splay_tree {
   ds_splay_tree_node_t *root;
   ds_splay_tree_node_t *nil;
   size_t size;
@@ -35,7 +35,6 @@ typedef struct splay_tree {
 ds_splay_tree_t *ds_splay_tree_create(int (*compare)(ds_splay_tree_node_t *,
                                                      ds_splay_tree_node_t *),
                                       ds_context_t *context);
-void ds_splay_tree_insert(ds_splay_tree_t *tree, ds_splay_tree_node_t *node);
 ds_splay_tree_node_t *ds_splay_tree_search(ds_splay_tree_t *tree,
                                            ds_splay_tree_node_t *node);
 ds_splay_tree_node_t *ds_splay_tree_remove(ds_splay_tree_t *tree,
@@ -55,25 +54,18 @@ void ds_splay_tree_inorder_walk_tree(ds_splay_tree_t *tree,
                                      void (*callback)(ds_splay_tree_node_t *));
 void ds_splay_tree_destroy(ds_splay_tree_t *tree,
                            void (*destroy)(ds_splay_tree_node_t *));
-/* Direct clone: NULL when the copy cannot be allocated, or when clone_node
- * returns NULL; the clones it made before are then not released (clone_ex
- * releases them). */
-ds_splay_tree_t *ds_splay_tree_clone(
-    ds_splay_tree_t *tree,
-    ds_splay_tree_node_t *(*clone_node)(ds_splay_tree_node_t *));
 /* Strong failure guarantee: NULL from clone_node rolls back the clones
  * made so far through destroy_clone and returns DS_ERR_CALLBACK;
  * DS_ERR_ALLOC when the copy itself cannot be allocated. All callbacks
  * are required. On any error *out is NULL and the source is unchanged. */
-ds_status_t ds_splay_tree_clone_ex(
+ds_status_t ds_splay_tree_clone(
     const ds_splay_tree_t *tree,
     ds_splay_tree_node_t *(*clone_node)(ds_splay_tree_node_t *),
     void (*destroy_clone)(ds_splay_tree_node_t *), ds_splay_tree_t **out);
 
 /* Context owns internal allocations and must outlive the container; NULL
  * selects the default. Comparison/user state must remain stable and alive.
- * Output is NULL on failure. Allocator-pair constructors use the supplied
- * allocation functions. */
+ * Output is NULL on failure. */
 ds_status_t ds_splay_tree_create_context(ds_splay_tree_compare_fn compare,
                                          void *user, ds_context_t *context,
                                          ds_splay_tree_t **out);
@@ -86,8 +78,8 @@ typedef void (*ds_splay_tree_destroy_fn)(ds_splay_tree_node_t *, void *);
  * change shape even on absence/DS_EXISTS. Insertions require detached records.
  * Walk propagates the first non-DS_OK visitor status. Callbacks may not mutate
  * or destroy the container or retain borrowed views. */
-ds_status_t ds_splay_tree_insert_ex(ds_splay_tree_t *container,
-                                    ds_splay_tree_node_t *node);
+ds_status_t ds_splay_tree_insert(ds_splay_tree_t *container,
+                                 ds_splay_tree_node_t *node);
 ds_status_t ds_splay_tree_find_ex(ds_splay_tree_t *container,
                                   ds_splay_tree_node_t *key,
                                   ds_splay_tree_node_t **out);

@@ -1,3 +1,4 @@
+#include "core/str_internal.h"
 #include <dsa/structures/str_io.h>
 #include <limits.h>
 #include <string.h>
@@ -14,7 +15,7 @@ int ds_str_write_all(ds_str_t *s, ds_write_cb cb, void *ud) {
   if (!s || !cb) {
     return -1;
   }
-  n = FUNC_str_len(s);
+  n = ds_str_len(s);
   while (off < n) {
     /* ask at most what the returned long can count */
     size_t ask = n - off > (size_t)LONG_MAX ? (size_t)LONG_MAX : n - off;
@@ -143,7 +144,7 @@ int ds_str_view(ds_str_t *s, size_t pos, size_t n, ds_str_view_t *out) {
   if (!out) {
     return -1;
   }
-  len = FUNC_str_len(s);
+  len = ds_str_len(s);
   if (pos > len) {
     pos = len;
   }

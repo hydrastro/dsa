@@ -348,7 +348,10 @@ ds_status_t ds_adaptive_huffman_decompress(const unsigned char *in, size_t n,
     return DS_ERR_NULL;
   }
   ds_adaptive_huffman_init(&h, in[4] ? DS_ADAPTIVE_VITTER : DS_ADAPTIVE_FGK);
-  ds_bit_reader_init(&r, in + 5, n - 5);
+  st = ds_bit_reader_init(&r, in + 5, n - 5);
+  if (st != DS_OK) {
+    return st;
+  }
   for (i = 0; i < count; i++) {
     st = ds_adaptive_huffman_decode(&h, &r, out + i);
     if (st != DS_OK) {

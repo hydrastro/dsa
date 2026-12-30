@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/algorithms/delaunay.h>
 #include <dsa/algorithms/robust_predicates.h>
@@ -54,6 +55,7 @@ static unsigned long dt_rand(dt_t *d) {
 /* grow a size_t array to hold need * per elements */
 static ds_status_t dt_grow(ds_context_t *ctx, size_t **arr, size_t *cap,
                            size_t need, size_t per) {
+  ds_status_t alloc_status;
   size_t nc;
   size_t bytes;
   void *q;
@@ -72,9 +74,10 @@ static ds_status_t dt_grow(ds_context_t *ctx, size_t **arr, size_t *cap,
       !ds_size_mul(bytes, sizeof(size_t), &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  q = ds_context_resize(ctx, *arr, *cap * per * sizeof(size_t), bytes);
-  if (q == NULL) {
-    return DS_ERR_ALLOC;
+  q = ds_request_resize(
+      &alloc_status, ctx, *arr, *cap * per * sizeof(size_t), bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   *arr = (size_t *)q;
   *cap = nc;
@@ -82,6 +85,7 @@ static ds_status_t dt_grow(ds_context_t *ctx, size_t **arr, size_t *cap,
 }
 
 static ds_status_t dt_new(dt_t *d, size_t a, size_t b, size_t c, size_t *out) {
+  ds_status_t alloc_status;
   size_t t;
   if (d->nfree > 0) {
     t = d->free_slots[--d->nfree];
@@ -101,9 +105,9 @@ static ds_status_t dt_new(dt_t *d, size_t a, size_t b, size_t c, size_t *out) {
       if (cap_v != cap_n || !ds_size_mul(cap_v, 1, &bytes)) {
         return DS_ERR_INTERNAL;
       }
-      m = ds_context_resize(d->ctx, d->mark, d->cap, bytes);
-      if (m == NULL) {
-        return DS_ERR_ALLOC;
+      m = ds_request_resize(&alloc_status, d->ctx, d->mark, d->cap, bytes, 1);
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       d->mark = (unsigned char *)m;
       d->cap = cap_v;
@@ -472,6 +476,7 @@ static ds_status_t dt_start(dt_t *d, const dt_key_t *order, size_t n,
 
 ds_status_t ds_delaunay_build(ds_delaunay_t *dt, const double *xy, size_t n,
                               ds_context_t *context) {
+  ds_status_t alloc_status;
   dt_t d;
   dt_key_t *order = NULL;
   size_t used[3];
@@ -504,9 +509,9 @@ ds_status_t ds_delaunay_build(ds_delaunay_t *dt, const double *xy, size_t n,
   if (!ds_size_mul(n, sizeof(dt_key_t), &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  order = (dt_key_t *)ds_context_alloc(context, bytes);
-  if (order == NULL) {
-    return DS_ERR_ALLOC;
+  order = (dt_key_t *)ds_request_array(&alloc_status, context, bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   lo[0] = hi[0] = xy[0];
   lo[1] = hi[1] = xy[1];
@@ -676,6 +681,7 @@ static unsigned cd_at(const ds_delaunay_t *dt, size_t t, size_t v) {
 }
 
 static ds_status_t cd_reserve(cd_t *c, size_t pairs) {
+  ds_status_t alloc_status;
   ds_context_t *ctx = c->dt->context;
   size_t cap = c->cap < 16 ? 16 : c->cap;
   size_t *q;
@@ -688,10 +694,11 @@ static ds_status_t cd_reserve(cd_t *c, size_t pairs) {
     }
     cap *= 2;
   }
-  q = (size_t *)ds_context_resize(
-      ctx, c->queue, 2 * c->cap * sizeof(size_t), 2 * cap * sizeof(size_t));
-  if (q == NULL) {
-    return DS_ERR_ALLOC;
+  q = (size_t *)ds_request_resize(
+      &alloc_status, ctx, c->queue, 2 * c->cap * sizeof(size_t),
+      2 * cap * sizeof(size_t), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   c->queue = q;
   q = (size_t *)ds_context_resize(
@@ -1107,6 +1114,7 @@ static void cd_sort(size_t *a, size_t n, const double *xy) {
 ds_status_t ds_delaunay_constrain(ds_delaunay_t *dt, const double *xy,
                                   const size_t *segments, size_t count,
                                   size_t *inserted) {
+  ds_status_t alloc_status;
   cd_t c;
   size_t *order = NULL;
   size_t i;
@@ -1135,10 +1143,10 @@ ds_status_t ds_delaunay_constrain(ds_delaunay_t *dt, const double *xy,
   c.dt = dt;
   c.xy = xy;
   if (dt->fixed == NULL) {
-    dt->fixed =
-        (unsigned char *)ds_context_calloc(dt->context, 3 * dt->triangles, 1);
-    if (dt->fixed == NULL) {
-      return DS_ERR_ALLOC;
+    dt->fixed = (unsigned char *)ds_request_zeroed(
+        &alloc_status, dt->context, 3 * dt->triangles, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
   }
   c.vtri = (size_t *)ds_context_alloc_array(dt->context, n, sizeof(size_t));

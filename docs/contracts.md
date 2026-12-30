@@ -124,9 +124,9 @@ in `suffix_tree.h` have octet alphabets. Their checked operations reject
 a symbol above 255. Membership and count queries treat it as absent.
 
 Huffman, adaptive Huffman, arithmetic coding, LZW, move-to-front and
-BSTW operate on octets. Use `ds_move_to_front_encode_ex` and
-`ds_move_to_front_decode_ex` to check the status. Bit streams run most
-significant bit first. `ds_bit_reader_init_ex` checks that the bit count
+BSTW operate on octets. Use `ds_move_to_front_encode` and
+`ds_move_to_front_decode` to check the status. Bit streams run most
+significant bit first. `ds_bit_reader_init` checks that the bit count
 fits in `size_t` before updating the reader.
 
 A string stores native bytes, including embedded zeros. `ds_str_find_ex`
@@ -159,7 +159,7 @@ from another byte width returns `DS_ERR_UNSUPPORTED` on open.
 
 ## Numerical buffers and ranges
 
-- `ds_ext_gcd_ex` takes signed inputs and returns an unsigned magnitude.
+- `ds_ext_gcd` takes signed inputs and writes the unsigned magnitude through `out_gcd`.
   On a two's complement machine the gcd of `LONG_MIN` and zero is one
   greater than `LONG_MAX`. Both coefficients still fit in signed longs.
 - `ds_tri_size_ex` counts packed entries. The matrix routines check the
@@ -255,8 +255,29 @@ A `ds_context_t` describes its allocator through resource traits:
 | `DS_RESOURCE_BOUNDED` | total capacity is limited |
 | `DS_RESOURCE_FIXED_BLOCK` | only one block size is served |
 
-The built-in allocators set their own traits. Use `ds_context_set_resource`
-to describe a custom allocator.
+The built-in allocators set their own traits. Check the return value from
+each `ds_context_use_*` adapter before passing the context to a constructor.
+A failed binding leaves the previous allocator in place. To use a custom
+allocator, supply both allocation and release callbacks, clear unused
+callbacks and describe its traits with `ds_context_set_resource`.
+
+`ds_context_check_allocator` checks the allocation and release pair without
+allocating or recording an error. For requests that must report the cause
+directly, use `ds_context_try_alloc`, `ds_context_try_calloc` and
+`ds_context_try_resize`. They take element counts and a width in native
+bytes. Keep the existing pointer and the output slot separate.
+
+| Result | What happened |
+|---|---|
+| `DS_OK` | The output is ready. A zero-byte request sets it to NULL and a zero-byte resize releases the old block. |
+| `DS_ERR_OVERFLOW` | An element count times the width did not fit in `size_t`. No allocator ran. |
+| `DS_ERR_UNSUPPORTED` | The context lacks a required callback. |
+| `DS_ERR_ALLOC` | The allocator refused a nonzero request. |
+
+On failure with a valid output slot, the function clears the slot and the
+original allocation remains live. The status is independent of the reporter.
+An arena can supply a no-op release. Only an explicit reset or destruction
+makes its storage reusable.
 
 `DS_MAX_ALIGN` measures the offset of a suitably aligned union after one
 character. An ABI can give a 12-byte `long double` 4-byte alignment.
@@ -348,8 +369,8 @@ says what remains:
 | `dsa/structures/map_iface.h` | put is all or nothing; removing a present key always succeeds |
 | `dsa/structures/yfast_trie.h` | a skipped rebalance leaves a bucket outside its bounds until a later update retries it |
 | `dsa/structures/zipper.h`, `dsa/structures/trie_stores.h` | release and destruction never need fresh memory |
-| `dsa/structures/trie.h` | insertion is all or nothing; with stores that have `next`, cloning is all or nothing (`clone_data` runs only on a complete copy) and destruction needs no memory |
-| `dsa/structures/hash_table.h` | a resize that runs out of memory leaves the table as it was, every entry included |
+| `dsa/structures/trie.h` | All stores provide `next`. Insert and clone propagate store failures and roll back. Clone releases completed payloads through the supplied destructor. Destruction allocates nothing. |
+| `dsa/structures/hash_table.h` | A failed resize or bucket insertion preserves all entries and their addresses. A successful resize may replace them. The bucket policy is copied at creation. |
 | `dsa/structures/sstable.h`, `dsa/structures/paged_btree.h` | malformed stored data gives `DS_ERR_INVALID`, never a read outside the data; each also has a separate full verification call |
 | `dsa/structures/spiral_storage.h` | a put whose growth fails (memory or slot numbers) keeps the key; the table only gets fuller |
 | `dsa/structures/inverted_index.h` | a failed add restores every posting list it touched, bits and skip tables included, and removes the terms it created; compaction builds every new list before freeing an old one, so it is all or nothing |
@@ -364,8 +385,8 @@ says what remains:
 | `dsa/structures/hollow_heap.h` | an update that cannot allocate its new node changes nothing |
 | `dsa/structures/strict_fibonacci_heap.h` | push takes its node, cell and at most two rank records before changing anything; update, remove and meld never allocate (an increase re-inserts the item's own node, and a meld recycles the absorbed heap's rank records) |
 | `dsa/structures/fusion_tree.h` | an insert takes every node its splits need before changing anything; remove and the queries never allocate; a bulk load builds the new tree before releasing the old one |
-| `dsa/structures/decremental_msf.h` | a deletion that runs out of memory while promoting or recording a replacement leaves an explicit broken state; `ds_dmsf_rebuild` starts over from the remaining edges |
-| `dsa/structures/dynamic_msf.h` | an insertion that cannot get its edge record changes nothing; an update that runs out of memory while rebuilding a deletions-only structure (or recording replacements) leaves an explicit broken state, in which updates return `DS_ERR_STATE` until `ds_dyn_msf_rebuild` builds everything again from the live edges |
+| `dsa/structures/decremental_msf.h` | a deletion that runs out of memory while promoting or recording a replacement leaves an explicit broken state; `ds_dmsf_rebuild` stages a replacement from the remaining edges. Use `ds_dmsf_apply_atomic` for all-or-nothing deletion with replacement IDs |
+| `dsa/structures/dynamic_msf.h` | an insertion that cannot get its edge record changes nothing; an update that runs out of memory while rebuilding a deletions-only structure (or recording replacements) leaves an explicit broken state, in which updates return `DS_ERR_STATE` until `ds_dyn_msf_rebuild` stages a fresh forest from the live edges. Use `ds_dyn_msf_apply_atomic` to preserve the original graph and outputs on any update failure |
 | `dsa/structures/fibonacci_heap.h` (item heap) | push takes its node before changing anything; pop, update, remove and meld never allocate (consolidation links through a degree table inside the heap) |
 | `dsa/structures/ordered_iface.h` fusion-tree backend | split and join build both new trees before releasing the old ones, so a failure leaves both sides as they were |
 | `dsa/algorithms/alternating_tm.h` | all or nothing: an error frees everything the exploration took and leaves `*out` unchanged |
@@ -379,10 +400,10 @@ says what remains:
 | `dsa/structures/amq_iface.h` images | a load checks the whole image, including a quotient filter's slot structure, so a loaded filter is one its backend could have built; images from another word width are `DS_ERR_UNSUPPORTED` |
 | `dsa/structures/wal_store.h` | a failed write or truncation changes nothing; a failed sync leaves its commit pending, and the next write, truncation or sync completes it first (failing, with nothing else changed, while it cannot); a failed checkpoint leaves the log as it was, and a log restart that fails is pending in the same way; after a crash the store opens as of the last completed sync (or the one under way, if its commit record landed) |
 | `dsa/structures/fault_store.h` | an injected failure changes nothing; a base-store failure during sync keeps the operations not yet applied for the next sync |
-| intrusive containers (`dsa/structures/list.h`, `dsa/structures/stack.h`, `dsa/structures/queue.h`, `dsa/structures/deque.h`, `dsa/structures/dlist.h`, `dsa/structures/ring_list.h`, `dsa/structures/circular_buffer.h`, `dsa/structures/heap.h`, `dsa/structures/bst.h`, `dsa/structures/avl.h`, `dsa/structures/rbt.h`, `dsa/structures/splay_tree.h`, `dsa/structures/treap.h`, `dsa/structures/btree.h`, `dsa/structures/bplus_tree.h`, `dsa/structures/skip_list.h`) | constructors return NULL when memory runs out, releasing what they took; `clone_ex` rolls back every clone it made through `destroy_clone` (`DS_ERR_CALLBACK` for a NULL clone, `DS_ERR_ALLOC`); a pointer-only clone returns NULL, and the clones it made before are not released; `dsa/structures/heap.h` and `dsa/structures/skip_list.h` insertion through `insert_ex` reports a failed allocation with nothing changed (the void insert leaves the node out); `dsa/structures/bplus_tree.h` insertion stages all split nodes and B* scratch space before mutation, and its checked clone rolls back an insertion failure |
-| pointer-returning constructors (`dsa/structures/order_statistic_tree.h`, `dsa/structures/bitvector.h`, `dsa/structures/wavelet_tree.h`, `dsa/structures/bloom_filter.h`, `dsa/structures/fenwick_tree.h`, `dsa/structures/segment_tree.h`, `dsa/structures/disjoint_set.h`, `dsa/structures/pairing_heap.h`, `dsa/structures/fibonacci_heap.h`, `dsa/structures/radix_trie.h`, `dsa/structures/aho_corasick.h`, `dsa/structures/hamt.h`, `dsa/structures/art.h`, `dsa/structures/rope.h`, `dsa/structures/bitset.h`, `dsa/structures/str.h`) | return NULL when memory runs out, releasing what they took, as do the clones they offer; `ds_bitvector_build_ex` keeps the old rank directory when the new one cannot be allocated |
+| intrusive containers (`dsa/structures/list.h`, `dsa/structures/stack.h`, `dsa/structures/queue.h`, `dsa/structures/deque.h`, `dsa/structures/dlist.h`, `dsa/structures/ring_list.h`, `dsa/structures/circular_buffer.h`, `dsa/structures/heap.h`, `dsa/structures/bst.h`, `dsa/structures/avl.h`, `dsa/structures/rbt.h`, `dsa/structures/splay_tree.h`, `dsa/structures/treap.h`, `dsa/structures/btree.h`, `dsa/structures/bplus_tree.h`, `dsa/structures/skip_list.h`) | constructors return NULL when memory runs out, releasing what they took; `clone` rolls back every clone it made through `destroy_clone` (`DS_ERR_CALLBACK` for a NULL clone, `DS_ERR_ALLOC` when storage is exhausted); heap and skip list insertion report a failed allocation with nothing changed; `dsa/structures/bplus_tree.h` insertion stages all split nodes and B* scratch space before mutation, and its checked clone rolls back an insertion failure |
+| pointer-returning constructors (`dsa/structures/order_statistic_tree.h`, `dsa/structures/bitvector.h`, `dsa/structures/wavelet_tree.h`, `dsa/structures/bloom_filter.h`, `dsa/structures/fenwick_tree.h`, `dsa/structures/segment_tree.h`, `dsa/structures/disjoint_set.h`, `dsa/structures/pairing_heap.h`, `dsa/structures/fibonacci_heap.h`, `dsa/structures/radix_trie.h`, `dsa/structures/aho_corasick.h`, `dsa/structures/hamt.h`, `dsa/structures/art.h`, `dsa/structures/rope.h`, `dsa/structures/bitset.h`, `dsa/structures/str.h`) | return NULL when memory runs out, releasing what they took, as do the clones they offer; `ds_bitvector_build` keeps the old rank directory when the new one cannot be allocated |
 | `dsa/structures/hamt.h`, `dsa/structures/art.h`, `dsa/structures/radix_trie.h` | checked insertion prepares every new node, key and layout before publishing; errors preserve keys and values; ART/radix removal may skip optional compression without losing the deletion |
-| `dsa/structures/aho_corasick.h` | checked add constructs a missing path privately; checked compile reserves the BFS queue before replacing failure links; checked searches report compilation failure |
+| `dsa/structures/aho_corasick.h` | Addition prepares missing nodes before publishing a path. Compilation and search need no allocations. A duplicate returns its existing ID with `DS_EXISTS`. |
 | `dsa/structures/rope.h` | checked append, insert, delete, concat and rebalance prepare a balanced replacement root; errors preserve both inputs; concat rejects incompatible allocation contexts and self-concat |
 | `dsa/core/result.h` | operations stage the payload handle and persistent diagnostic sequence; failure preserves inputs and output; callback side effects are outside this guarantee |
 | `dsa/core/i18n.h` | registration copies storage before replacing an entry; rendering publishes complete output only on success, including when a formatter ignores a writer failure |
@@ -466,7 +487,7 @@ A short buffer returns `DS_ERR_RANGE` before any write to that buffer.
   Other balanced trees and divide-and-conquer routines retain recursion,
   bounded by their structural height or shrinking subproblem; index widths,
   explicit depth limits and fixed Unicode data bound other traversals.
-  Generic-trie stores without `next` and user callbacks can still recurse.
+  Generic-trie stores supply `next` for iterative traversal. User callbacks control their own stack use.
   [Mutation and lifetimes](container-lifetimes.md) covers borrowed cursors.
 - **Rope.** Nodes form an AVL tree with at most 64 bytes per leaf. Indexing
   and joining use logarithmic tree height; building inserted text is linear

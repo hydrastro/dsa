@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/plop_hash.h>
@@ -7,6 +8,7 @@
 
 static ds_status_t pl_reserve(ds_context_t *ctx, void **p, size_t *cap,
                               size_t need, size_t elem) {
+  ds_status_t alloc_status;
   size_t nc;
   void *q;
   if (need <= *cap) {
@@ -22,9 +24,9 @@ static ds_status_t pl_reserve(ds_context_t *ctx, void **p, size_t *cap,
   if (nc > (size_t)-1 / elem) {
     return DS_ERR_OVERFLOW; /* the first capacity alone may not fit */
   }
-  q = ds_context_resize_array(ctx, *p, *cap, nc, elem);
-  if (q == NULL) {
-    return DS_ERR_ALLOC;
+  q = ds_request_resize(&alloc_status, ctx, *p, *cap, nc, elem);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   *p = q;
   *cap = nc;

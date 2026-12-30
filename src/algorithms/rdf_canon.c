@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/octets.h"
 #include <dsa/core/checked.h>
@@ -21,6 +22,7 @@ typedef struct rc_buf {
 } rc_buf_t;
 
 static ds_status_t rc_reserve(rc_buf_t *b, size_t extra, ds_context_t *ctx) {
+  ds_status_t alloc_status;
   if (extra > (size_t)-1 / 2 - b->len) {
     return DS_ERR_OVERFLOW;
   }
@@ -30,9 +32,9 @@ static ds_status_t rc_reserve(rc_buf_t *b, size_t extra, ds_context_t *ctx) {
     while (nc < b->len + extra + 1) {
       nc *= 2;
     }
-    q = ds_context_resize(ctx, b->p, b->cap, nc);
-    if (q == NULL) {
-      return DS_ERR_ALLOC;
+    q = ds_request_resize(&alloc_status, ctx, b->p, b->cap, nc, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     b->p = (char *)q;
     b->cap = nc;
@@ -526,6 +528,7 @@ static ds_status_t rc_copy_term(ds_rdf_dataset_t *d, const ds_rdf_term_t *t,
 }
 
 static ds_status_t rc_add(ds_rdf_dataset_t *d, const ds_rdf_quad_t *q) {
+  ds_status_t alloc_status;
   ds_rdf_quad_t c;
   ds_status_t st;
   if (!rc_term_ok(&q->subject, 0) || !rc_term_ok(&q->predicate, 1) ||
@@ -540,10 +543,11 @@ static ds_status_t rc_add(ds_rdf_dataset_t *d, const ds_rdf_quad_t *q) {
     if (nc <= d->capacity || nc > (size_t)-1 / sizeof(ds_rdf_quad_t)) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_resize_array(
-        d->context, d->quads, d->capacity, nc, sizeof(ds_rdf_quad_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, d->context, d->quads, d->capacity, nc,
+        sizeof(ds_rdf_quad_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     d->quads = (ds_rdf_quad_t *)p;
     d->capacity = nc;
@@ -1257,6 +1261,7 @@ static ds_status_t rc_sorted_lines(rc_state_t *s, const size_t *qs, size_t n,
 
 /* Hash First Degree Quads of every blank node */
 static ds_status_t rc_first_degree(rc_state_t *s) {
+  ds_status_t alloc_status;
   size_t most = 0;
   size_t b;
   rc_line_t *lines;
@@ -1265,11 +1270,10 @@ static ds_status_t rc_first_degree(rc_state_t *s) {
     size_t m = s->mstart[b + 1] - s->mstart[b];
     most = m > most ? m : most;
   }
-  lines =
-      (rc_line_t *)ds_context_alloc_array_extra(
-          s->ctx, most, 1, sizeof(rc_line_t));
-  if (lines == NULL) {
-    return DS_ERR_ALLOC;
+  lines = (rc_line_t *)ds_request_extra(
+      &alloc_status, s->ctx, most, 1, sizeof(rc_line_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (b = 0; b < s->nb && st == DS_OK; b++) {
     size_t m = s->mstart[b + 1] - s->mstart[b];
@@ -1354,6 +1358,7 @@ static int rc_rel_cmp(const void *a, const void *b) {
 
 static ds_status_t rc_grow(void **p, size_t *cap, size_t need, size_t elem,
                            ds_context_t *ctx) {
+  ds_status_t alloc_status;
   size_t nc;
   void *q;
   if (need <= *cap) {
@@ -1366,9 +1371,9 @@ static ds_status_t rc_grow(void **p, size_t *cap, size_t need, size_t elem,
   if (nc > (size_t)-1 / elem) {
     return DS_ERR_OVERFLOW;
   }
-  q = ds_context_resize_array(ctx, *p, *cap, nc, elem);
-  if (q == NULL) {
-    return DS_ERR_ALLOC;
+  q = ds_request_resize(&alloc_status, ctx, *p, *cap, nc, elem);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   *p = q;
   *cap = nc;
@@ -1377,6 +1382,7 @@ static ds_status_t rc_grow(void **p, size_t *cap, size_t need, size_t elem,
 
 /* the related hashes of a frame's node, sorted (Hn in hash order) */
 static ds_status_t rc_build_related(rc_state_t *s, rc_frame_t *f) {
+  ds_status_t alloc_status;
   size_t i;
   size_t need = 3 * (s->mstart[f->node + 1] - s->mstart[f->node]);
   size_t cap = f->relcap;
@@ -1390,10 +1396,10 @@ static ds_status_t rc_build_related(rc_state_t *s, rc_frame_t *f) {
       return DS_ERR_ALLOC;
     }
     f->perm = (size_t *)q;
-    q = ds_context_resize_array(
-        s->ctx, f->rl, f->relcap, cap, sizeof(size_t));
-    if (q == NULL) {
-      return DS_ERR_ALLOC;
+    q = ds_request_resize(
+        &alloc_status, s->ctx, f->rl, f->relcap, cap, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     f->rl = (size_t *)q;
     f->relcap = cap;
@@ -2147,6 +2153,7 @@ done:
 ds_status_t ds_rdfc_canonicalize(const ds_rdf_dataset_t *dataset,
                                  const ds_rdfc_options_t *options,
                                  ds_rdfc_result_t *result) {
+  ds_status_t alloc_status;
   rc_state_t s;
   ds_rdfc_options_t defaults;
   ds_status_t st;
@@ -2170,9 +2177,10 @@ ds_status_t ds_rdfc_canonicalize(const ds_rdf_dataset_t *dataset,
   }
   s.max_node = options->max_node_calls;
   s.max_total = options->max_calls;
-  s.hs = ds_context_alloc(s.ctx, s.dg->state_size == 0 ? 1 : s.dg->state_size);
-  if (s.hs == NULL) {
-    return DS_ERR_ALLOC;
+  s.hs = ds_request_array(
+      &alloc_status, s.ctx, s.dg->state_size == 0 ? 1 : s.dg->state_size, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   st = rc_prepare(&s);
   if (st == DS_OK) {

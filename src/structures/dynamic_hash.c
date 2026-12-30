@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/structures/dynamic_hash.h>
@@ -158,6 +159,7 @@ static bool vh_find(const ds_virtual_hash_t *h, const void *key, size_t *ob,
 
 /* Bucket b able to hold n entries. */
 static ds_status_t vh_reserve(ds_virtual_hash_t *h, size_t b, size_t n) {
+  ds_status_t alloc_status;
   size_t cap;
   void *p;
   if (n <= h->bcap[b]) {
@@ -174,18 +176,18 @@ static ds_status_t vh_reserve(ds_virtual_hash_t *h, size_t b, size_t n) {
       (h->value_size > 0 && cap > ((size_t)-1) / h->value_size)) {
     return DS_ERR_OVERFLOW;
   }
-  p = ds_context_resize_array(
-      h->context, h->bkeys[b], h->bcap[b], cap, h->key_size);
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, h->context, h->bkeys[b], h->bcap[b], cap, h->key_size);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   h->bkeys[b] = (unsigned char *)p;
-  p = ds_context_resize(
-      h->context, h->bvals[b],
+  p = ds_request_resize(
+      &alloc_status, h->context, h->bvals[b],
       h->value_size > 0 ? h->bcap[b] * h->value_size : 1,
-      h->value_size > 0 ? cap * h->value_size : 1);
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+      h->value_size > 0 ? cap * h->value_size : 1, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   h->bvals[b] = (unsigned char *)p;
   h->bcap[b] = cap;
@@ -368,6 +370,7 @@ static unsigned char *eh_val(const ds_expandable_hash_t *h, size_t b,
 }
 
 static ds_status_t eh_new_node(ds_expandable_hash_t *h, size_t *out) {
+  ds_status_t alloc_status;
   size_t cap;
   void *p;
   if (h->node_free != DH_NONE) {
@@ -380,22 +383,25 @@ static ds_status_t eh_new_node(ds_expandable_hash_t *h, size_t *out) {
     if (cap <= h->node_capacity || cap > ((size_t)-1) / sizeof(size_t)) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_resize_array(
-        h->context, h->left, h->node_capacity, cap, sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, h->context, h->left, h->node_capacity, cap,
+        sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     h->left = (size_t *)p;
-    p = ds_context_resize_array(
-        h->context, h->right, h->node_capacity, cap, sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, h->context, h->right, h->node_capacity, cap,
+        sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     h->right = (size_t *)p;
-    p = ds_context_resize_array(
-        h->context, h->bucket, h->node_capacity, cap, sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, h->context, h->bucket, h->node_capacity, cap,
+        sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     h->bucket = (size_t *)p;
     h->node_capacity = cap;
@@ -405,6 +411,7 @@ static ds_status_t eh_new_node(ds_expandable_hash_t *h, size_t *out) {
 }
 
 static ds_status_t eh_new_bucket(ds_expandable_hash_t *h, size_t *out) {
+  ds_status_t alloc_status;
   size_t cap;
   size_t cells;
   void *p;
@@ -425,25 +432,26 @@ static ds_status_t eh_new_bucket(ds_expandable_hash_t *h, size_t *out) {
         cap > ((size_t)-1) / sizeof(size_t)) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_resize_array(
-        h->context, h->keys, (h->bucket_capacity * h->bucket_size), cells,
-        h->key_size);
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, h->context, h->keys,
+        (h->bucket_capacity * h->bucket_size), cells, h->key_size);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     h->keys = (unsigned char *)p;
-    p = ds_context_resize(
-        h->context, h->values,
+    p = ds_request_resize(
+        &alloc_status, h->context, h->values,
         h->value_size > 0 ? (h->bucket_capacity * h->bucket_size) * h->value_size : 1,
-        h->value_size > 0 ? cells * h->value_size : 1);
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+        h->value_size > 0 ? cells * h->value_size : 1, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     h->values = (unsigned char *)p;
-    p = ds_context_resize_array(
-        h->context, h->load, h->bucket_capacity, cap, sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, h->context, h->load, h->bucket_capacity, cap,
+        sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     h->load = (size_t *)p;
     h->bucket_capacity = cap;

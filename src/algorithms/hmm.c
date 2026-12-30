@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/algorithms/hmm.h>
 #include <dsa/core/checked.h>
@@ -101,6 +102,7 @@ static void hm_backward(const ds_hmm_t *h, const size_t *obs, size_t t,
 ds_status_t ds_hmm_forward(const ds_hmm_t *h, const size_t *obs, size_t t,
                            double *alpha, double *scale, double *out_loglik,
                            ds_context_t *context) {
+  ds_status_t alloc_status;
   double *buf = NULL;
   double ll = 0.0;
   ds_status_t st = hm_check(h, obs, t);
@@ -115,10 +117,10 @@ ds_status_t ds_hmm_forward(const ds_hmm_t *h, const size_t *obs, size_t t,
     return DS_ERR_OVERFLOW;
   }
   if (alpha == NULL && t != 0) {
-    buf = (double *)ds_context_alloc_matrix(context, t == 1 ? 1 : 2,
-                                            h->states, sizeof(double));
-    if (buf == NULL) {
-      return DS_ERR_ALLOC;
+    buf = (double *)ds_request_matrix(
+        &alloc_status, context, t == 1 ? 1 : 2, h->states, sizeof(double));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
   }
   st = hm_forward(h, obs, t, alpha != NULL ? alpha : buf, alpha == NULL,
@@ -157,6 +159,7 @@ ds_status_t ds_hmm_backward(const ds_hmm_t *h, const size_t *obs, size_t t,
 ds_status_t ds_hmm_posterior(const ds_hmm_t *h, const size_t *obs, size_t t,
                              double *gamma, double *out_loglik,
                              ds_context_t *context) {
+  ds_status_t alloc_status;
   double *alpha;
   double *beta;
   double *scale;
@@ -182,10 +185,10 @@ ds_status_t ds_hmm_posterior(const ds_hmm_t *h, const size_t *obs, size_t t,
   if (t > ((size_t)-1) / (2 * n + 1) / sizeof(double)) {
     return DS_ERR_OVERFLOW;
   }
-  alpha = (double *)ds_context_alloc_matrix(context, t, 2 * n + 1,
-                                            sizeof(double));
-  if (alpha == NULL) {
-    return DS_ERR_ALLOC;
+  alpha = (double *)ds_request_matrix(
+      &alloc_status, context, t, 2 * n + 1, sizeof(double));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   beta = alpha + t * n;
   scale = beta + t * n;
@@ -295,6 +298,7 @@ ds_status_t ds_hmm_baum_welch(ds_hmm_t *h, const size_t *const *seqs,
                               size_t max_iterations, double tolerance,
                               double *out_loglik, size_t *out_iterations,
                               ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t n;
   size_t m;
   size_t maxt = 0;
@@ -353,9 +357,10 @@ ds_status_t ds_hmm_baum_welch(ds_hmm_t *h, const size_t *const *seqs,
       slots > (size_t)-1 / sizeof(double)) {
     return DS_ERR_OVERFLOW;
   }
-  alpha = (double *)ds_context_alloc_array(context, slots, sizeof(double));
-  if (alpha == NULL) {
-    return DS_ERR_ALLOC;
+  alpha = (double *)ds_request_array(
+      &alloc_status, context, slots, sizeof(double));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   beta = alpha + maxt * n;
   scale = beta + maxt * n;

@@ -23,13 +23,17 @@ ds_status_t ds_disjoint_set_create_context(ds_context_t *context,
   if (out == NULL) {
     return DS_ERR_NULL;
   }
+  *out = NULL;
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = disjoint_set_create_internal(context != NULL ? context
                                                       : ds_default_context());
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
 }
 
-void ds_disjoint_set_make(ds_disjoint_set_t *set,
-                          ds_disjoint_set_node_t *node) {
+static void disjoint_set_make_unchecked(ds_disjoint_set_t *set,
+                                        ds_disjoint_set_node_t *node) {
   node->parent = node;
   node->rank = 0;
   set->count += 1;
@@ -53,29 +57,6 @@ ds_disjoint_set_node_t *ds_disjoint_set_find(ds_disjoint_set_t *set,
   return root;
 }
 
-bool ds_disjoint_set_union(ds_disjoint_set_t *set, ds_disjoint_set_node_t *a,
-                           ds_disjoint_set_node_t *b) {
-  ds_disjoint_set_node_t *root_a;
-  ds_disjoint_set_node_t *root_b;
-  root_a = ds_disjoint_set_find(set, a);
-  root_b = ds_disjoint_set_find(set, b);
-  if (root_a == root_b) {
-    return false;
-  }
-  if (root_a->rank < root_b->rank) {
-    root_a->parent = root_b;
-  } else if (root_a->rank > root_b->rank) {
-    root_b->parent = root_a;
-  } else {
-    root_b->parent = root_a;
-    root_a->rank += 1;
-  }
-  if (set->count > 0) {
-    set->count -= 1;
-  }
-  return true;
-}
-
 bool ds_disjoint_set_connected(ds_disjoint_set_t *set,
                                ds_disjoint_set_node_t *a,
                                ds_disjoint_set_node_t *b) {
@@ -94,15 +75,15 @@ void ds_disjoint_set_destroy(ds_disjoint_set_t *set) {
   ds_context_free(set->context, set);
 }
 
-ds_status_t ds_disjoint_set_make_ex(ds_disjoint_set_t *set,
-                                    ds_disjoint_set_node_t *node) {
+ds_status_t ds_disjoint_set_make(ds_disjoint_set_t *set,
+                                 ds_disjoint_set_node_t *node) {
   if (set == NULL || node == NULL) {
     return DS_ERR_NULL;
   }
   if (set->count == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
-  ds_disjoint_set_make(set, node);
+  disjoint_set_make_unchecked(set, node);
   return DS_OK;
 }
 ds_status_t ds_disjoint_set_find_ex(ds_disjoint_set_t *set,
@@ -117,9 +98,9 @@ ds_status_t ds_disjoint_set_find_ex(ds_disjoint_set_t *set,
   *out = ds_disjoint_set_find(set, node);
   return DS_OK;
 }
-ds_status_t ds_disjoint_set_union_ex(ds_disjoint_set_t *set,
-                                     ds_disjoint_set_node_t *a,
-                                     ds_disjoint_set_node_t *b) {
+ds_status_t ds_disjoint_set_union(ds_disjoint_set_t *set,
+                                  ds_disjoint_set_node_t *a,
+                                  ds_disjoint_set_node_t *b) {
   ds_disjoint_set_node_t *ra, *rb;
   if (set == NULL || a == NULL || b == NULL) {
     return DS_ERR_NULL;
@@ -135,6 +116,14 @@ ds_status_t ds_disjoint_set_union_ex(ds_disjoint_set_t *set,
   if (set->count < 2) {
     return DS_ERR_STATE;
   }
-  (void)ds_disjoint_set_union(set, ra, rb);
+  if (ra->rank < rb->rank) {
+    ra->parent = rb;
+  } else if (ra->rank > rb->rank) {
+    rb->parent = ra;
+  } else {
+    rb->parent = ra;
+    ra->rank += 1;
+  }
+  --set->count;
   return DS_OK;
 }

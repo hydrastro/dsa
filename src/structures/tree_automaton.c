@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/set_words.h"
 #include <dsa/structures/tree_automaton.h>
@@ -19,6 +20,7 @@ static void ta_put(unsigned long *s, size_t i) {
 
 static ds_status_t ta_reserve(ds_context_t *ctx, void **p, size_t *cap,
                               size_t need, size_t elem) {
+  ds_status_t alloc_status;
   size_t nc;
   void *q;
   if (need <= *cap) {
@@ -31,9 +33,9 @@ static ds_status_t ta_reserve(ds_context_t *ctx, void **p, size_t *cap,
     }
     nc *= 2;
   }
-  q = ds_context_resize_array(ctx, *p, *cap, nc, elem);
-  if (q == NULL) {
-    return DS_ERR_ALLOC;
+  q = ds_request_resize(&alloc_status, ctx, *p, *cap, nc, elem);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   *p = q;
   *cap = nc;
@@ -107,6 +109,7 @@ static size_t ta_index_find(const size_t *slot, size_t slots,
 static ds_status_t ta_index_reserve(ds_context_t *ctx, size_t **slot,
                                     size_t *slots, size_t entries,
                                     const void *owner, ta_key_fn key) {
+  ds_status_t alloc_status;
   size_t ns;
   size_t i;
   size_t *t;
@@ -120,9 +123,9 @@ static ds_status_t ta_index_reserve(ds_context_t *ctx, size_t **slot,
     }
     ns *= 2;
   }
-  t = (size_t *)ds_context_alloc_array(ctx, ns, sizeof(size_t));
-  if (t == NULL) {
-    return DS_ERR_ALLOC;
+  t = (size_t *)ds_request_array(&alloc_status, ctx, ns, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (i = 0; i < ns; i++) {
     t[i] = TA_NONE;
@@ -441,16 +444,17 @@ done:
 
 ds_status_t ds_fta_accepts(const ds_fta_t *fta, const size_t *tree,
                            size_t length, bool *out_accepted) {
+  ds_status_t alloc_status;
   bool *reached;
   size_t i;
   ds_status_t st;
   if (fta == NULL || out_accepted == NULL) {
     return DS_ERR_NULL;
   }
-  reached = (bool *)ds_context_alloc_array(
-      fta->context, fta->states, sizeof(bool));
-  if (reached == NULL) {
-    return DS_ERR_ALLOC;
+  reached = (bool *)ds_request_array(
+      &alloc_status, fta->context, fta->states, sizeof(bool));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   st = ds_fta_run(fta, tree, length, reached);
   if (st == DS_OK) {
@@ -790,6 +794,7 @@ ds_status_t ds_fta_intersection_ex(const ds_fta_t *a, const ds_fta_t *b,
 
 ds_status_t ds_fta_union(const ds_fta_t *a, const ds_fta_t *b, ds_fta_t *out,
                          ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t *tuple;
   size_t maxrank = 0;
   size_t i;
@@ -810,10 +815,10 @@ ds_status_t ds_fta_union(const ds_fta_t *a, const ds_fta_t *b, ds_fta_t *out,
       maxrank = a->rank[i];
     }
   }
-  tuple = (size_t *)ds_context_alloc_array_extra(
-      context, maxrank, 1, sizeof(size_t));
-  if (tuple == NULL) {
-    return DS_ERR_ALLOC;
+  tuple = (size_t *)ds_request_extra(
+      &alloc_status, context, maxrank, 1, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   st = ds_fta_init(out, a->states + b->states, a->symbols, a->rank, context);
   if (st != DS_OK) {
@@ -957,6 +962,7 @@ ds_status_t ds_fta_is_empty(const ds_fta_t *fta, bool *out_empty,
 ds_status_t ds_tdta_init(ds_tdta_t *tdta, size_t states, size_t symbols,
                          const size_t *rank, size_t initial,
                          ds_context_t *context) {
+  ds_status_t alloc_status;
   if (tdta == NULL || (symbols > 0 && rank == NULL)) {
     return DS_ERR_NULL;
   }
@@ -964,10 +970,10 @@ ds_status_t ds_tdta_init(ds_tdta_t *tdta, size_t states, size_t symbols,
   if (states == 0 || symbols == 0 || initial >= states) {
     return DS_ERR_INVALID;
   }
-  tdta->rank = (size_t *)ds_context_alloc_array(
-      context, symbols, sizeof(size_t));
-  if (tdta->rank == NULL) {
-    return DS_ERR_ALLOC;
+  tdta->rank = (size_t *)ds_request_array(
+      &alloc_status, context, symbols, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   memcpy(tdta->rank, rank, symbols * sizeof(size_t));
   tdta->states = states;
@@ -1082,6 +1088,7 @@ ds_status_t ds_tdta_to_fta(const ds_tdta_t *tdta, ds_fta_t *out,
 
 ds_status_t ds_tdta_accepts(const ds_tdta_t *tdta, const size_t *tree,
                             size_t length, bool *out_accepted) {
+  ds_status_t alloc_status;
   size_t *stack;
   size_t sp = 0;
   size_t i;
@@ -1102,11 +1109,10 @@ ds_status_t ds_tdta_accepts(const ds_tdta_t *tdta, const size_t *tree,
     }
     return st;
   }
-  stack =
-      (size_t *)ds_context_alloc_array_extra(
-          tdta->context, length, 1, sizeof(size_t));
-  if (stack == NULL) {
-    return DS_ERR_ALLOC;
+  stack = (size_t *)ds_request_extra(
+      &alloc_status, tdta->context, length, 1, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   *out_accepted = true;
   stack[sp++] = tdta->initial;
@@ -1284,6 +1290,7 @@ ds_status_t ds_tt_add(ds_tree_transducer_t *tt, size_t symbol,
 ds_status_t ds_tt_run(const ds_tree_transducer_t *tt, const size_t *tree,
                       size_t length, size_t max_work, bool *accepted,
                       size_t *out, size_t capacity, size_t *out_len) {
+  ds_status_t alloc_status;
   /* stack entries: state, output offset and length in the work buffer */
   size_t *stk;
   size_t *work = NULL;
@@ -1309,10 +1316,11 @@ ds_status_t ds_tt_run(const ds_tree_transducer_t *tt, const size_t *tree,
   }
   *accepted = false;
   *out_len = 0;
-  stk = (size_t *)ds_context_alloc(
-      tt->context, (3 * (length + 1) + maxrank + 1) * sizeof(size_t));
-  if (stk == NULL) {
-    return DS_ERR_ALLOC;
+  stk = (size_t *)ds_request_array(
+      &alloc_status, tt->context,
+      (3 * (length + 1) + maxrank + 1) * sizeof(size_t), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   args = stk + 3 * (length + 1);
   for (i = length; i-- > 0;) {

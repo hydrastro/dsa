@@ -139,7 +139,7 @@ int main(void) {
   ds_status_t status;
   ds_trie_config_init(&trie_config);
   trie_config.store_ops = ds_trie_rh_map_store_ops();
-  if (ds_trie_create_config_ex(&trie_config, &trie) != DS_OK ||
+  if (ds_trie_create_config(&trie_config, &trie) != DS_OK ||
       ds_trie_insert_with(trie, &words[0], word_slice, NULL, NULL) != DS_OK ||
       ds_trie_insert_with(trie, &words[1], word_slice, NULL, NULL) != DS_OK ||
       ds_trie_insert_with(trie, NULL, word_slice, NULL, NULL) != DS_OK) {
@@ -160,19 +160,19 @@ int main(void) {
   map_config.clone_value_ex = copy_number;
   map_config.destroy_value = release_payload;
   map_config.user = &policy;
-  map_config.mode = HASH_LINEAR_PROBING;
+  map_config.mode = DS_HASH_LINEAR_PROBING;
   number = (int *)malloc(sizeof(*number));
   if (number == NULL) {
     goto done;
   }
   *number = 42;
-  if (ds_hash_table_create_config_ex(&map_config, &map) != DS_OK ||
+  if (ds_hash_table_create_config(&map_config, &map) != DS_OK ||
       ds_hash_table_insert(map, (void *)"answer", number) != DS_OK) {
     goto done;
   }
   number = NULL; /* map owns the accepted allocation */
   if (ds_hash_table_insert(map, (void *)"unset", NULL) != DS_OK ||
-      ds_hash_table_clone_ex(map, false, NULL, &map_copy) != DS_OK) {
+      ds_hash_table_clone(map, false, NULL, &map_copy) != DS_OK) {
     goto done;
   }
   printf("Hash clone with nullable values:");
@@ -186,18 +186,18 @@ int main(void) {
   }
   for (i = 0; i < 5; ++i) {
     jobs[i].priority = (int)i + 1;
-    if (ds_fibonacci_heap_insert_ex(i < 3 ? heap : other, &jobs[i].node) !=
+    if (ds_fibonacci_heap_insert(i < 3 ? heap : other, &jobs[i].node) !=
         DS_OK) {
       goto done;
     }
   }
-  if (ds_fibonacci_heap_merge_ex(heap, other) != DS_OK ||
+  if (ds_fibonacci_heap_merge(heap, other) != DS_OK ||
       ds_fibonacci_heap_extract_ex(heap, &extracted) != DS_OK) {
     goto done;
   }
   printf("First job after meld: %d\n", ((struct job *)extracted)->priority);
   jobs[4].priority = 0;
-  if (ds_fibonacci_heap_decrease_key_ex(heap, &jobs[4].node) != DS_OK ||
+  if (ds_fibonacci_heap_decrease_key(heap, &jobs[4].node) != DS_OK ||
       ds_fibonacci_heap_clone_with(heap, copy_job, release_job, &policy, NULL,
                                    &heap_copy) != DS_OK) {
     goto done;
@@ -205,7 +205,7 @@ int main(void) {
   printf("Fibonacci clone visits:");
   (void)ds_fibonacci_heap_walk_with(heap_copy, show_job, NULL);
   printf("\n");
-  status = ds_fibonacci_heap_merge_ex(heap, heap);
+  status = ds_fibonacci_heap_merge(heap, heap);
   printf("Self-meld status: %s\n", ds_status_name(status));
   rc = 0;
 done:

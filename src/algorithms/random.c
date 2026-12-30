@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/random_index.h"
 #include <dsa/algorithms/random.h>
 #include <dsa/core/checked.h>
@@ -480,6 +481,7 @@ ds_status_t ds_reservoir_sample(ds_stream_next_func_t next, void *user,
                                 ds_reservoir_algorithm_t algorithm,
                                 ds_rng_t *rng, size_t *out_seen,
                                 ds_context_t *context) {
+  ds_status_t alloc_status;
   unsigned char *res = (unsigned char *)reservoir;
   union {
     ds_max_align_t align;
@@ -508,9 +510,10 @@ ds_status_t ds_reservoir_sample(ds_stream_next_func_t next, void *user,
     return DS_ERR_OVERFLOW;
   }
   if (elem_size > sizeof(local.b)) {
-    scratch = (unsigned char *)ds_context_alloc(context, elem_size);
-    if (scratch == NULL) {
-      return DS_ERR_ALLOC;
+    scratch = (unsigned char *)ds_request_array(
+        &alloc_status, context, elem_size, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
   }
   while (seen < k) {

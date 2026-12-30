@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/binary_tree_repr.h>
 #include <string.h>
@@ -54,6 +55,7 @@ static bool lc_valid(const ds_lcrs_tree_t *t, size_t v) {
 }
 
 static ds_status_t lc_reserve(ds_lcrs_tree_t *t, size_t need) {
+  ds_status_t alloc_status;
   size_t cap;
   void *p;
   if (need <= t->capacity) {
@@ -70,28 +72,28 @@ static ds_status_t lc_reserve(ds_lcrs_tree_t *t, size_t need) {
       cap > ((size_t)-1) / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  p = ds_context_resize_array(
-      t->context, t->data, t->capacity, cap, t->elem_size);
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->data, t->capacity, cap, t->elem_size);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->data = (unsigned char *)p;
-  p = ds_context_resize_array(
-      t->context, t->child, t->capacity, cap, sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->child, t->capacity, cap, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->child = (size_t *)p;
-  p = ds_context_resize_array(
-      t->context, t->sibling, t->capacity, cap, sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->sibling, t->capacity, cap, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->sibling = (size_t *)p;
-  p = ds_context_resize_array(
-      t->context, t->parent, t->capacity, cap, sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->parent, t->capacity, cap, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->parent = (size_t *)p;
   t->capacity = cap;
@@ -401,6 +403,7 @@ ds_status_t ds_lcrs_tree_postorder(ds_lcrs_tree_t *t, ds_lcrs_visit_func_t f,
 
 ds_status_t ds_lcrs_tree_levelorder(ds_lcrs_tree_t *t, ds_lcrs_visit_func_t f,
                                     void *user) {
+  ds_status_t alloc_status;
   size_t head = 0;
   size_t tail = 0;
   size_t level_end;
@@ -415,9 +418,10 @@ ds_status_t ds_lcrs_tree_levelorder(ds_lcrs_tree_t *t, ds_lcrs_visit_func_t f,
     return DS_OK;
   }
   if (t->stack_capacity < t->size) {
-    p = ds_context_resize(t->context, t->stack, 0, t->size * sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, t->context, t->stack, 0, t->size * sizeof(size_t), 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     t->stack = (size_t *)p;
     t->stack_capacity = t->size;
@@ -539,6 +543,7 @@ size_t ds_dc_trie_size(const ds_dc_trie_t *t) {
 }
 
 static ds_status_t dc_new(ds_dc_trie_t *t, unsigned char sym, size_t *out) {
+  ds_status_t alloc_status;
   size_t v;
   size_t cap;
   void *p;
@@ -551,32 +556,37 @@ static ds_status_t dc_new(ds_dc_trie_t *t, unsigned char sym, size_t *out) {
       if (cap <= t->capacity || cap > ((size_t)-1) / sizeof(size_t)) {
         return DS_ERR_OVERFLOW;
       }
-      p = ds_context_resize(t->context, t->symbol, t->capacity, cap);
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->symbol, t->capacity, cap, 1);
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->symbol = (unsigned char *)p;
-      p = ds_context_resize(t->context, t->terminal, t->capacity, cap);
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->terminal, t->capacity, cap, 1);
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->terminal = (unsigned char *)p;
-      p = ds_context_resize_array(
-          t->context, t->child, t->capacity, cap, sizeof(size_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->child, t->capacity, cap,
+          sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->child = (size_t *)p;
-      p = ds_context_resize_array(
-          t->context, t->sibling, t->capacity, cap, sizeof(size_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->sibling, t->capacity, cap,
+          sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->sibling = (size_t *)p;
-      p = ds_context_resize_array(
-          t->context, t->value, t->capacity, cap, sizeof(size_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->value, t->capacity, cap,
+          sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->value = (size_t *)p;
       t->capacity = cap;
@@ -734,6 +744,7 @@ ds_status_t ds_dc_trie_prefix(const ds_dc_trie_t *t,
                               const unsigned char *prefix, size_t len,
                               unsigned char *buf, size_t buf_len,
                               ds_dc_trie_visit_func_t visit, void *user) {
+  ds_status_t alloc_status;
   size_t v;
   size_t *stack;
   size_t top;
@@ -760,9 +771,10 @@ ds_status_t ds_dc_trie_prefix(const ds_dc_trie_t *t,
     return DS_OK;
   }
   cap = buf_len - len + 1;
-  stack = (size_t *)ds_context_alloc_array(t->context, cap, sizeof(size_t));
-  if (stack == NULL) {
-    return DS_ERR_ALLOC;
+  stack = (size_t *)ds_request_array(
+      &alloc_status, t->context, cap, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   top = 0;
   stack[0] = t->child[v];

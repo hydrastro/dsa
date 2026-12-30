@@ -110,8 +110,7 @@ void ds_history_destroy(ds_history_t *history);
 void ds_history_set_clone_data(ds_history_t *history, void *clone_data);
 void ds_history_set_checkpoint_interval(ds_history_t *history,
                                         size_t interval);
-void ds_history_transaction_begin(ds_history_t *history);
-ds_status_t ds_history_transaction_begin_ex(ds_history_t *history);
+ds_status_t ds_history_transaction_begin(ds_history_t *history);
 void ds_history_transaction_commit(ds_history_t *history);
 bool ds_history_in_transaction(ds_history_t *history);
 
@@ -217,11 +216,9 @@ ds_history_t *ds_history_deserialize(
     const ds_history_ops_t *ops, void *config, ds_history_read_func_t read,
     ds_history_payload_read_func_t read_payload, void *io_user,
     void *payload_user, ds_context_t *context);
-void ds_history_archive_init(ds_history_archive_t *archive,
-                             ds_context_t *context);
 
-ds_status_t ds_history_archive_init_ex(ds_history_archive_t *archive,
-                                       ds_context_t *context);
+ds_status_t ds_history_archive_init(ds_history_archive_t *archive,
+                                    ds_context_t *context);
 ds_status_t ds_history_archive_init_context(ds_history_archive_t *archive,
                                             ds_context_t *context);
 ds_status_t ds_history_archive_status(const ds_history_archive_t *archive);

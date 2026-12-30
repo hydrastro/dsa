@@ -88,6 +88,21 @@ void ds_context_set_diagnostic_sink(ds_context_t *context,
  * realloc failure for a nonzero request leaves the original block owned by
  * the caller (custom allocators must honor that contract).
  */
+/* A usable allocation owner has both alloc and free. A region allocator
+ * can supply a no-op free. This probe does not allocate or report. */
+ds_status_t ds_context_check_allocator(const ds_context_t *context);
+/* Checked array operations return the cause directly, independent of
+ * last_error. On failure *out is NULL and any old allocation stays live.
+ * Pass a separate void * for the result. A zero-byte allocation succeeds
+ * with NULL. A zero-byte resize releases the old allocation. */
+ds_status_t ds_context_try_alloc(ds_context_t *context, size_t count,
+                                 size_t size, void **out);
+/* Like try_alloc, with bytewise zero initialization. */
+ds_status_t ds_context_try_calloc(ds_context_t *context, size_t count,
+                                  size_t size, void **out);
+ds_status_t ds_context_try_resize(ds_context_t *context, void *ptr,
+                                  size_t used, size_t count, size_t size,
+                                  void **out);
 void *ds_context_alloc(ds_context_t *context, size_t size);
 /* Uninitialized storage for count elements. Like calloc, reports
  * DS_ERR_OVERFLOW without calling the allocator if count * size wraps. */
@@ -114,7 +129,7 @@ void *ds_context_resize(ds_context_t *context, void *ptr, size_t used,
  * overflow records DS_ERR_OVERFLOW and leaves the original block live. */
 void *ds_context_resize_array(ds_context_t *context, void *ptr, size_t used,
                               size_t count, size_t size);
-void ds_context_free(ds_context_t *context, void *ptr);
+ds_status_t ds_context_free(ds_context_t *context, void *ptr);
 /* the resource traits (NULL: the default context) */
 unsigned int ds_context_resource(const ds_context_t *context);
 void ds_context_set_resource(ds_context_t *context, unsigned int traits);

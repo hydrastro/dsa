@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/structures/calendar_queue.h>
 #include <math.h>
 #include <string.h>
@@ -265,6 +266,7 @@ static void cq_resize(ds_calendar_queue_t *q, size_t count) {
 
 ds_status_t ds_calendar_queue_push(ds_calendar_queue_t *queue, double time,
                                    const void *elem) {
+  ds_status_t alloc_status;
   unsigned char stackrec[64];
   unsigned char *rec = stackrec;
   size_t rs = cq_rec_size(queue);
@@ -277,9 +279,10 @@ ds_status_t ds_calendar_queue_push(ds_calendar_queue_t *queue, double time,
     return DS_ERR_INVALID;
   }
   if (rs > sizeof stackrec) {
-    rec = (unsigned char *)ds_context_alloc(queue->config.context, rs);
-    if (rec == NULL) {
-      return DS_ERR_ALLOC;
+    rec = (unsigned char *)ds_request_array(
+        &alloc_status, queue->config.context, rs, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
   }
   memcpy(rec, &time, sizeof time);

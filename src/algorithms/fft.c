@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/algorithms/fft.h>
 #include <dsa/core/checked.h>
 #include <limits.h>
@@ -209,6 +210,7 @@ ds_status_t ds_fft_with_workspace(ds_complex_t *a, size_t n, bool inverse,
 
 ds_status_t ds_fft(ds_complex_t *a, size_t n, bool inverse,
                    ds_context_t *context) {
+  ds_status_t alloc_status;
   ds_complex_t *workspace = NULL;
   size_t count;
   ds_status_t st;
@@ -220,10 +222,10 @@ ds_status_t ds_fft(ds_complex_t *a, size_t n, bool inverse,
     return st;
   }
   if (count != 0) {
-    workspace = (ds_complex_t *)ds_context_alloc_array(
-        context, count, sizeof(*workspace));
-    if (workspace == NULL) {
-      return DS_ERR_ALLOC;
+    workspace = (ds_complex_t *)ds_request_array(
+        &alloc_status, context, count, sizeof(*workspace));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
   }
   ft_run(a, n, inverse, workspace, count);
@@ -250,6 +252,7 @@ static ds_status_t ft_convolution_size(size_t need, size_t width, size_t *out) {
 
 ds_status_t ds_fft_convolve(const double *a, size_t na, const double *b,
                             size_t nb, double *out, ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t n;
   size_t need;
   ds_status_t st;
@@ -271,9 +274,10 @@ ds_status_t ds_fft_convolve(const double *a, size_t na, const double *b,
   if (st != DS_OK) {
     return st;
   }
-  fa = (ds_complex_t *)ds_context_alloc_array(context, n, 2 * sizeof(*fa));
-  if (fa == NULL) {
-    return DS_ERR_ALLOC;
+  fa = (ds_complex_t *)ds_request_array(
+      &alloc_status, context, n, 2 * sizeof(*fa));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   fb = fa + n;
   for (i = 0; i < n; i++) {
@@ -410,6 +414,7 @@ ds_status_t ds_ntt(unsigned long *a, size_t n, bool inverse) {
 ds_status_t ds_ntt_convolve(const unsigned long *a, size_t na,
                             const unsigned long *b, size_t nb,
                             unsigned long *out, ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t n;
   size_t need;
   ds_status_t st;
@@ -433,10 +438,10 @@ ds_status_t ds_ntt_convolve(const unsigned long *a, size_t na,
   if (st != DS_OK) {
     return st;
   }
-  fa = (unsigned long *)ds_context_calloc(context, 2 * n,
-                                          sizeof(unsigned long));
-  if (fa == NULL) {
-    return DS_ERR_ALLOC;
+  fa = (unsigned long *)ds_request_zeroed(
+      &alloc_status, context, 2 * n, sizeof(unsigned long));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   fb = fa + n;
   for (i = 0; i < na; i++) {

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/stage.h>
 #include <dsa/structures/shadow_heap.h>
@@ -90,6 +91,7 @@ void ds_shadow_heap_flush(ds_shadow_heap_t *h) {
 }
 
 static ds_status_t sh_reserve(ds_shadow_heap_t *h, size_t need) {
+  ds_status_t alloc_status;
   size_t cap;
   unsigned char *grown;
   if (need <= h->capacity) {
@@ -109,10 +111,10 @@ static ds_status_t sh_reserve(ds_shadow_heap_t *h, size_t need) {
   if (cap > ((size_t)-1) / h->elem_size) {
     return DS_ERR_OVERFLOW;
   }
-  grown = (unsigned char *)ds_context_resize_array(
-      h->context, h->data, h->count, cap, h->elem_size);
-  if (grown == NULL) {
-    return DS_ERR_ALLOC;
+  grown = (unsigned char *)ds_request_resize(
+      &alloc_status, h->context, h->data, h->count, cap, h->elem_size);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   h->data = grown;
   h->capacity = cap;

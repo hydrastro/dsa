@@ -124,21 +124,17 @@ typedef bool (*ds_multi_match_func_t)(size_t pattern, size_t position,
 
 /* Commentz-Walter over count patterns (empty ones never match): every
  * occurrence, ordered by end position (patterns ending at the same place
- * shortest first, ties by index descending). Returns the number reported;
- * 0 on allocation failure. */
-size_t ds_commentz_walter_search(const unsigned char *text, size_t n,
-                                 const unsigned char *const *patterns,
-                                 const size_t *lengths, size_t count,
-                                 ds_multi_match_func_t on_match, void *user,
-                                 ds_context_t *context);
+ * shortest first, ties by index descending). Writes the count on success. */
 
 /* The optional count starts at zero and includes the match that requested
  * DS_STOP. A nonempty span needs a valid pointer. Invalid arguments,
  * workspace overflow and allocation failure are distinct. */
-ds_status_t ds_commentz_walter_search_ex(
-    const unsigned char *text, size_t n, const unsigned char *const *patterns,
-    const size_t *lengths, size_t count, ds_multi_match_func_t on_match,
-    void *user, size_t *out_count, ds_context_t *context);
+ds_status_t ds_commentz_walter_search(const unsigned char *text, size_t n,
+                                      const unsigned char *const *patterns,
+                                      const size_t *lengths, size_t count,
+                                      ds_multi_match_func_t on_match,
+                                      void *user, size_t *out_count,
+                                      ds_context_t *context);
 
 #ifdef __cplusplus
 }

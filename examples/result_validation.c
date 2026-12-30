@@ -129,7 +129,7 @@ int main(void) {
   int inputs[][2] = {{12, -2}, {24, -2}, {12, 10}, {24, 10}};
   ds_context_init(&context);
   ds_debug_allocator_init(&debug, NULL);
-  ds_context_use_debug_allocator(&context, &debug);
+  st = ds_context_use_debug_allocator(&context, &debug);
   for (i = 0; i < sizeof(inputs) / sizeof(inputs[0]) && st == DS_OK; ++i) {
     st = run(inputs[i][0], inputs[i][1], false, false, &context);
     if (st == DS_OK) {

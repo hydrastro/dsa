@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/structures/sparse_set.h>
 #include <string.h>
 
@@ -132,6 +133,7 @@ ds_status_t ds_sparse_set_pop(ds_sparse_set_t *set, size_t *out_value) {
 }
 
 ds_status_t ds_sparse_set_set_universe(ds_sparse_set_t *set, size_t universe) {
+  ds_status_t alloc_status;
   size_t *dense;
   size_t *sparse;
   size_t i;
@@ -151,15 +153,16 @@ ds_status_t ds_sparse_set_set_universe(ds_sparse_set_t *set, size_t universe) {
   if (universe > SPARSE_SET_SIZE_MAX / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  dense = (size_t *)ds_context_alloc_array(
-      set->context, universe, sizeof(size_t));
-  if (dense == NULL) {
-    return DS_ERR_ALLOC;
+  dense = (size_t *)ds_request_array(
+      &alloc_status, set->context, universe, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
-  sparse = (size_t *)ds_context_calloc(set->context, universe, sizeof(size_t));
-  if (sparse == NULL) {
+  sparse = (size_t *)ds_request_zeroed(
+      &alloc_status, set->context, universe, sizeof(size_t));
+  if (alloc_status != DS_OK) {
     ds_context_free(set->context, dense);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
   if (set->size > 0) {
     memcpy(dense, set->dense, set->size * sizeof(size_t));

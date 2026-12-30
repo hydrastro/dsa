@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/layout.h"
 #include "core/reset.h"
 #include <dsa/core/checked.h>
@@ -70,6 +71,7 @@ static void ab_trim(ds_ab_tree_t *t) {
 ds_status_t ds_ab_init(ds_ab_tree_t *t, size_t a, size_t b, size_t item_size,
                        ds_ab_compare_fn compare, void *user,
                        ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t bytes = sizeof(ds_ab_node_t);
   size_t children;
   if (t == NULL || compare == NULL) {
@@ -87,9 +89,10 @@ ds_status_t ds_ab_init(ds_ab_tree_t *t, size_t a, size_t b, size_t item_size,
       !ds_layout_array(&bytes, 1, item_size, &t->lo_offset)) {
     return DS_ERR_OVERFLOW;
   }
-  t->scratch = (unsigned char *)ds_context_alloc(context, item_size);
-  if (t->scratch == NULL) {
-    return DS_ERR_ALLOC;
+  t->scratch = (unsigned char *)ds_request_array(
+      &alloc_status, context, item_size, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->a = a;
   t->b = b;
@@ -1096,6 +1099,7 @@ static void ab_relink(ds_ab_tree_t *t, bool left) {
 
 ds_status_t ds_ab_split(ds_ab_tree_t *t, const void *key,
                         ds_ab_tree_t *upper) {
+  ds_status_t alloc_status;
   ds_ab_node_t *path[AB_MAX_HEIGHT];
   size_t route[AB_MAX_HEIGHT];
   unsigned char *sepl;
@@ -1126,9 +1130,10 @@ ds_status_t ds_ab_split(ds_ab_tree_t *t, const void *key,
   if (st != DS_OK) {
     return st;
   }
-  sepl = (unsigned char *)ds_context_alloc_array(t->context, 2, t->item_size);
-  if (sepl == NULL) {
-    return DS_ERR_ALLOC;
+  sepl = (unsigned char *)ds_request_array(
+      &alloc_status, t->context, 2, t->item_size);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   sepr = sepl + t->item_size;
   /* the path: path[level] at level (1 = the leaves) */

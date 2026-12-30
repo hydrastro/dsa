@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/coordinates.h"
 #include "core/spatial_heap.h"
@@ -205,6 +206,7 @@ static void rt_child_box(const ds_regtree_t *t, size_t c, double *lo,
 
 static ds_status_t rt_point(ds_regtree_t *t, const double *p, size_t value,
                             size_t *out) {
+  ds_status_t alloc_status;
   size_t i;
   size_t cap;
   void *q;
@@ -220,23 +222,25 @@ static ds_status_t rt_point(ds_regtree_t *t, const double *p, size_t value,
       if (cap > ((size_t)-1) / (t->dim * sizeof(double))) {
         return DS_ERR_OVERFLOW;
       }
-      q = ds_context_resize_array(
-          t->context, t->coord, t->point_capacity, cap,
+      q = ds_request_resize(
+          &alloc_status, t->context, t->coord, t->point_capacity, cap,
           t->dim * sizeof(double));
-      if (q == NULL) {
-        return DS_ERR_ALLOC;
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->coord = (double *)q;
-      q = ds_context_resize_array(
-          t->context, t->value, t->point_capacity, cap, sizeof(size_t));
-      if (q == NULL) {
-        return DS_ERR_ALLOC;
+      q = ds_request_resize(
+          &alloc_status, t->context, t->value, t->point_capacity, cap,
+          sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->value = (size_t *)q;
-      q = ds_context_resize_array(
-          t->context, t->pnext, t->point_capacity, cap, sizeof(size_t));
-      if (q == NULL) {
-        return DS_ERR_ALLOC;
+      q = ds_request_resize(
+          &alloc_status, t->context, t->pnext, t->point_capacity, cap,
+          sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->pnext = (size_t *)q;
       t->point_capacity = cap;
@@ -710,6 +714,7 @@ static void pq_link(ds_point_quadtree_t *t, size_t n) {
 
 ds_status_t ds_point_quadtree_insert(ds_point_quadtree_t *t, double x,
                                      double y, size_t value) {
+  ds_status_t alloc_status;
   size_t n;
   size_t cap;
   void *p;
@@ -728,35 +733,37 @@ ds_status_t ds_point_quadtree_insert(ds_point_quadtree_t *t, double x,
       if (cap > ((size_t)-1) / (4 * sizeof(size_t))) {
         return DS_ERR_OVERFLOW;
       }
-      p = ds_context_resize_array(
-          t->context, t->x, t->capacity, cap, sizeof(double));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->x, t->capacity, cap, sizeof(double));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->x = (double *)p;
-      p = ds_context_resize_array(
-          t->context, t->y, t->capacity, cap, sizeof(double));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->y, t->capacity, cap, sizeof(double));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->y = (double *)p;
-      p = ds_context_resize_array(
-          t->context, t->value, t->capacity, cap, sizeof(size_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->value, t->capacity, cap,
+          sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->value = (size_t *)p;
-      p = ds_context_resize_array(t->context, t->parent, t->capacity, cap,
-                                  sizeof(size_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->parent, t->capacity, cap,
+          sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->parent = (size_t *)p;
-      p = ds_context_resize(
-          t->context, t->child, 4 * t->capacity * sizeof(size_t),
-          4 * cap * sizeof(size_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->child,
+          4 * t->capacity * sizeof(size_t), 4 * cap * sizeof(size_t), 1);
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->child = (size_t *)p;
       t->capacity = cap;
@@ -1022,6 +1029,7 @@ static size_t lq_lower(const ds_linear_quadtree_t *t, unsigned long k) {
 
 ds_status_t ds_linear_quadtree_insert(ds_linear_quadtree_t *t, unsigned x,
                                       unsigned y, size_t value) {
+  ds_status_t alloc_status;
   unsigned long k;
   size_t i;
   size_t cap;
@@ -1037,16 +1045,17 @@ ds_status_t ds_linear_quadtree_insert(ds_linear_quadtree_t *t, unsigned x,
     if (cap > ((size_t)-1) / sizeof(unsigned long)) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_resize_array(
-        t->context, t->code, t->capacity, cap, sizeof(unsigned long));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, t->context, t->code, t->capacity, cap,
+        sizeof(unsigned long));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     t->code = (unsigned long *)p;
-    p = ds_context_resize_array(
-        t->context, t->value, t->capacity, cap, sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, t->context, t->value, t->capacity, cap, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     t->value = (size_t *)p;
     t->capacity = cap;

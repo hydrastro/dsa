@@ -11,11 +11,11 @@
 extern "C" {
 #endif
 
-typedef struct queue_node {
-  struct queue_node *next;
+typedef struct ds_queue_node {
+  struct ds_queue_node *next;
 } ds_queue_node_t;
 
-typedef struct queue {
+typedef struct ds_queue {
   ds_queue_node_t *head;
   ds_queue_node_t *tail;
   ds_queue_node_t *nil;
@@ -30,7 +30,6 @@ typedef struct queue {
 ds_status_t ds_queue_create_context(ds_context_t *context, ds_queue_t **out);
 
 ds_queue_t *ds_queue_create(ds_context_t *context);
-void ds_queue_enqueue(ds_queue_t *queue, ds_queue_node_t *node);
 ds_queue_node_t *ds_queue_dequeue(ds_queue_t *queue);
 ds_queue_node_t *ds_queue_peek(ds_queue_t *queue);
 ds_queue_node_t *ds_queue_peek_tail(ds_queue_t *queue);
@@ -53,19 +52,14 @@ void ds_queue_walk_forward(ds_queue_t *queue, ds_queue_node_t *node,
  * queue) and restored by the time it returns */
 void ds_queue_walk_backwards(ds_queue_t *queue, ds_queue_node_t *node,
                              void (*callback)(ds_queue_node_t *));
-/* Direct clone: NULL when the copy cannot be allocated, or when clone_node
- * returns NULL; the clones it made before are then not released (clone_ex
- * releases them). */
-ds_queue_t *ds_queue_clone(ds_queue_t *queue,
-                           ds_queue_node_t *(*clone_node)(ds_queue_node_t *));
 /* Strong failure guarantee: NULL from clone_node rolls back the clones
  * made so far through destroy_clone and returns DS_ERR_CALLBACK;
  * DS_ERR_ALLOC when the copy itself cannot be allocated. All callbacks
  * are required. On any error *out is NULL and the source is unchanged. */
-ds_status_t
-ds_queue_clone_ex(const ds_queue_t *queue,
-                  ds_queue_node_t *(*clone_node)(ds_queue_node_t *),
-                  void (*destroy_clone)(ds_queue_node_t *), ds_queue_t **out);
+ds_status_t ds_queue_clone(const ds_queue_t *queue,
+                           ds_queue_node_t *(*clone_node)(ds_queue_node_t *),
+                           void (*destroy_clone)(ds_queue_node_t *),
+                           ds_queue_t **out);
 
 /* Callback policies require stable topology during calls. Views are borrowed.
  * Walk stops on the first non-DS_OK result; find leaves out unchanged on
@@ -93,7 +87,7 @@ ds_status_t ds_queue_clone_with(const ds_queue_t *container,
                                 ds_context_t *context, ds_queue_t **out);
 void ds_queue_destroy_with(ds_queue_t *container, ds_queue_destroy_fn destroy,
                            void *user);
-ds_status_t ds_queue_enqueue_ex(ds_queue_t *container, ds_queue_node_t *node);
+ds_status_t ds_queue_enqueue(ds_queue_t *container, ds_queue_node_t *node);
 ds_status_t ds_queue_dequeue_ex(ds_queue_t *container, ds_queue_node_t **out);
 /* Identity-based O(n) membership check before unlinking. */
 ds_status_t ds_queue_remove_ex(ds_queue_t *container, ds_queue_node_t *target);

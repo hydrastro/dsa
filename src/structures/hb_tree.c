@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/grow.h"
 #include "core/coordinates.h"
@@ -144,6 +145,7 @@ static int hb_cmp_double(const void *a, const void *b) {
 static ds_status_t hb_append(ds_context_t *ctx, double **items, size_t **vals,
                              size_t *count, size_t *cap, size_t width,
                              const double *item, size_t value) {
+  ds_status_t alloc_status;
   if (*count == *cap) {
     size_t nc = *cap < 4 ? 4 : *cap * 2;
     void *p = ds_context_resize_array(
@@ -152,9 +154,9 @@ static ds_status_t hb_append(ds_context_t *ctx, double **items, size_t **vals,
       return DS_ERR_ALLOC;
     }
     *items = (double *)p;
-    p = ds_context_resize_array(ctx, *vals, *cap, nc, sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(&alloc_status, ctx, *vals, *cap, nc, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     *vals = (size_t *)p;
     *cap = nc;
@@ -1916,6 +1918,7 @@ ds_status_t ds_bd_tree_remove(ds_bd_tree_t *t, const double *point,
 
 ds_status_t ds_bd_tree_query(const ds_bd_tree_t *t, const double *box,
                              ds_hb_visit_func_t visit, void *user) {
+  ds_status_t alloc_status;
   size_t d;
   size_t *stack;
   size_t top = 0;
@@ -1924,11 +1927,10 @@ ds_status_t ds_bd_tree_query(const ds_bd_tree_t *t, const double *box,
     return DS_ERR_NULL;
   }
   d = t->dim;
-  stack =
-      (size_t *)ds_context_alloc_array_extra(
-          t->context, t->nodes, 1, sizeof(size_t));
-  if (stack == NULL) {
-    return DS_ERR_ALLOC;
+  stack = (size_t *)ds_request_extra(
+      &alloc_status, t->context, t->nodes, 1, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   stack[top++] = t->root;
   while (top > 0 && st == DS_OK) {
@@ -2322,6 +2324,7 @@ ds_status_t ds_gbd_tree_insert(ds_gbd_tree_t *t, const double *box,
 
 ds_status_t ds_gbd_tree_remove(ds_gbd_tree_t *t, const double *box,
                                size_t value) {
+  ds_status_t alloc_status;
   size_t d;
   size_t *stack;
   size_t top = 0;
@@ -2335,11 +2338,10 @@ ds_status_t ds_gbd_tree_remove(ds_gbd_tree_t *t, const double *box,
   if (!hb_box_ok(box, d)) {
     return DS_NOT_FOUND;
   }
-  stack =
-      (size_t *)ds_context_alloc_array_extra(
-          t->context, t->nodes, 1, sizeof(size_t));
-  if (stack == NULL) {
-    return DS_ERR_ALLOC;
+  stack = (size_t *)ds_request_extra(
+      &alloc_status, t->context, t->nodes, 1, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   stack[top++] = t->root;
   while (top > 0 && leaf == HB_NONE) {
@@ -2413,6 +2415,7 @@ ds_status_t ds_gbd_tree_remove(ds_gbd_tree_t *t, const double *box,
 
 ds_status_t ds_gbd_tree_query(const ds_gbd_tree_t *t, const double *box,
                               ds_hb_visit_func_t visit, void *user) {
+  ds_status_t alloc_status;
   size_t d;
   size_t *stack;
   size_t top = 0;
@@ -2421,11 +2424,10 @@ ds_status_t ds_gbd_tree_query(const ds_gbd_tree_t *t, const double *box,
     return DS_ERR_NULL;
   }
   d = t->dim;
-  stack =
-      (size_t *)ds_context_alloc_array_extra(
-          t->context, t->nodes, 1, sizeof(size_t));
-  if (stack == NULL) {
-    return DS_ERR_ALLOC;
+  stack = (size_t *)ds_request_extra(
+      &alloc_status, t->context, t->nodes, 1, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   stack[top++] = t->root;
   while (top > 0 && st == DS_OK) {
@@ -3030,6 +3032,7 @@ bool ds_bv_tree_contains(ds_bv_tree_t *t, const double *point) {
 
 ds_status_t ds_bv_tree_query(const ds_bv_tree_t *t, const double *box,
                              ds_hb_visit_func_t visit, void *user) {
+  ds_status_t alloc_status;
   size_t d;
   size_t *stack;
   size_t top = 0;
@@ -3038,11 +3041,10 @@ ds_status_t ds_bv_tree_query(const ds_bv_tree_t *t, const double *box,
     return DS_ERR_NULL;
   }
   d = t->dim;
-  stack =
-      (size_t *)ds_context_alloc_array_extra(
-          t->context, t->inodes, 1, sizeof(size_t));
-  if (stack == NULL) {
-    return DS_ERR_ALLOC;
+  stack = (size_t *)ds_request_extra(
+      &alloc_status, t->context, t->inodes, 1, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   stack[top++] = t->root;
   while (top > 0 && st == DS_OK) {

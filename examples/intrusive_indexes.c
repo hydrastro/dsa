@@ -114,7 +114,7 @@ int main(void) {
     st = ds_btree_insert_with(groups, &records[i].by_group, group_order,
                               &order);
     if (st == DS_OK) {
-      st = ds_treap_insert_ex(ids, &records[i].by_id);
+      st = ds_treap_insert(ids, &records[i].by_id);
     }
   }
   if (st == DS_OK) {

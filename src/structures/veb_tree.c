@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/structures/rh_map.h>
@@ -119,6 +120,7 @@ static ds_veb_node_t *veb_cluster_get(const ds_veb_node_t *n,
 }
 
 static ds_status_t veb_clusters_create(ds_context_t *ctx, ds_veb_node_t *n) {
+  ds_status_t alloc_status;
   ds_rh_map_config_t config;
   ds_rh_map_t *map;
   ds_status_t status;
@@ -127,9 +129,10 @@ static ds_status_t veb_clusters_create(ds_context_t *ctx, ds_veb_node_t *n) {
                     (size_t)1 << veb_hi_bits(n));
     return n->clusters == NULL ? DS_ERR_ALLOC : DS_OK;
   }
-  map = (ds_rh_map_t *)ds_context_alloc(ctx, sizeof(ds_rh_map_t));
-  if (map == NULL) {
-    return DS_ERR_ALLOC;
+  map = (ds_rh_map_t *)ds_request_array(
+      &alloc_status, ctx, sizeof(ds_rh_map_t), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   ds_rh_map_config_init(&config);
   config.key_size = sizeof(unsigned long);

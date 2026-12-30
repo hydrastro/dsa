@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/retain.h"
 #include <dsa/core/platform.h>
@@ -966,6 +967,7 @@ done:
 
 ds_status_t ds_rrb_concat(const ds_rrb_t *a, const ds_rrb_t *b,
                           ds_rrb_t *out) {
+  ds_status_t alloc_status;
   cfg_t *c;
   node_t *res;
   node_t *root;
@@ -997,23 +999,23 @@ ds_status_t ds_rrb_concat(const ds_rrb_t *a, const ds_rrb_t *b,
   if (a->height != 0 || b->height != 0) {
     /* At most M - 1 from each side and two from the middle. */
     size_t slots = 2 * rb_m(c);
-    work.all = (node_t **)ds_context_alloc_array(c->context, slots,
-                                                sizeof(*work.all));
-    if (work.all == NULL) {
-      return DS_ERR_ALLOC;
+    work.all = (node_t **)ds_request_array(
+        &alloc_status, c->context, slots, sizeof(*work.all));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
-    work.fresh = (node_t **)ds_context_alloc_array(c->context, slots,
-                                                  sizeof(*work.fresh));
-    if (work.fresh == NULL) {
+    work.fresh = (node_t **)ds_request_array(
+        &alloc_status, c->context, slots, sizeof(*work.fresh));
+    if (alloc_status != DS_OK) {
       ds_context_free(c->context, work.all);
-      return DS_ERR_ALLOC;
+      return alloc_status;
     }
-    work.plan = (size_t *)ds_context_alloc_array(c->context, slots,
-                                                sizeof(*work.plan));
-    if (work.plan == NULL) {
+    work.plan = (size_t *)ds_request_array(
+        &alloc_status, c->context, slots, sizeof(*work.plan));
+    if (alloc_status != DS_OK) {
       ds_context_free(c->context, work.fresh);
       ds_context_free(c->context, work.all);
-      return DS_ERR_ALLOC;
+      return alloc_status;
     }
   }
   st = rb_cat(c, a->root, a->height, b->root, b->height, &work, &res);

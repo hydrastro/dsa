@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/core/checked.h>
@@ -111,6 +112,7 @@ static void xf_sort(unsigned long *a, size_t n) {
 ds_status_t ds_xor_filter_build(ds_xor_filter_t *f,
                                 const unsigned long *hashes, size_t n,
                                 unsigned fp_bits, ds_context_t *context) {
+  ds_status_t alloc_status;
   unsigned long *keys = NULL, *xors = NULL, *stack_key = NULL;
   size_t *counts = NULL, *queue = NULL, *stack_slot = NULL;
   size_t i, m = 0, words, try_;
@@ -141,10 +143,10 @@ ds_status_t ds_xor_filter_build(ds_xor_filter_t *f,
       return DS_ERR_OVERFLOW;
     }
   }
-  keys = (unsigned long *)ds_context_alloc_array(
-      context, n == 0 ? 1 : n, sizeof(unsigned long));
-  if (keys == NULL) {
-    return DS_ERR_ALLOC;
+  keys = (unsigned long *)ds_request_array(
+      &alloc_status, context, n == 0 ? 1 : n, sizeof(unsigned long));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   if (n > 0) {
     memcpy(keys, hashes, n * sizeof(unsigned long));

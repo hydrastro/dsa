@@ -70,6 +70,7 @@ struct ds_iter {
     struct {
       ds_iter_t *input;
       ds_iter_t *second;
+      ds_iter_t *parent; /* transient continuation, only while stepping */
       ds_iter_predicate_fn predicate;
       ds_iter_transform_fn transform;
     } stream;
@@ -98,7 +99,9 @@ ds_status_t ds_iter_destroy(ds_iter_t *it);
 
 /* Lazy forward-only adapters borrow distinct, disjoint inputs at their
  * current positions. Only advance the outer stream. Destroy outer handles
- * first, then their inputs. No storage is allocated. Filter and chain can
+ * first, then their inputs. Built-in adapters use constant call stack
+ * regardless of depth, with no allocation. Custom steps and callbacks
+ * supply their own stack bounds. Filter and chain can
  * preserve writability. Map is read-only. Its callback may use caller
  * scratch that stays alive through consumption of the mapped item.
  * Predicates and transforms return DS_OK or a negative error. */

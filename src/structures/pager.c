@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/callback.h"
 #include <dsa/core/checked.h>
@@ -31,6 +32,7 @@ static ds_status_t mem_read(void *impl, unsigned long page, void *buf) {
 }
 
 static ds_status_t mem_write(void *impl, unsigned long page, const void *buf) {
+  ds_status_t alloc_status;
   pg_mem_t *m = (pg_mem_t *)impl;
   /* Check the original page number before indexing or narrowing it. */
   if (page == ULONG_MAX || (unsigned long)(size_t)page != page) {
@@ -48,10 +50,11 @@ static ds_status_t mem_write(void *impl, unsigned long page, const void *buf) {
     if (!ds_size_mul(cap, sizeof(*p), &bytes)) {
       return DS_ERR_OVERFLOW;
     }
-    p = (unsigned char **)ds_context_resize(
-        m->context, m->pages, m->capacity * sizeof(*p), bytes);
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = (unsigned char **)ds_request_resize(
+        &alloc_status, m->context, m->pages, m->capacity * sizeof(*p), bytes,
+        1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     for (i = m->capacity; i < cap; i++) {
       p[i] = NULL;
@@ -240,6 +243,7 @@ static const ds_page_store_ops_t pg_file_ops = {
 ds_status_t ds_page_store_file(ds_page_store_t *store, const char *path,
                                size_t page_size, bool truncate,
                                ds_context_t *context) {
+  ds_status_t alloc_status;
   pg_file_t *p;
   long size;
   if (store == NULL || path == NULL) {
@@ -252,10 +256,11 @@ ds_status_t ds_page_store_file(ds_page_store_t *store, const char *path,
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
-  p->zero = (unsigned char *)ds_context_calloc(context, 1, page_size);
-  if (p->zero == NULL) {
+  p->zero = (unsigned char *)ds_request_zeroed(
+      &alloc_status, context, 1, page_size);
+  if (alloc_status != DS_OK) {
     ds_context_free(context, p);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
   p->f = truncate ? NULL : fopen(path, "r+b");
   if (p->f == NULL && (truncate || errno == ENOENT)) {

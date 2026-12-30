@@ -16,7 +16,9 @@ int main(void) {
   int rc = 1;
   ds_context_init(&context);
   ds_debug_allocator_init(&debug, NULL);
-  ds_context_use_debug_allocator(&context, &debug);
+  if (ds_context_use_debug_allocator(&context, &debug) != DS_OK) {
+    return EXIT_FAILURE;
+  }
   ds_result_config_init(&config, &context);
   ds_result_init(&result);
   ds_error_set(&error, DS_ERR_IO, "storage/denied", "storage", "Access denied",

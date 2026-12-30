@@ -47,7 +47,9 @@ int main(void) {
 
   ds_context_init(&context);
   ds_debug_allocator_init(&debug, NULL);
-  ds_context_use_debug_allocator(&context, &debug);
+  if (ds_context_use_debug_allocator(&context, &debug) != DS_OK) {
+    return EXIT_FAILURE;
+  }
   ds_result_init(&source);
   ds_result_init(&view);
   ds_result_init(&destination);
@@ -92,9 +94,15 @@ int main(void) {
   }
   printf("Shared log records visited: %lu\n", (unsigned long)visited);
 
-  ds_arena_init(&arena, NULL, 0);
+  st = ds_arena_init(&arena, NULL, 0);
+  if (st != DS_OK) {
+    goto done;
+  }
   ds_context_init(&exhausted);
-  ds_context_use_arena(&exhausted, &arena);
+  st = ds_context_use_arena(&exhausted, &arena);
+  if (st != DS_OK) {
+    goto done;
+  }
   ds_result_config_init(&config, &exhausted);
   /* An empty borrowed Result needs no allocation, even with zero capacity. */
   st = ds_result_err_ptr(&empty, NULL, NULL, &config);

@@ -19,15 +19,15 @@ extern "C" {
  * extract-min. Nodes live in circular doubly linked sibling lists; extract-min
  * consolidates trees by degree, and decrease-key uses cascading cuts to bound
  * tree shape. Users embed ds_fibonacci_heap_node_t and recover the container
- * with CAST(). decrease_key requires the caller to have already lowered the
+ * with DS_CAST(). decrease_key requires the caller to have already lowered the
  * key before calling (the compare function must observe the new value).
  */
 
-typedef struct fibonacci_heap_node {
-  struct fibonacci_heap_node *parent;
-  struct fibonacci_heap_node *child;
-  struct fibonacci_heap_node *left;
-  struct fibonacci_heap_node *right;
+typedef struct ds_fibonacci_heap_node {
+  struct ds_fibonacci_heap_node *parent;
+  struct ds_fibonacci_heap_node *child;
+  struct ds_fibonacci_heap_node *left;
+  struct ds_fibonacci_heap_node *right;
   int degree;
   bool mark;
 } ds_fibonacci_heap_node_t;
@@ -43,7 +43,7 @@ typedef ds_status_t (*ds_fibonacci_heap_clone_fn)(ds_fibonacci_heap_node_t *,
 typedef void (*ds_fibonacci_heap_destroy_fn)(ds_fibonacci_heap_node_t *,
                                              void *);
 
-typedef struct fibonacci_heap {
+typedef struct ds_fibonacci_heap {
   ds_fibonacci_heap_node_t *min;
   ds_fibonacci_heap_node_t *nil;
   size_t size;
@@ -59,16 +59,10 @@ ds_fibonacci_heap_t *ds_fibonacci_heap_create(
     int (*compare)(ds_fibonacci_heap_node_t *, ds_fibonacci_heap_node_t *),
     ds_context_t *context);
 void ds_fibonacci_heap_node_init(ds_fibonacci_heap_node_t *node);
-void ds_fibonacci_heap_insert(ds_fibonacci_heap_t *heap,
-                              ds_fibonacci_heap_node_t *node);
 ds_fibonacci_heap_node_t *ds_fibonacci_heap_peek(ds_fibonacci_heap_t *heap);
 ds_fibonacci_heap_node_t *ds_fibonacci_heap_extract(ds_fibonacci_heap_t *heap);
 /* lower a node's key: caller must mutate the payload before calling */
-void ds_fibonacci_heap_decrease_key(ds_fibonacci_heap_t *heap,
-                                    ds_fibonacci_heap_node_t *node);
 /* merge other into heap; other is emptied (but not destroyed) */
-void ds_fibonacci_heap_merge(ds_fibonacci_heap_t *heap,
-                             ds_fibonacci_heap_t *other);
 size_t ds_fibonacci_heap_size(ds_fibonacci_heap_t *heap);
 bool ds_fibonacci_heap_is_empty(ds_fibonacci_heap_t *heap);
 void ds_fibonacci_heap_destroy(ds_fibonacci_heap_t *heap,
@@ -145,14 +139,14 @@ ds_status_t
 ds_fibonacci_heap_create_context(ds_fibonacci_heap_compare_fn compare,
                                  void *user, ds_context_t *context,
                                  ds_fibonacci_heap_t **out);
-ds_status_t ds_fibonacci_heap_insert_ex(ds_fibonacci_heap_t *heap,
-                                        ds_fibonacci_heap_node_t *node);
+ds_status_t ds_fibonacci_heap_insert(ds_fibonacci_heap_t *heap,
+                                     ds_fibonacci_heap_node_t *node);
 ds_status_t ds_fibonacci_heap_extract_ex(ds_fibonacci_heap_t *heap,
                                          ds_fibonacci_heap_node_t **out);
-ds_status_t ds_fibonacci_heap_decrease_key_ex(ds_fibonacci_heap_t *heap,
-                                              ds_fibonacci_heap_node_t *node);
-ds_status_t ds_fibonacci_heap_merge_ex(ds_fibonacci_heap_t *heap,
-                                       ds_fibonacci_heap_t *other);
+ds_status_t ds_fibonacci_heap_decrease_key(ds_fibonacci_heap_t *heap,
+                                           ds_fibonacci_heap_node_t *node);
+ds_status_t ds_fibonacci_heap_merge(ds_fibonacci_heap_t *heap,
+                                    ds_fibonacci_heap_t *other);
 ds_status_t ds_fibonacci_heap_walk_with(const ds_fibonacci_heap_t *heap,
                                         ds_fibonacci_heap_visit_fn visit,
                                         void *user);

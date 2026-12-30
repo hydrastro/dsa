@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/euler_tour_tree.h>
@@ -378,6 +379,7 @@ bool ds_ett_has_edge(const ds_ett_t *t, size_t u, size_t v) {
 }
 
 ds_status_t ds_ett_link(ds_ett_t *t, size_t u, size_t v) {
+  ds_status_t alloc_status;
   unsigned char *block;
   node_t *a, *b, *U, *V;
   ett_key_t k;
@@ -396,9 +398,10 @@ ds_status_t ds_ett_link(ds_ett_t *t, size_t u, size_t v) {
   if (!ds_size_mul(2, t->node_size, &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  block = (unsigned char *)ds_context_calloc(t->config.context, 1, bytes);
-  if (block == NULL) {
-    return DS_ERR_ALLOC;
+  block = (unsigned char *)ds_request_zeroed(
+      &alloc_status, t->config.context, 1, bytes);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   ett_make_key(&k, u, v);
   st = ds_map_put(&t->edge_map, &k, &block);

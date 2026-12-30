@@ -25,8 +25,8 @@ int main(void) {
 ```
 
 The layout check compares the ABI number, `CHAR_BIT`, the boolean
-representation, scalar and status sizes, alignment, context size and the
-offset of its reporter. The check returns an `int` so it can diagnose a
+representation, scalar and status sizes, alignment, context size, the
+offset of its reporter and the sizes of arenas, pools and iterators. The check returns an `int` so it can diagnose a
 boolean mismatch. An application and library must already agree on the
 target architecture, basic C calling convention and how to pass a pointer.
 The check samples representative layouts. It cannot certify every public
@@ -55,6 +55,22 @@ function can be binary compatible, but a consumer that calls it must link to
 a library providing it. A selected archive exposes only its selected
 implementations and their dependencies. Use [the module list](building.md#selecting-modules)
 when packaging a subset.
+
+## Public names and handles
+
+Use the installed headers to find the public API. DSA names use `ds_`,
+`DS_` or `DSA_` prefixes, apart from the standard boolean vocabulary
+provided for C89. Prefer the typedefs when declaring objects. A shared
+build uses [the symbol list](../tools/exports.txt) to limit exports.
+Static archives can also contain implementation symbols used between
+translation units, including generated Unicode data. Only the declarations
+in the public headers are supported.
+
+The rope, HAMT, radix trie, wavelet tree and Aho–Corasick automaton
+are opaque. Create and destroy them through their module functions.
+Use `ds_rope_depth` to inspect tree height and `ds_rope_free_string` to
+release materialized text while the rope is live. Intrusive node layouts
+remain visible so you can embed them in records.
 
 ## Bytes on disk
 

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/algorithms/weighted_matching.h>
 #include <dsa/core/checked.h>
@@ -982,6 +983,7 @@ ds_status_t ds_matching_min_weight_perfect_ex(
     size_t n, const size_t *u, const size_t *v, const double *w, size_t m,
     size_t *out_mate, double *out_weight, const ds_wmatch_options_t *options,
     ds_wmatch_mode_t *out_mode, ds_context_t *context) {
+  ds_status_t alloc_status;
   double *t;
   double total = 0.0;
   wm_sizes_t bytes;
@@ -998,9 +1000,9 @@ ds_status_t ds_matching_min_weight_perfect_ex(
   if (n % 2 != 0) {
     return DS_ERR_STATE;
   }
-  t = (double *)ds_context_alloc(context, bytes.edge_weights);
-  if (t == NULL) {
-    return DS_ERR_ALLOC;
+  t = (double *)ds_request_array(&alloc_status, context, bytes.edge_weights, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   /* Maximum cardinality is requested explicitly, so no positive offset
    * is needed. Negation preserves every finite binary64 weight exactly;
@@ -1027,9 +1029,10 @@ ds_status_t ds_matching_min_weight_perfect_ex(
   }
   /* weight of the matching in the original weights (the cheapest of
    * parallel edges between a matched pair), in one pass over the edges */
-  t = (double *)ds_context_alloc(context, bytes.vertex_weights);
-  if (t == NULL) {
-    return DS_ERR_ALLOC;
+  t = (double *)ds_request_array(
+      &alloc_status, context, bytes.vertex_weights, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (i = 0; i < n; i++) {
     t[i] = HUGE_VAL;

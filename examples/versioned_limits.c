@@ -71,8 +71,12 @@ int main(void) {
   ds_status_t st;
 
   ds_context_init(&context);
-  ds_arena_init(&arena, storage, sizeof storage);
-  ds_context_use_arena(&context, &arena);
+  if (ds_arena_init(&arena, storage, sizeof storage) != DS_OK) {
+    return EXIT_FAILURE;
+  }
+  if (ds_context_use_arena(&context, &arena) != DS_OK) {
+    return EXIT_FAILURE;
+  }
   ds_prbt_config_init(&config);
   config.context = &context;
   config.compare = compare_name;
@@ -84,7 +88,7 @@ int main(void) {
     st = revise(tree);
   }
   ds_prbt_destroy(tree);
-  ds_arena_destroy(&arena, NULL);
+  ds_arena_destroy(&arena);
   if (st != DS_OK) {
     fprintf(stderr, "Could not revise the fan limit (%s)\n",
             ds_status_name(st));

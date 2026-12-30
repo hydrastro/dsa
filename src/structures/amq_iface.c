@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/image.h"
 #include "core/image64.h"
@@ -207,6 +208,7 @@ static ds_status_t bl_save(const void *p, unsigned char *out, size_t cap,
 
 static ds_status_t bl_load(void *p, const unsigned char *in, size_t len,
                            ds_context_t *ctx) {
+  ds_status_t alloc_status;
   amq_bloom_t *b = (amq_bloom_t *)p;
   size_t m;
   unsigned long k;
@@ -218,10 +220,10 @@ static ds_status_t bl_load(void *p, const unsigned char *in, size_t len,
   if (k < 1 || k > AMQ_BLOOM_MAX_K || len - 12 != amq_nbytes(m)) {
     return DS_ERR_INVALID;
   }
-  b->bits = (unsigned long *)ds_context_calloc(ctx, m / AMQ_W + 1,
-                                               sizeof(unsigned long));
-  if (b->bits == NULL) {
-    return DS_ERR_ALLOC;
+  b->bits = (unsigned long *)ds_request_zeroed(
+      &alloc_status, ctx, m / AMQ_W + 1, sizeof(unsigned long));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   if (!amq_bits_in(in + 12, m, b->bits)) {
     ds_context_free(ctx, b->bits);
@@ -591,6 +593,7 @@ static ds_status_t xo_save(const void *p, unsigned char *out, size_t cap,
 
 static ds_status_t xo_load(void *p, const unsigned char *in, size_t len,
                            ds_context_t *ctx) {
+  ds_status_t alloc_status;
   amq_xor_t *x = (amq_xor_t *)p;
   size_t segment;
   size_t count;
@@ -619,10 +622,10 @@ static ds_status_t xo_load(void *p, const unsigned char *in, size_t len,
       len - XO_HEAD != amq_nbytes(nbits)) {
     return DS_ERR_INVALID;
   }
-  table = (unsigned long *)ds_context_calloc(ctx, nbits / AMQ_W + 2,
-                                             sizeof(unsigned long));
-  if (table == NULL) {
-    return DS_ERR_ALLOC;
+  table = (unsigned long *)ds_request_zeroed(
+      &alloc_status, ctx, nbits / AMQ_W + 2, sizeof(unsigned long));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   if (!amq_bits_in(in + XO_HEAD, nbits, table)) {
     ds_context_free(ctx, table);
@@ -709,6 +712,7 @@ const ds_amq_ops_t *ds_amq_builtin(unsigned id) {
 
 ds_status_t ds_amq_init(ds_amq_t *f, const ds_amq_ops_t *ops, size_t capacity,
                         unsigned fp_bits, ds_context_t *context) {
+  ds_status_t alloc_status;
   ds_status_t st;
   if (f == NULL) {
     return DS_ERR_NULL;
@@ -717,9 +721,9 @@ ds_status_t ds_amq_init(ds_amq_t *f, const ds_amq_ops_t *ops, size_t capacity,
     ops = ds_amq_bloom();
   }
   f->ops = NULL;
-  f->impl = ds_context_alloc(context, ops->instance_size);
-  if (f->impl == NULL) {
-    return DS_ERR_ALLOC;
+  f->impl = ds_request_array(&alloc_status, context, ops->instance_size, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   st = ops->init(f->impl, capacity, fp_bits, context);
   if (st != DS_OK) {
@@ -859,6 +863,7 @@ ds_status_t ds_amq_image_info(const void *in, size_t avail,
 ds_status_t ds_amq_load_with(ds_amq_t *f, const ds_amq_ops_t *ops,
                              const void *in, size_t len,
                              ds_context_t *context) {
+  ds_status_t alloc_status;
   ds_amq_image_t info;
   ds_status_t st;
   if (f == NULL || in == NULL) {
@@ -887,9 +892,9 @@ ds_status_t ds_amq_load_with(ds_amq_t *f, const ds_amq_ops_t *ops,
   if (ops->load == NULL) {
     return DS_ERR_UNSUPPORTED;
   }
-  f->impl = ds_context_alloc(context, ops->instance_size);
-  if (f->impl == NULL) {
-    return DS_ERR_ALLOC;
+  f->impl = ds_request_array(&alloc_status, context, ops->instance_size, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   st = ops->load(f->impl, (const unsigned char *)in + info.payload_offset,
                  info.payload_length, context);

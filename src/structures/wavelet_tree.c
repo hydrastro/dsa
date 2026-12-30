@@ -1,5 +1,22 @@
+#include "core/requests.h"
+#include <dsa/structures/bitvector.h>
 #include <dsa/core/platform.h>
 #include <dsa/structures/wavelet_tree.h>
+
+typedef struct ds_wavelet_node {
+  ds_bitvector_t *bv;
+  struct ds_wavelet_node *left;
+  struct ds_wavelet_node *right;
+  size_t lo; /* inclusive low symbol of this node's alphabet range */
+  size_t hi; /* inclusive high symbol of this node's alphabet range */
+} ds_wavelet_node_t;
+
+struct ds_wavelet_tree {
+  ds_wavelet_node_t *root;
+  size_t length;         /* sequence length */
+  size_t sigma;          /* alphabet size (symbols are in [0, sigma)) */
+  ds_context_t *context; /* borrowed allocation owner */
+};
 
 static void wavelet_destroy_node(ds_wavelet_tree_t *wt,
                                  ds_wavelet_node_t *node);
@@ -10,14 +27,16 @@ static void wavelet_destroy_node(ds_wavelet_tree_t *wt,
 static ds_status_t wavelet_build(ds_wavelet_tree_t *wt, const size_t *seq,
                                  size_t *dest, size_t *spare, size_t length,
                                  size_t lo, size_t hi, ds_wavelet_node_t **out) {
+  ds_status_t alloc_status;
   ds_wavelet_node_t *node;
   size_t mid = lo + (hi - lo) / 2;
   size_t left_hi = lo, right_lo = hi;
   size_t left = 0, right, i;
   ds_status_t st;
-  node = (ds_wavelet_node_t *)ds_context_alloc(wt->context, sizeof(*node));
-  if (node == NULL) {
-    return DS_ERR_ALLOC;
+  node = (ds_wavelet_node_t *)ds_request_array(
+      &alloc_status, wt->context, sizeof(*node), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   node->lo = lo;
   node->hi = hi;
@@ -40,13 +59,17 @@ static ds_status_t wavelet_build(ds_wavelet_tree_t *wt, const size_t *seq,
         left_hi = seq[i];
       }
     } else {
-      ds_bitvector_set(node->bv, i, true);
+      st = ds_bitvector_set(node->bv, i, true);
+      if (st != DS_OK) {
+        wavelet_destroy_node(wt, node);
+        return st;
+      }
       if (seq[i] < right_lo) {
         right_lo = seq[i];
       }
     }
   }
-  st = ds_bitvector_build_ex(node->bv);
+  st = ds_bitvector_build(node->bv);
   if (st == DS_OK) {
     /* Finish the stable partition before reusing the input as scratch. */
     right = left;
@@ -84,6 +107,7 @@ ds_status_t ds_wavelet_tree_create_context(const size_t *sequence,
                                            size_t length, size_t sigma,
                                            ds_context_t *context,
                                            ds_wavelet_tree_t **out) {
+  ds_status_t alloc_status;
   ds_wavelet_tree_t *wt;
   size_t lo = sigma, hi = 0, i;
   size_t *dest = NULL, *spare = NULL;
@@ -112,9 +136,13 @@ ds_status_t ds_wavelet_tree_create_context(const size_t *sequence,
       hi = sequence[i];
     }
   }
-  wt = (ds_wavelet_tree_t *)ds_context_alloc(context, sizeof(*wt));
-  if (wt == NULL) {
-    return DS_ERR_ALLOC;
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  wt = (ds_wavelet_tree_t *)ds_request_array(
+      &alloc_status, context, sizeof(*wt), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   wt->context = context != NULL ? context : ds_default_context();
   wt->root = NULL;

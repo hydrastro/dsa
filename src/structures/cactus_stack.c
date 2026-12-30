@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/cactus_stack.h>
 #include <string.h>
@@ -38,6 +39,7 @@ void ds_cactus_stack_destroy(ds_cactus_stack_t *cs) {
 }
 
 static ds_status_t cs_node(ds_cactus_stack_t *cs, size_t *out) {
+  ds_status_t alloc_status;
   size_t cap;
   void *p;
   if (cs->free_list != CS_EMPTY) {
@@ -51,28 +53,31 @@ static ds_status_t cs_node(ds_cactus_stack_t *cs, size_t *out) {
         cap > ((size_t)-1) / sizeof(size_t)) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_resize_array(
-        cs->context, cs->data, cs->capacity, cap, cs->elem_size);
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, cs->context, cs->data, cs->capacity, cap, cs->elem_size);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     cs->data = (unsigned char *)p;
-    p = ds_context_resize_array(
-        cs->context, cs->parent, cs->capacity, cap, sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, cs->context, cs->parent, cs->capacity, cap,
+        sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     cs->parent = (size_t *)p;
-    p = ds_context_resize_array(
-        cs->context, cs->refs, cs->capacity, cap, sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, cs->context, cs->refs, cs->capacity, cap,
+        sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     cs->refs = (size_t *)p;
-    p = ds_context_resize_array(
-        cs->context, cs->depth, cs->capacity, cap, sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, cs->context, cs->depth, cs->capacity, cap,
+        sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     cs->depth = (size_t *)p;
     cs->capacity = cap;

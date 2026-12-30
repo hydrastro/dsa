@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/algorithms/cartesian_tree.h>
 #include <string.h>
 
@@ -9,6 +10,7 @@ ds_status_t ds_cartesian_tree_build(const void *base, size_t n,
                                     void *user, size_t *parent, size_t *left,
                                     size_t *right, size_t *out_root,
                                     ds_context_t *context) {
+  ds_status_t alloc_status;
   const unsigned char *a = (const unsigned char *)base;
   size_t *stack;
   size_t top = 0;
@@ -28,9 +30,9 @@ ds_status_t ds_cartesian_tree_build(const void *base, size_t n,
   if (n > ((size_t)-1) / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  stack = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
-  if (stack == NULL) {
-    return DS_ERR_ALLOC;
+  stack = (size_t *)ds_request_array(&alloc_status, context, n, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (i = 0; i < n; i++) {
     left[i] = right[i] = CT_NONE;

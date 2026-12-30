@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/algorithms/flow.h>
 #include <dsa/core/checked.h>
@@ -11,6 +12,7 @@
 
 ds_status_t ds_flow_network_init(ds_flow_network_t *net, size_t vertex_count,
                                  ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t i;
   if (net == NULL) {
     return DS_ERR_NULL;
@@ -22,10 +24,11 @@ ds_status_t ds_flow_network_init(ds_flow_network_t *net, size_t vertex_count,
   if (vertex_count > ((size_t)-1) / 4 / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  net->head = (size_t *)ds_context_alloc_array(
-      context, vertex_count == 0 ? 1 : vertex_count, sizeof(size_t));
-  if (net->head == NULL) {
-    return DS_ERR_ALLOC;
+  net->head = (size_t *)ds_request_array(
+      &alloc_status, context, vertex_count == 0 ? 1 : vertex_count,
+      sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (i = 0; i < vertex_count; i++) {
     net->head[i] = FL_NONE;
@@ -47,6 +50,7 @@ void ds_flow_network_destroy(ds_flow_network_t *net) {
 }
 
 static ds_status_t fl_grow(ds_flow_network_t *net) {
+  ds_status_t alloc_status;
   size_t c = net->arc_capacity == 0 ? 16 : net->arc_capacity * 2;
   size_t *nx;
   size_t *to;
@@ -58,34 +62,35 @@ static ds_status_t fl_grow(ds_flow_network_t *net) {
       c > (size_t)-1 / sizeof(double)) {
     return DS_ERR_OVERFLOW;
   }
-  nx = (size_t *)ds_context_resize_array(
-      ctx, net->next, net->arc_capacity, c, sizeof(size_t));
-  if (nx == NULL) {
-    return DS_ERR_ALLOC;
+  nx = (size_t *)ds_request_resize(
+      &alloc_status, ctx, net->next, net->arc_capacity, c, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   net->next = nx;
-  to = (size_t *)ds_context_resize_array(
-      ctx, net->to, net->arc_capacity, c, sizeof(size_t));
-  if (to == NULL) {
-    return DS_ERR_ALLOC;
+  to = (size_t *)ds_request_resize(
+      &alloc_status, ctx, net->to, net->arc_capacity, c, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   net->to = to;
-  cap = (double *)ds_context_resize_array(
-      ctx, net->cap, net->arc_capacity, c, sizeof(double));
-  if (cap == NULL) {
-    return DS_ERR_ALLOC;
+  cap = (double *)ds_request_resize(
+      &alloc_status, ctx, net->cap, net->arc_capacity, c, sizeof(double));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   net->cap = cap;
-  cost = (double *)ds_context_resize_array(
-      ctx, net->cost, net->arc_capacity, c, sizeof(double));
-  if (cost == NULL) {
-    return DS_ERR_ALLOC;
+  cost = (double *)ds_request_resize(
+      &alloc_status, ctx, net->cost, net->arc_capacity, c, sizeof(double));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   net->cost = cost;
-  orig = (double *)ds_context_resize_array(
-      ctx, net->original, (net->arc_capacity / 2), (c / 2), sizeof(double));
-  if (orig == NULL) {
-    return DS_ERR_ALLOC;
+  orig = (double *)ds_request_resize(
+      &alloc_status, ctx, net->original, (net->arc_capacity / 2), (c / 2),
+      sizeof(double));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   net->original = orig;
   net->arc_capacity = c;
@@ -718,6 +723,7 @@ ds_status_t ds_flow_max_flow(ds_flow_network_t *net, size_t source,
 
 ds_status_t ds_flow_min_cut(const ds_flow_network_t *net, size_t source,
                             unsigned char *out_side, ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t *queue;
   size_t qh = 0;
   size_t qt = 0;
@@ -729,11 +735,10 @@ ds_status_t ds_flow_min_cut(const ds_flow_network_t *net, size_t source,
   if (source >= net->vertex_count) {
     return DS_ERR_RANGE;
   }
-  queue =
-      (size_t *)ds_context_alloc_array(
-          context, net->vertex_count, sizeof(size_t));
-  if (queue == NULL) {
-    return DS_ERR_ALLOC;
+  queue = (size_t *)ds_request_array(
+      &alloc_status, context, net->vertex_count, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   memset(out_side, 0, net->vertex_count);
   out_side[source] = 1;

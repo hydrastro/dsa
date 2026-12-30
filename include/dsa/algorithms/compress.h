@@ -125,15 +125,11 @@ ds_status_t ds_lzw_decompress(const unsigned char *in, size_t n,
 
 /* ---- move-to-front and BSTW ----------------------------------------- */
 
-/* out may equal in. The void forms leave output unchanged on error. */
-ds_status_t ds_move_to_front_encode_ex(const unsigned char *in, size_t n,
-                                       unsigned char *out);
-ds_status_t ds_move_to_front_decode_ex(const unsigned char *in, size_t n,
-                                       unsigned char *out);
-void ds_move_to_front_encode(const unsigned char *in, size_t n,
-                             unsigned char *out);
-void ds_move_to_front_decode(const unsigned char *in, size_t n,
-                             unsigned char *out);
+/* out may equal in. Errors leave output unchanged on error. */
+ds_status_t ds_move_to_front_encode(const unsigned char *in, size_t n,
+                                    unsigned char *out);
+ds_status_t ds_move_to_front_decode(const unsigned char *in, size_t n,
+                                    unsigned char *out);
 size_t ds_bstw_compress_bound(size_t n);
 ds_status_t ds_bstw_compress(const unsigned char *in, size_t n,
                              unsigned char *out, size_t capacity,

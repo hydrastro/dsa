@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/platform.h>
 #include <dsa/core/stage.h>
@@ -90,17 +91,18 @@ static bool eh_find(const ds_extendible_hash_t *map, const void *key,
 }
 
 static ds_status_t eh_double(ds_extendible_hash_t *map) {
+  ds_status_t alloc_status;
   size_t n = eh_dir_size(map);
   eh_bucket_t **dir;
   if (map->global_depth >= EH_MAX_DEPTH ||
       n > ((size_t)-1) / 2 / sizeof(eh_bucket_t *)) {
     return DS_ERR_OVERFLOW;
   }
-  dir = (eh_bucket_t **)ds_context_resize(
-      map->config.context, map->directory, n * sizeof(*dir),
-      2 * n * sizeof(*dir));
-  if (dir == NULL) {
-    return DS_ERR_ALLOC;
+  dir = (eh_bucket_t **)ds_request_resize(
+      &alloc_status, map->config.context, map->directory, n * sizeof(*dir),
+      2 * n * sizeof(*dir), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   memcpy(dir + n, dir, n * sizeof(eh_bucket_t *));
   map->directory = dir;
@@ -238,6 +240,7 @@ void ds_extendible_hash_config_init(ds_extendible_hash_config_t *config) {
 ds_status_t
 ds_extendible_hash_init(ds_extendible_hash_t *map,
                         const ds_extendible_hash_config_t *config) {
+  ds_status_t alloc_status;
   if (map == NULL || config == NULL || config->hash == NULL ||
       config->equal == NULL) {
     return DS_ERR_NULL;
@@ -259,10 +262,10 @@ ds_extendible_hash_init(ds_extendible_hash_t *map,
   map->full_depth = 1;
   map->size = 0;
   map->bucket_count = 1;
-  map->directory =
-      (eh_bucket_t **)ds_context_alloc(config->context, sizeof(eh_bucket_t *));
-  if (map->directory == NULL) {
-    return DS_ERR_ALLOC;
+  map->directory = (eh_bucket_t **)ds_request_array(
+      &alloc_status, config->context, sizeof(eh_bucket_t *), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   map->directory[0] = eh_bucket_new(map, 0);
   if (map->directory[0] == NULL) {

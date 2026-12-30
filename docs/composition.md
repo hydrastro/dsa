@@ -93,6 +93,12 @@ current positions. Advance only the outer cursor. Destroy it before its
 inputs, even after an error. Do not copy a live cursor. `ds_iter_init` also
 accepts a cleanup callback for custom sources. It runs once at destruction.
 
+Built-in chains, maps and filters keep the return path in the cursors
+the caller already supplied. A pull uses constant call stack and allocates
+nothing, even when the number of stages depends on the input. Each visited
+stage still takes work, and a filter can pull multiple items. Budget any
+stack needed by application callbacks and custom sources separately.
+
 A view expires when its cursor moves or is destroyed. Copy any bytes you
 need longer. The only write channel is `item.writable` on an explicitly
 mutable source. Keep structural links, keys, sizes and allocation addresses

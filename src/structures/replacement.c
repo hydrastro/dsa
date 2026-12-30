@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/callback.h"
 #include <dsa/structures/replacement.h>
@@ -264,6 +265,7 @@ const ds_replacement_ops_t *ds_replacement_sieve(void) { return &rp_sieve; }
 ds_status_t ds_replacement_init(ds_replacement_t *r,
                                 const ds_replacement_ops_t *ops, size_t frames,
                                 ds_context_t *context) {
+  ds_status_t alloc_status;
   ds_status_t st;
   if (r == NULL) {
     return DS_ERR_NULL;
@@ -278,10 +280,11 @@ ds_status_t ds_replacement_init(ds_replacement_t *r,
       ops->victim == NULL || ops->evict == NULL) {
     return DS_ERR_INVALID;
   }
-  r->impl = ds_context_alloc(
-      context, ops->instance_size != 0 ? ops->instance_size : 1);
-  if (r->impl == NULL) {
-    return DS_ERR_ALLOC;
+  r->impl = ds_request_array(
+      &alloc_status, context, ops->instance_size != 0 ? ops->instance_size : 1,
+      1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   st = ds_callback_status(ops->init(r->impl, frames, context));
   if (st != DS_OK) {

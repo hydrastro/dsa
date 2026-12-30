@@ -467,11 +467,35 @@ static ds_status_t dm_build(ds_dmsf_t *g) {
   return st;
 }
 
+static ds_status_t dm_allocate(ds_dmsf_t *g, size_t n, size_t m,
+                               ds_context_t *context) {
+  size_t k;
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  g->n = n;
+  g->m = m;
+  g->context = context != NULL ? context : ds_default_context();
+  g->levels = 1; /* floor(log2 n) + 1 */
+  for (k = n; k > 1; k >>= 1) {
+    g->levels++;
+  }
+  g->forest =
+      (ds_ett_t *)ds_context_alloc_array(context, g->levels, sizeof(ds_ett_t));
+  g->forest_ready = (unsigned char *)ds_context_calloc(context, g->levels, 1);
+  g->edge = (ds_dmsf_edge_t *)ds_context_alloc_array_extra(
+      context, m, 1, sizeof(ds_dmsf_edge_t));
+  if (g->forest == NULL || g->forest_ready == NULL || g->edge == NULL) {
+    ds_dmsf_destroy(g);
+    return DS_ERR_ALLOC;
+  }
+  return DS_OK;
+}
+
 ds_status_t ds_dmsf_init(ds_dmsf_t *g, size_t n, const size_t *u,
                          const size_t *v, const double *w, size_t m,
                          ds_context_t *context) {
   size_t i;
-  size_t k;
   ds_status_t st;
   if (g == NULL || (m > 0 && (u == NULL || v == NULL || w == NULL))) {
     return DS_ERR_NULL;
@@ -492,21 +516,9 @@ ds_status_t ds_dmsf_init(ds_dmsf_t *g, size_t n, const size_t *u,
       n > (size_t)-1 / sizeof(dm_info_t) / 2) {
     return DS_ERR_OVERFLOW;
   }
-  g->n = n;
-  g->m = m;
-  g->context = context != NULL ? context : ds_default_context();
-  g->levels = 1; /* floor(log2 n) + 1 */
-  for (k = n; k > 1; k >>= 1) {
-    g->levels++;
-  }
-  g->forest =
-      (ds_ett_t *)ds_context_alloc_array(context, g->levels, sizeof(ds_ett_t));
-  g->forest_ready = (unsigned char *)ds_context_calloc(context, g->levels, 1);
-  g->edge = (ds_dmsf_edge_t *)ds_context_alloc_array_extra(
-      context, m, 1, sizeof(ds_dmsf_edge_t));
-  if (g->forest == NULL || g->forest_ready == NULL || g->edge == NULL) {
-    ds_dmsf_destroy(g);
-    return DS_ERR_ALLOC;
+  st = dm_allocate(g, n, m, context);
+  if (st != DS_OK) {
+    return st;
   }
   for (i = 0; i < m; i++) {
     DS_RESET_OBJECT(ds_dmsf_edge_t, g->edge[i]);
@@ -731,17 +743,91 @@ double ds_dmsf_weight(const ds_dmsf_t *g) {
 
 bool ds_dmsf_broken(const ds_dmsf_t *g) { return g != NULL && g->broken; }
 
-ds_status_t ds_dmsf_rebuild(ds_dmsf_t *g) {
+ds_status_t ds_dmsf_connected_checked(const ds_dmsf_t *g, size_t u, size_t v,
+                                      bool *out) {
+  if (g == NULL || out == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (g->n == 0 || g->broken) {
+    return DS_ERR_STATE;
+  }
+  if (u >= g->n || v >= g->n) {
+    return DS_ERR_RANGE;
+  }
+  *out = ds_dmsf_connected(g, u, v);
+  return DS_OK;
+}
+
+static ds_status_t dm_stage(ds_dmsf_t *g, const size_t *ids, size_t count,
+                            size_t *replacements, size_t *failed) {
+  ds_dmsf_t stage;
   ds_status_t st;
+  size_t i;
+  size_t *pending = NULL;
+  DS_RESET_OBJECT(ds_dmsf_t, stage);
+  st = dm_allocate(&stage, g->n, g->m, g->context);
+  if (st != DS_OK) {
+    return st;
+  }
+  memcpy(stage.edge, g->edge, g->m * sizeof(*g->edge));
+  stage.edges = g->edges;
+  stage.promotions = g->promotions;
+  stage.replacements = g->replacements;
+  if (replacements != NULL) {
+    pending = (size_t *)ds_context_alloc_array(g->context, count, sizeof(*ids));
+    if (pending == NULL) {
+      ds_dmsf_destroy(&stage);
+      return DS_ERR_ALLOC;
+    }
+  }
+  st = dm_build(&stage);
+  for (i = 0; st == DS_OK && i < count; ++i) {
+    st = ds_dmsf_delete(&stage, ids[i], pending != NULL ? &pending[i] : NULL);
+    if (st != DS_OK && failed != NULL) {
+      *failed = i;
+    }
+  }
+  if (st == DS_OK) {
+    ds_dmsf_destroy(g);
+    *g = stage;
+    if (pending != NULL) {
+      memcpy(replacements, pending, count * sizeof(*pending));
+    }
+  } else {
+    ds_dmsf_destroy(&stage);
+  }
+  ds_context_free(g->context, pending);
+  return st;
+}
+
+ds_status_t ds_dmsf_apply_atomic(ds_dmsf_t *g, const size_t *ids, size_t count,
+                                 size_t *replacements, size_t *failed_index) {
+  if (failed_index != NULL) {
+    *failed_index = count;
+  }
+  if (g == NULL || (count != 0 && ids == NULL)) {
+    return DS_ERR_NULL;
+  }
+  if (g->n == 0 || g->broken) {
+    return DS_ERR_STATE;
+  }
+  if (count > (size_t)-1 / sizeof(*ids)) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (count == 0) {
+    return DS_OK;
+  }
+  return dm_stage(g, ids, count, replacements, failed_index);
+}
+
+ds_status_t ds_dmsf_rebuild(ds_dmsf_t *g) {
   if (g == NULL) {
     return DS_ERR_NULL;
   }
-  g->broken = true;
-  st = dm_build(g);
-  if (st == DS_OK) {
-    g->broken = false;
+  if (g->n == 0) {
+    return DS_ERR_STATE;
   }
-  return st;
+  return dm_stage(g, NULL, 0, NULL, NULL);
 }
 
 /* ---- invariants ---- */

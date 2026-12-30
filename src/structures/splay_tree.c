@@ -54,6 +54,9 @@ ds_status_t ds_splay_tree_create_context(ds_splay_tree_compare_fn compare,
     return DS_ERR_NULL;
   }
 
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = splay_tree_create_internal(
       NULL, context != NULL ? context : ds_default_context(), compare, user);
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
@@ -124,7 +127,8 @@ static void splay_tree_splay(ds_splay_tree_t *tree,
   }
 }
 
-void ds_splay_tree_insert(ds_splay_tree_t *tree, ds_splay_tree_node_t *node) {
+static void splay_tree_insert_unchecked(ds_splay_tree_t *tree,
+                                        ds_splay_tree_node_t *node) {
   ds_splay_tree_node_t *current;
   ds_splay_tree_node_t *parent;
   int cmp;
@@ -392,7 +396,7 @@ static bool splay_tree_clone_all(
       if (copy == NULL) {
         return false;
       }
-      ds_splay_tree_insert(new_tree, copy);
+      splay_tree_insert_unchecked(new_tree, copy);
       if (x->right != tree->nil) {
         x = x->right;
         from = SPLAY_FROM_ABOVE;
@@ -407,24 +411,7 @@ static bool splay_tree_clone_all(
   }
 }
 
-ds_splay_tree_t *ds_splay_tree_clone(
-    ds_splay_tree_t *tree,
-    ds_splay_tree_node_t *(*clone_node)(ds_splay_tree_node_t *)) {
-  ds_splay_tree_t *new_tree;
-  if (tree == NULL || clone_node == NULL) {
-    return NULL;
-  }
-  new_tree = splay_tree_create_internal(
-      tree->compare, tree->context, tree->compare_with, tree->compare_user);
-  if (new_tree != NULL &&
-      !splay_tree_clone_all(tree, new_tree, tree->root, clone_node)) {
-    ds_splay_tree_destroy(new_tree, NULL); /* the clones are not released */
-    new_tree = NULL;
-  }
-  return new_tree;
-}
-
-ds_status_t ds_splay_tree_clone_ex(
+ds_status_t ds_splay_tree_clone(
     const ds_splay_tree_t *tree,
     ds_splay_tree_node_t *(*clone_node)(ds_splay_tree_node_t *),
     void (*destroy_clone)(ds_splay_tree_node_t *), ds_splay_tree_t **out) {
@@ -483,8 +470,8 @@ ds_status_t ds_splay_tree_walk_with(const ds_splay_tree_t *container,
   return DS_OK;
 }
 
-ds_status_t ds_splay_tree_insert_ex(ds_splay_tree_t *container,
-                                    ds_splay_tree_node_t *node) {
+ds_status_t ds_splay_tree_insert(ds_splay_tree_t *container,
+                                 ds_splay_tree_node_t *node) {
   size_t size;
   if (container == NULL || node == NULL) {
     return DS_ERR_NULL;
@@ -496,7 +483,7 @@ ds_status_t ds_splay_tree_insert_ex(ds_splay_tree_t *container,
     return DS_ERR_OVERFLOW;
   }
   size = container->size;
-  ds_splay_tree_insert(container, node);
+  splay_tree_insert_unchecked(container, node);
   return container->size == size ? DS_EXISTS : DS_OK;
 }
 
@@ -550,7 +537,7 @@ static ds_status_t splay_tree_clone_visit(ds_splay_tree_node_t *source,
   if (st != DS_OK || node == NULL) {
     return st < 0 ? st : DS_ERR_CALLBACK;
   }
-  st = ds_splay_tree_insert_ex(policy->copy, node);
+  st = ds_splay_tree_insert(policy->copy, node);
   if (st != DS_OK) {
     policy->destroy(node, policy->user);
     return st < 0 ? st : DS_ERR_CALLBACK;

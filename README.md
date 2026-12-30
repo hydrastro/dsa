@@ -131,8 +131,22 @@ into your executable.
 
 ## Handling errors
 
-Start with the return value. Many operations return `ds_status_t`, which
-separates a completed operation from an expected condition or a failure:
+Suppose you add a pattern to an Aho–Corasick automaton. If the pattern
+is already there, you still want its ID. If the allocator ran out of
+space, you want to know that the original automaton is still useful.
+The return value tells you which happened.
+
+```c
+int id;
+ds_status_t st = ds_aho_corasick_add(ac, "red", 3, &id);
+if (st == DS_OK || st == DS_EXISTS) {
+  printf("Pattern ID %d\n", id);
+} else {
+  fprintf(stderr, "Could not add pattern (%s)\n", ds_status_name(st));
+}
+```
+
+Other operations use the same small set of statuses.
 
 | Status | Meaning |
 |---|---|
@@ -140,13 +154,13 @@ separates a completed operation from an expected condition or a failure:
 | `DS_NOT_FOUND`, `DS_EMPTY`, `DS_EXISTS`, `DS_STOP` | A condition to handle according to the operation's contract |
 | Negative `DS_ERR_*` values | A failure, such as allocation failure, invalid input or an I/O error |
 
-`DS_FAILED(status)` checks for a negative value. `DS_IS_OK(status)` checks for
-exactly `DS_OK`. Take care with `DS_SUCCEEDED(status)`: it accepts every
-nonnegative condition, including `DS_NOT_FOUND`. It does **not** tell you that
-an output value is available. The module's header specifies when outputs are
-valid and what happens to the container if an operation fails.
+`DS_FAILED(status)` checks for negative values. `DS_IS_OK(status)` checks
+for exactly `DS_OK`. Use the module's contract to decide when you can
+read the output. For example, `DS_SUCCEEDED(DS_NOT_FOUND)` is true even
+though the lookup found no value.
 
-For operations that need more information, the library has three related tools:
+When the caller needs more detail, it can also use errors, diagnostics
+and Results.
 
 - **Errors** identify a failure with a stable ID and can include a category,
   native error code and source location. Owned snapshots keep that information
@@ -198,6 +212,12 @@ Set the unused callbacks to `NULL` and describe its capabilities with
 new block. With an arena, reserve early because each old block occupies
 space until the arena is reset.
 
+For your own allocations, `ds_context_try_alloc`, `ds_context_try_calloc`
+and `ds_context_try_resize` distinguish a missing allocator, a size that
+overflows and a request the allocator refused. They work with last-error
+recording disabled. The [allocator example](examples/allocators.c) shows
+how to use caller-owned memory.
+
 Maps, ordered maps, priority queues, rank/select structures and storage backends
 have interfaces that let you substitute implementations. Their
 [component contracts](docs/contracts.md) explain the costs, allocation behavior
@@ -205,12 +225,15 @@ and cursor guarantees that come with each choice.
 
 To process a sequence without building an intermediate container, use
 [iterators](docs/composition.md). The [temperature example](examples/stream_totals.c)
-filters missing readings and computes a mean in one pass. For a fixed
+filters missing readings and computes a mean in one pass. Built-in map,
+filter and chain adapters use constant call-stack space at any depth. For a fixed
 memory budget, the [packet example](examples/scan_workspace.c) asks for
 the scratch size before it computes offsets.
 
 Use [atomic batches](examples/route_update.c) when several graph edits
-must succeed together. For [priority queues](examples/meld_queues.c),
+must succeed together. The [network example](examples/network_maintenance.c)
+replaces two cables and computes the new minimum cost in one transaction.
+For [priority queues](examples/meld_queues.c),
 you can require a native meld to preserve handles or an atomic transfer
 that can also copy across backends.
 

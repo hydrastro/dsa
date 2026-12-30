@@ -159,6 +159,9 @@ ds_status_t ds_bplus_tree_create_context(int order, bool bstar,
       (size_t)order > (size_t)-1 / sizeof(ds_bplus_tree_internal_node_t *) - 2) {
     return DS_ERR_OVERFLOW;
   }
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = bplus_tree_create_internal(
       order, bstar, NULL, context != NULL ? context : ds_default_context(),
       compare, user);
@@ -614,8 +617,8 @@ static ds_status_t bplus_prepare(ds_bplus_tree_t *tree,
   return DS_OK;
 }
 
-ds_status_t ds_bplus_tree_insert_ex(ds_bplus_tree_t *tree,
-                                    ds_bplus_tree_node_t *data) {
+ds_status_t ds_bplus_tree_insert(ds_bplus_tree_t *tree,
+                                 ds_bplus_tree_node_t *data) {
   ds_bplus_tree_internal_node_t *leaf;
   int i;
   int pos;
@@ -673,10 +676,6 @@ ds_status_t ds_bplus_tree_insert_ex(ds_bplus_tree_t *tree,
   }
   bplus_plan_free(tree, &plan);
   return DS_OK;
-}
-
-bool ds_bplus_tree_insert(ds_bplus_tree_t *tree, ds_bplus_tree_node_t *data) {
-  return ds_bplus_tree_insert_ex(tree, data) == DS_OK;
 }
 
 void ds_bplus_tree_walk_forward(ds_bplus_tree_t *tree,
@@ -769,7 +768,7 @@ static ds_status_t bplus_clone_records(
       if (copy == NULL) {
         return DS_ERR_CALLBACK;
       }
-      st = ds_bplus_tree_insert_ex(new_tree, copy);
+      st = ds_bplus_tree_insert(new_tree, copy);
       if (st != DS_OK) {
         if (destroy_clone != NULL) {
           destroy_clone(copy);
@@ -781,25 +780,7 @@ static ds_status_t bplus_clone_records(
   return DS_OK;
 }
 
-ds_bplus_tree_t *ds_bplus_tree_clone(
-    ds_bplus_tree_t *tree,
-    ds_bplus_tree_node_t *(*clone_node)(ds_bplus_tree_node_t *)) {
-  ds_bplus_tree_t *new_tree;
-  if (tree == NULL || clone_node == NULL) {
-    return NULL;
-  }
-  new_tree = bplus_tree_create_internal(
-      tree->order, tree->bstar, tree->compare, tree->context,
-      tree->compare_with, tree->compare_user);
-  if (new_tree != NULL &&
-      bplus_clone_records(tree, new_tree, clone_node, NULL) != DS_OK) {
-    ds_bplus_tree_destroy(new_tree, NULL); /* the clones are not released */
-    new_tree = NULL;
-  }
-  return new_tree;
-}
-
-ds_status_t ds_bplus_tree_clone_ex(
+ds_status_t ds_bplus_tree_clone(
     const ds_bplus_tree_t *tree,
     ds_bplus_tree_node_t *(*clone_node)(ds_bplus_tree_node_t *),
     void (*destroy_clone)(ds_bplus_tree_node_t *), ds_bplus_tree_t **out) {
@@ -1002,8 +983,9 @@ static void bplus_purge_separator(ds_bplus_tree_t *tree,
   }
 }
 
-bool ds_bplus_tree_remove(ds_bplus_tree_t *tree, ds_bplus_tree_node_t *key,
-                          ds_bplus_tree_node_t **out_data) {
+static bool bplus_tree_remove_unchecked(ds_bplus_tree_t *tree,
+                                        ds_bplus_tree_node_t *key,
+                                        ds_bplus_tree_node_t **out_data) {
   ds_bplus_tree_internal_node_t *leaf;
   int pos;
   int i;
@@ -1077,9 +1059,9 @@ ds_status_t ds_bplus_tree_find_ex(ds_bplus_tree_t *container,
   return DS_OK;
 }
 
-ds_status_t ds_bplus_tree_remove_ex(ds_bplus_tree_t *container,
-                                    ds_bplus_tree_node_t *key,
-                                    ds_bplus_tree_node_t **out) {
+ds_status_t ds_bplus_tree_remove(ds_bplus_tree_t *container,
+                                 ds_bplus_tree_node_t *key,
+                                 ds_bplus_tree_node_t **out) {
   ds_bplus_tree_node_t *node;
   if (container == NULL || key == NULL || out == NULL) {
     return DS_ERR_NULL;
@@ -1087,7 +1069,7 @@ ds_status_t ds_bplus_tree_remove_ex(ds_bplus_tree_t *container,
   if (key == container->nil) {
     return DS_ERR_INVALID;
   }
-  if (!ds_bplus_tree_remove(container, key, &node)) {
+  if (!bplus_tree_remove_unchecked(container, key, &node)) {
     return DS_NOT_FOUND;
   }
   *out = node;
@@ -1108,7 +1090,7 @@ static ds_status_t bplus_tree_clone_visit(ds_bplus_tree_node_t *source,
   if (st != DS_OK || node == NULL) {
     return st < 0 ? st : DS_ERR_CALLBACK;
   }
-  st = ds_bplus_tree_insert_ex(policy->copy, node);
+  st = ds_bplus_tree_insert(policy->copy, node);
   if (st != DS_OK) {
     policy->destroy(node, policy->user);
     return st < 0 ? st : DS_ERR_CALLBACK;

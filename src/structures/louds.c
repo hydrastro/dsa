@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/child_index.h"
 #include <dsa/core/checked.h>
@@ -12,14 +13,15 @@
 static ds_status_t ld_build(ds_louds_t *t, const size_t *degree,
                             const size_t *order, size_t n, size_t bits,
                             const ds_rs_ops_t *ops, ds_context_t *ctx) {
+  ds_status_t alloc_status;
   size_t pos = 2;
   size_t v;
   unsigned long *w;
   ds_status_t st;
-  w = (unsigned long *)ds_context_calloc(ctx, bits / LD_W + 1,
-                                         sizeof(unsigned long));
-  if (w == NULL) {
-    return DS_ERR_ALLOC;
+  w = (unsigned long *)ds_request_zeroed(
+      &alloc_status, ctx, bits / LD_W + 1, sizeof(unsigned long));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   w[0] = 1UL; /* the virtual root's "10" */
   for (v = 0; v < n; v++) {

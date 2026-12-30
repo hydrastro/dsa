@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/set_words.h"
 #include <dsa/structures/automaton.h>
@@ -41,6 +42,7 @@ void ds_dfa_destroy(ds_dfa_t *dfa) {
 }
 
 static ds_status_t dfa_reserve(ds_dfa_t *dfa, size_t states) {
+  ds_status_t alloc_status;
   size_t cap;
   size_t *d;
   unsigned char *a;
@@ -57,17 +59,17 @@ static ds_status_t dfa_reserve(ds_dfa_t *dfa, size_t states) {
   if (cap > (size_t)-1 / dfa->alphabet / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  d = (size_t *)ds_context_resize_array(
-      dfa->context, dfa->delta, dfa->capacity * dfa->alphabet,
+  d = (size_t *)ds_request_resize(
+      &alloc_status, dfa->context, dfa->delta, dfa->capacity * dfa->alphabet,
       cap * dfa->alphabet, sizeof(size_t));
-  if (d == NULL) {
-    return DS_ERR_ALLOC;
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   dfa->delta = d;
-  a = (unsigned char *)ds_context_resize_array(
-      dfa->context, dfa->accepting, dfa->capacity, cap, 1);
-  if (a == NULL) {
-    return DS_ERR_ALLOC;
+  a = (unsigned char *)ds_request_resize(
+      &alloc_status, dfa->context, dfa->accepting, dfa->capacity, cap, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   dfa->accepting = a;
   dfa->capacity = cap;
@@ -194,6 +196,7 @@ void ds_nfa_destroy(ds_nfa_t *nfa) {
 
 ds_status_t ds_nfa_add_state(ds_nfa_t *nfa, bool accepting,
                              size_t *out_state) {
+  ds_status_t alloc_status;
   unsigned char *a;
   size_t cap;
   if (nfa == NULL) {
@@ -204,10 +207,11 @@ ds_status_t ds_nfa_add_state(ds_nfa_t *nfa, bool accepting,
       return DS_ERR_OVERFLOW;
     }
     cap = nfa->state_capacity < 8 ? 8 : nfa->state_capacity * 2;
-    a = (unsigned char *)ds_context_resize_array(
-        nfa->context, nfa->accepting, nfa->state_capacity, cap, 1);
-    if (a == NULL) {
-      return DS_ERR_ALLOC;
+    a = (unsigned char *)ds_request_resize(
+        &alloc_status, nfa->context, nfa->accepting, nfa->state_capacity, cap,
+        1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     nfa->accepting = a;
     nfa->state_capacity = cap;
@@ -477,6 +481,7 @@ static ds_status_t sc_rehash(sc_intern_t *sc, size_t count) {
 /* DFA state for the set s, created when new. */
 static ds_status_t sc_get(sc_intern_t *sc, const ds_nfa_t *nfa, ds_dfa_t *out,
                           const unsigned long *s, size_t *out_id) {
+  ds_status_t alloc_status;
   size_t h = set_hash(s, sc->words) & (sc->tsize - 1);
   size_t id;
   unsigned long *grown;
@@ -504,11 +509,11 @@ static ds_status_t sc_get(sc_intern_t *sc, const ds_nfa_t *nfa, ds_dfa_t *out,
     if (sc->words > (size_t)-1 / sc->set_cap / sizeof(unsigned long)) {
       return DS_ERR_OVERFLOW;
     }
-    grown = (unsigned long *)ds_context_resize_array(
-        sc->ctx, sc->sets, id * sc->words, sc->set_cap * sc->words,
-        sizeof(unsigned long));
-    if (grown == NULL) {
-      return DS_ERR_ALLOC;
+    grown = (unsigned long *)ds_request_resize(
+        &alloc_status, sc->ctx, sc->sets, id * sc->words,
+        sc->set_cap * sc->words, sizeof(unsigned long));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     sc->sets = grown;
   }
@@ -961,6 +966,7 @@ static size_t pr_hash(size_t x, size_t y) {
 
 static ds_status_t pr_get(pr_intern_t *p, ds_dfa_t *out, size_t x, size_t y,
                           int acc, size_t *out_id) {
+  ds_status_t alloc_status;
   size_t h = pr_hash(x, y) & (p->hsize - 1);
   size_t id;
   size_t i;
@@ -983,16 +989,16 @@ static ds_status_t pr_get(pr_intern_t *p, ds_dfa_t *out, size_t x, size_t y,
       return DS_ERR_OVERFLOW;
     }
     p->cap = p->cap < 16 ? 16 : p->cap * 2;
-    g = (size_t *)ds_context_resize_array(
-        p->ctx, p->pa, id, p->cap, sizeof(size_t));
-    if (g == NULL) {
-      return DS_ERR_ALLOC;
+    g = (size_t *)ds_request_resize(
+        &alloc_status, p->ctx, p->pa, id, p->cap, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     p->pa = g;
-    g = (size_t *)ds_context_resize_array(
-        p->ctx, p->pb, id, p->cap, sizeof(size_t));
-    if (g == NULL) {
-      return DS_ERR_ALLOC;
+    g = (size_t *)ds_request_resize(
+        &alloc_status, p->ctx, p->pb, id, p->cap, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     p->pb = g;
   }
@@ -1125,6 +1131,7 @@ void ds_mealy_destroy(ds_mealy_t *m) {
 }
 
 ds_status_t ds_mealy_add_state(ds_mealy_t *m, size_t *out_state) {
+  ds_status_t alloc_status;
   ds_status_t st;
   size_t *g;
   size_t i;
@@ -1136,11 +1143,12 @@ ds_status_t ds_mealy_add_state(ds_mealy_t *m, size_t *out_state) {
     return st;
   }
   if (m->dfa.capacity > m->output_capacity) {
-    g = (size_t *)ds_context_resize_array(
-        m->dfa.context, m->output, m->output_capacity * m->dfa.alphabet,
+    g = (size_t *)ds_request_resize(
+        &alloc_status, m->dfa.context, m->output,
+        m->output_capacity * m->dfa.alphabet,
         m->dfa.capacity * m->dfa.alphabet, sizeof(size_t));
-    if (g == NULL) {
-      return DS_ERR_ALLOC;
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     m->output = g;
     m->output_capacity = m->dfa.capacity;
@@ -1221,6 +1229,7 @@ void ds_moore_destroy(ds_moore_t *m) {
 
 ds_status_t ds_moore_add_state(ds_moore_t *m, size_t output,
                                size_t *out_state) {
+  ds_status_t alloc_status;
   ds_status_t st;
   size_t *g;
   if (m == NULL) {
@@ -1231,11 +1240,11 @@ ds_status_t ds_moore_add_state(ds_moore_t *m, size_t output,
     return st;
   }
   if (m->dfa.capacity > m->output_capacity) {
-    g = (size_t *)ds_context_resize_array(
-        m->dfa.context, m->output, m->output_capacity, m->dfa.capacity,
-        sizeof(size_t));
-    if (g == NULL) {
-      return DS_ERR_ALLOC;
+    g = (size_t *)ds_request_resize(
+        &alloc_status, m->dfa.context, m->output, m->output_capacity,
+        m->dfa.capacity, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     m->output = g;
     m->output_capacity = m->dfa.capacity;
@@ -1323,6 +1332,7 @@ ds_status_t ds_moore_to_mealy(const ds_moore_t *m, ds_mealy_t *out,
 static ds_status_t mm_get(ds_moore_t *out, size_t **pq, size_t **po,
                           size_t *cap, size_t q, size_t o, size_t *out_id,
                           ds_context_t *ctx) {
+  ds_status_t alloc_status;
   size_t j;
   size_t id;
   size_t *g;
@@ -1342,14 +1352,16 @@ static ds_status_t mm_get(ds_moore_t *out, size_t **pq, size_t **po,
       return DS_ERR_OVERFLOW;
     }
     *cap = *cap < 16 ? 16 : *cap * 2;
-    g = (size_t *)ds_context_resize_array(ctx, *pq, id, *cap, sizeof(size_t));
-    if (g == NULL) {
-      return DS_ERR_ALLOC;
+    g = (size_t *)ds_request_resize(
+        &alloc_status, ctx, *pq, id, *cap, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     *pq = g;
-    g = (size_t *)ds_context_resize_array(ctx, *po, id, *cap, sizeof(size_t));
-    if (g == NULL) {
-      return DS_ERR_ALLOC;
+    g = (size_t *)ds_request_resize(
+        &alloc_status, ctx, *po, id, *cap, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     *po = g;
   }
@@ -1433,6 +1445,7 @@ void ds_fst_destroy(ds_fst_t *t) {
 
 static ds_status_t fst_pool_add(ds_fst_t *t, const size_t *s, size_t len,
                                 size_t *out_start) {
+  ds_status_t alloc_status;
   size_t *g;
   size_t cap;
   if (len > 0 && s == NULL) {
@@ -1450,9 +1463,9 @@ static ds_status_t fst_pool_add(ds_fst_t *t, const size_t *s, size_t len,
       }
       cap *= 2;
     }
-    g = ds_context_alloc_array(t->dfa.context, cap, sizeof(*g));
-    if (g == NULL) {
-      return DS_ERR_ALLOC;
+    g = ds_request_array(&alloc_status, t->dfa.context, cap, sizeof(*g));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     if (t->pool_len != 0) {
       memcpy(g, t->pool, t->pool_len * sizeof(*g));

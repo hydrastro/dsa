@@ -437,6 +437,9 @@ ds_status_t ds_map_check_context(const ds_map_ops_t *ops,
       ops->next == NULL) {
     return DS_ERR_INVALID;
   }
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   if ((ops->traits & DS_MAP_REQUIRES_REALLOC) != 0) {
     if (context == NULL) {
       context = ds_default_context();
@@ -467,10 +470,11 @@ ds_status_t ds_map_init(ds_map_t *map, const ds_map_ops_t *ops,
     return st;
   }
   map->context = context != NULL ? context : ds_default_context();
-  map->impl = ds_context_alloc(
-      context, ops->instance_size != 0 ? ops->instance_size : 1);
-  if (map->impl == NULL) {
-    return DS_ERR_ALLOC;
+  st = ds_context_try_alloc(context, 1,
+                            ops->instance_size != 0 ? ops->instance_size : 1,
+                            &map->impl);
+  if (st != DS_OK) {
+    return st;
   }
   st = ds_callback_status(
       ops->init(map->impl, key_size, value_size, hash, equal, user, context));

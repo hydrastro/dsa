@@ -111,6 +111,9 @@ ds_status_t ds_bloom_filter_create_params_context(size_t bits, size_t hashes,
   if (bits > (size_t)-1 - DS_BLOOM_BITS_PER_WORD) {
     return DS_ERR_OVERFLOW;
   }
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = bloom_create_internal(
       bits, hashes, context != NULL ? context : ds_default_context());
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
@@ -152,8 +155,8 @@ static size_t bloom_index(const ds_bloom_filter_t *filter, unsigned long h1,
   return combined % filter->num_bits;
 }
 
-void ds_bloom_filter_add(ds_bloom_filter_t *filter, const void *key,
-                         size_t length) {
+static void bloom_filter_add_unchecked(ds_bloom_filter_t *filter,
+                                       const void *key, size_t length) {
   unsigned long h1;
   unsigned long h2;
   size_t i;
@@ -213,22 +216,6 @@ double ds_bloom_filter_estimated_fpr(ds_bloom_filter_t *filter) {
   return result;
 }
 
-bool ds_bloom_filter_union(ds_bloom_filter_t *filter,
-                           ds_bloom_filter_t *other) {
-  size_t i;
-  if (filter->num_bits != other->num_bits ||
-      filter->num_hashes != other->num_hashes) {
-    return false;
-  }
-  for (i = 0; i < filter->num_words; i++) {
-    filter->words[i] |= other->words[i];
-  }
-  filter->num_items = other->num_items > (size_t)-1 - filter->num_items
-                          ? (size_t)-1
-                          : filter->num_items + other->num_items;
-  return true;
-}
-
 ds_bloom_filter_t *ds_bloom_filter_clone(ds_bloom_filter_t *filter) {
   ds_bloom_filter_t *new_filter;
   size_t i;
@@ -255,15 +242,15 @@ void ds_bloom_filter_destroy(ds_bloom_filter_t *filter) {
   ds_context_free(filter->context, filter);
 }
 
-ds_status_t ds_bloom_filter_add_ex(ds_bloom_filter_t *filter, const void *key,
-                                   size_t length) {
+ds_status_t ds_bloom_filter_add(ds_bloom_filter_t *filter, const void *key,
+                                size_t length) {
   if (filter == NULL || (key == NULL && length != 0)) {
     return DS_ERR_NULL;
   }
   if (filter->num_items == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
-  ds_bloom_filter_add(filter, key, length);
+  bloom_filter_add_unchecked(filter, key, length);
   return DS_OK;
 }
 ds_status_t ds_bloom_filter_contains_ex(ds_bloom_filter_t *filter,
@@ -275,8 +262,9 @@ ds_status_t ds_bloom_filter_contains_ex(ds_bloom_filter_t *filter,
   *out = ds_bloom_filter_maybe_contains(filter, key, length);
   return DS_OK;
 }
-ds_status_t ds_bloom_filter_union_ex(ds_bloom_filter_t *filter,
-                                     ds_bloom_filter_t *other) {
+ds_status_t ds_bloom_filter_union(ds_bloom_filter_t *filter,
+                                  ds_bloom_filter_t *other) {
+  size_t i;
   if (filter == NULL || other == NULL) {
     return DS_ERR_NULL;
   }
@@ -290,7 +278,10 @@ ds_status_t ds_bloom_filter_union_ex(ds_bloom_filter_t *filter,
   if (other->num_items > (size_t)-1 - filter->num_items) {
     return DS_ERR_OVERFLOW;
   }
-  (void)ds_bloom_filter_union(filter, other);
+  for (i = 0; i < filter->num_words; i++) {
+    filter->words[i] |= other->words[i];
+  }
+  filter->num_items += other->num_items;
   return DS_OK;
 }
 ds_status_t ds_bloom_filter_clone_with(const ds_bloom_filter_t *filter,

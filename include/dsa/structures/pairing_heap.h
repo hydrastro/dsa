@@ -10,16 +10,16 @@
 extern "C" {
 #endif
 
-typedef struct pairing_heap_node {
-  struct pairing_heap_node *child;
-  struct pairing_heap_node *sibling;
-  struct pairing_heap_node *prev;
+typedef struct ds_pairing_heap_node {
+  struct ds_pairing_heap_node *child;
+  struct ds_pairing_heap_node *sibling;
+  struct ds_pairing_heap_node *prev;
 } ds_pairing_heap_node_t;
 
 typedef int (*ds_pairing_heap_compare_fn)(ds_pairing_heap_node_t *,
                                           ds_pairing_heap_node_t *, void *);
 
-typedef struct pairing_heap {
+typedef struct ds_pairing_heap {
   ds_pairing_heap_node_t *root;
   ds_pairing_heap_node_t *nil;
   size_t size;
@@ -35,15 +35,12 @@ ds_pairing_heap_t *ds_pairing_heap_create(
     int (*compare)(ds_pairing_heap_node_t *, ds_pairing_heap_node_t *),
     ds_context_t *context);
 void ds_pairing_heap_node_init(ds_pairing_heap_node_t *node);
-void ds_pairing_heap_insert(ds_pairing_heap_t *heap,
-                            ds_pairing_heap_node_t *node);
 ds_pairing_heap_node_t *ds_pairing_heap_peek(ds_pairing_heap_t *heap);
 ds_pairing_heap_node_t *ds_pairing_heap_extract(ds_pairing_heap_t *heap);
-void ds_pairing_heap_decrease_key(ds_pairing_heap_t *heap,
-                                  ds_pairing_heap_node_t *node);
+ds_status_t ds_pairing_heap_decrease_key(ds_pairing_heap_t *heap,
+                                         ds_pairing_heap_node_t *node);
 bool ds_pairing_heap_is_empty(ds_pairing_heap_t *heap);
 size_t ds_pairing_heap_size(ds_pairing_heap_t *heap);
-void ds_pairing_heap_merge(ds_pairing_heap_t *heap, ds_pairing_heap_t *other);
 void ds_pairing_heap_walk(ds_pairing_heap_t *heap,
                           void (*callback)(ds_pairing_heap_node_t *));
 void ds_pairing_heap_destroy(ds_pairing_heap_t *heap,
@@ -51,8 +48,7 @@ void ds_pairing_heap_destroy(ds_pairing_heap_t *heap,
 
 /* Context owns internal allocations and must outlive the container; NULL
  * selects the default. Comparison/user state must remain stable and alive.
- * Output is NULL on failure. Allocator-pair constructors use the supplied
- * allocation functions. */
+ * Output is NULL on failure. */
 ds_status_t ds_pairing_heap_create_context(ds_pairing_heap_compare_fn compare,
                                            void *user, ds_context_t *context,
                                            ds_pairing_heap_t **out);
@@ -67,8 +63,8 @@ typedef void (*ds_pairing_heap_destroy_fn)(ds_pairing_heap_node_t *, void *);
  * detached records.
  * Walk propagates the first non-DS_OK visitor status. Callbacks may not mutate
  * or destroy the container or retain borrowed views. */
-ds_status_t ds_pairing_heap_insert_ex(ds_pairing_heap_t *container,
-                                      ds_pairing_heap_node_t *node);
+ds_status_t ds_pairing_heap_insert(ds_pairing_heap_t *container,
+                                   ds_pairing_heap_node_t *node);
 
 ds_status_t ds_pairing_heap_walk_with(const ds_pairing_heap_t *container,
                                       ds_pairing_heap_visit_fn visit,
@@ -93,8 +89,8 @@ void ds_pairing_heap_destroy_with(ds_pairing_heap_t *container,
  * internal allocations/sentinels stay with their owners, so contexts may
  * differ. Successful meld empties other. Extract preserves out on
  * DS_EMPTY/error. */
-ds_status_t ds_pairing_heap_merge_ex(ds_pairing_heap_t *heap,
-                                     ds_pairing_heap_t *other);
+ds_status_t ds_pairing_heap_merge(ds_pairing_heap_t *heap,
+                                  ds_pairing_heap_t *other);
 ds_status_t ds_pairing_heap_extract_ex(ds_pairing_heap_t *heap,
                                        ds_pairing_heap_node_t **out);
 

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/topology_tree.h>
 #include <string.h>
@@ -113,6 +114,7 @@ static size_t tt_anc(const ds_topology_tree_t *t, size_t v, size_t level) {
 
 /* make work-list slots exist for levels 0..level */
 static ds_status_t tt_ensure_levels(ds_topology_tree_t *t, size_t level) {
+  ds_status_t alloc_status;
   size_t nl, i;
   size_t **p;
   size_t *pc, *pk;
@@ -124,22 +126,25 @@ static ds_status_t tt_ensure_levels(ds_topology_tree_t *t, size_t level) {
     nl *= 2;
   }
   /* each array keeps working at the old length until all three grew */
-  p = (size_t **)ds_context_resize_array(
-      t->context, (void *)t->pending, t->levels, nl, sizeof(size_t *));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = (size_t **)ds_request_resize(
+      &alloc_status, t->context, (void *)t->pending, t->levels, nl,
+      sizeof(size_t *));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->pending = p;
-  pc = (size_t *)ds_context_resize_array(
-      t->context, t->pending_count, t->levels, nl, sizeof(size_t));
-  if (pc == NULL) {
-    return DS_ERR_ALLOC;
+  pc = (size_t *)ds_request_resize(
+      &alloc_status, t->context, t->pending_count, t->levels, nl,
+      sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->pending_count = pc;
-  pk = (size_t *)ds_context_resize_array(
-      t->context, t->pending_capacity, t->levels, nl, sizeof(size_t));
-  if (pk == NULL) {
-    return DS_ERR_ALLOC;
+  pk = (size_t *)ds_request_resize(
+      &alloc_status, t->context, t->pending_capacity, t->levels, nl,
+      sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->pending_capacity = pk;
   for (i = t->levels; i < nl; i++) {
@@ -153,6 +158,7 @@ static ds_status_t tt_ensure_levels(ds_topology_tree_t *t, size_t level) {
 
 static ds_status_t tt_level_room(ds_topology_tree_t *t, size_t level,
                                  size_t need) {
+  ds_status_t alloc_status;
   size_t nc;
   size_t *q;
   ds_status_t st = tt_ensure_levels(t, level);
@@ -166,11 +172,11 @@ static ds_status_t tt_level_room(ds_topology_tree_t *t, size_t level,
   while (nc < need) {
     nc *= 2;
   }
-  q = (size_t *)ds_context_resize_array(
-      t->context, t->pending[level], t->pending_capacity[level], nc,
-      sizeof(size_t));
-  if (q == NULL) {
-    return DS_ERR_ALLOC;
+  q = (size_t *)ds_request_resize(
+      &alloc_status, t->context, t->pending[level], t->pending_capacity[level],
+      nc, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->pending[level] = q;
   t->pending_capacity[level] = nc;
@@ -188,6 +194,7 @@ static ds_status_t tt_push(ds_topology_tree_t *t, size_t level, size_t c) {
 }
 
 static ds_status_t tt_reserve_clusters(ds_topology_tree_t *t, size_t extra) {
+  ds_status_t alloc_status;
   size_t nc;
   void *p;
   if (t->count + extra <= t->capacity) {
@@ -197,25 +204,25 @@ static ds_status_t tt_reserve_clusters(ds_topology_tree_t *t, size_t extra) {
   while (nc < t->count + extra) {
     nc *= 2;
   }
-  p = ds_context_resize_array(
-      t->context, t->clusters, t->capacity, nc,
+  p = ds_request_resize(
+      &alloc_status, t->context, t->clusters, t->capacity, nc,
       sizeof(ds_topology_cluster_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->clusters = (ds_topology_cluster_t *)p;
-  p = ds_context_resize(
-      t->context, t->values, t->capacity * t->value_size + 1,
-      nc * t->value_size + 1);
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->values, t->capacity * t->value_size + 1,
+      nc * t->value_size + 1, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->values = (unsigned char *)p;
-  p = ds_context_resize(
-      t->context, t->spines, t->capacity * t->value_size + 1,
-      nc * t->value_size + 1);
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->spines, t->capacity * t->value_size + 1,
+      nc * t->value_size + 1, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->spines = (unsigned char *)p;
   t->capacity = nc;
@@ -642,6 +649,7 @@ static void tt_climb(const ds_topology_tree_t *t, size_t c, unsigned char *d,
 
 ds_status_t ds_topology_tree_path_value(const ds_topology_tree_t *t, size_t u,
                                         size_t v, void *out) {
+  ds_status_t alloc_status;
   unsigned char *buf;
   unsigned char *du, *dv, *tmp;
   size_t a = u, b = v, k, vs;
@@ -665,9 +673,9 @@ ds_status_t ds_topology_tree_path_value(const ds_topology_tree_t *t, size_t u,
     memcpy(out, tt_value(t, u), vs);
     return DS_OK;
   }
-  buf = (unsigned char *)ds_context_alloc_array(t->context, 9, vs);
-  if (buf == NULL) {
-    return DS_ERR_ALLOC;
+  buf = (unsigned char *)ds_request_array(&alloc_status, t->context, 9, vs);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   du = buf;
   dv = buf + 3 * vs;
@@ -860,6 +868,7 @@ static bool tt_check_cluster(const ds_topology_tree_t *t, size_t c,
 
 ds_status_t ds_topology_tree_check(const ds_topology_tree_t *t,
                                    bool *out_valid) {
+  ds_status_t alloc_status;
   unsigned char *scratch;
   size_t c;
   bool ok = true;
@@ -870,10 +879,10 @@ ds_status_t ds_topology_tree_check(const ds_topology_tree_t *t,
   if (t->broken) {
     return DS_OK;
   }
-  scratch = (unsigned char *)ds_context_alloc_array_extra(
-      t->context, t->value_size, 1, 1);
-  if (scratch == NULL) {
-    return DS_ERR_ALLOC;
+  scratch = (unsigned char *)ds_request_extra(
+      &alloc_status, t->context, t->value_size, 1, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (c = 0; c < t->count && ok; c++) {
     if (t->clusters[c].alive) {

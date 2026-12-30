@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/elastic_trie.h>
 #include <string.h>
@@ -29,6 +30,7 @@ static void tk_destroy(ds_trie_keys_t *k, ds_context_t *ctx) {
 static ds_status_t tk_add(ds_trie_keys_t *k, ds_context_t *ctx,
                           const unsigned char *key, size_t len, size_t value,
                           size_t *out) {
+  ds_status_t alloc_status;
   size_t i;
   size_t cap;
   void *p;
@@ -50,25 +52,26 @@ static ds_status_t tk_add(ds_trie_keys_t *k, ds_context_t *ctx,
         ds_context_free(ctx, copy);
         return DS_ERR_OVERFLOW;
       }
-      p = ds_context_resize_array(
-          ctx, (void *)k->bytes, k->capacity, cap, sizeof(unsigned char *));
-      if (p == NULL) {
+      p = ds_request_resize(
+          &alloc_status, ctx, (void *)k->bytes, k->capacity, cap,
+          sizeof(unsigned char *));
+      if (alloc_status != DS_OK) {
         ds_context_free(ctx, copy);
-        return DS_ERR_ALLOC;
+        return alloc_status;
       }
       k->bytes = (unsigned char **)p;
-      p = ds_context_resize_array(
-          ctx, k->len, k->capacity, cap, sizeof(size_t));
-      if (p == NULL) {
+      p = ds_request_resize(
+          &alloc_status, ctx, k->len, k->capacity, cap, sizeof(size_t));
+      if (alloc_status != DS_OK) {
         ds_context_free(ctx, copy);
-        return DS_ERR_ALLOC;
+        return alloc_status;
       }
       k->len = (size_t *)p;
-      p = ds_context_resize_array(
-          ctx, k->value, k->capacity, cap, sizeof(size_t));
-      if (p == NULL) {
+      p = ds_request_resize(
+          &alloc_status, ctx, k->value, k->capacity, cap, sizeof(size_t));
+      if (alloc_status != DS_OK) {
         ds_context_free(ctx, copy);
-        return DS_ERR_ALLOC;
+        return alloc_status;
       }
       k->value = (size_t *)p;
       k->capacity = cap;
@@ -215,6 +218,7 @@ static void bt_free_node(ds_bucket_trie_t *t, size_t v) {
 
 /* Bucket of leaf v able to hold n keys. */
 static ds_status_t bt_reserve(ds_bucket_trie_t *t, size_t v, size_t n) {
+  ds_status_t alloc_status;
   size_t cap;
   void *p;
   if (n <= t->bucket_cap[v]) {
@@ -231,10 +235,11 @@ static ds_status_t bt_reserve(ds_bucket_trie_t *t, size_t v, size_t n) {
   } else {
     cap = t->b;
   }
-  p = ds_context_resize_array(
-      t->context, t->bucket[v], t->count[v], cap, sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->bucket[v], t->count[v], cap,
+      sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->bucket[v] = (size_t *)p;
   t->bucket_cap[v] = cap;
@@ -475,16 +480,18 @@ ds_status_t ds_bucket_trie_insert(ds_bucket_trie_t *t,
 
 /* Turn the internal node u (count <= b) back into one bucket. */
 static ds_status_t bt_collapse(ds_bucket_trie_t *t, size_t u) {
+  ds_status_t alloc_status;
   size_t *ks;
   size_t n = 0;
   size_t v;
   size_t next;
   size_t i;
   ds_status_t st;
-  ks = (size_t *)ds_context_alloc(
-      t->context, (t->count[u] > 0 ? t->count[u] : 1) * sizeof(size_t));
-  if (ks == NULL) {
-    return DS_ERR_ALLOC;
+  ks = (size_t *)ds_request_array(
+      &alloc_status, t->context,
+      (t->count[u] > 0 ? t->count[u] : 1) * sizeof(size_t), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   /* gather and free every descendant (stackless walk using parents) */
   v = t->child[u];
@@ -579,6 +586,7 @@ ds_status_t ds_bucket_trie_remove(ds_bucket_trie_t *t,
 
 ds_status_t ds_bucket_trie_foreach(ds_bucket_trie_t *t,
                                    ds_trie_visit_func_t visit, void *user) {
+  ds_status_t alloc_status;
   size_t v;
   size_t *ks;
   size_t i;
@@ -590,9 +598,10 @@ ds_status_t ds_bucket_trie_foreach(ds_bucket_trie_t *t,
   if (t->root == ET_NONE) {
     return DS_OK;
   }
-  ks = (size_t *)ds_context_alloc_array(t->context, t->b, sizeof(size_t));
-  if (ks == NULL) {
-    return DS_ERR_ALLOC;
+  ks = (size_t *)ds_request_array(
+      &alloc_status, t->context, t->b, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   v = t->root;
   while (v != ET_NONE) {

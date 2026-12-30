@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/chromatic_tree.h>
@@ -445,6 +446,7 @@ static cr_node_t *cr_walk(ds_chromatic_tree_t *t, const void *key,
 }
 
 ds_status_t ds_chromatic_insert(ds_chromatic_tree_t *t, const void *elem) {
+  ds_status_t alloc_status;
   cr_node_t *n = NULL;
   cr_node_t *parent = NULL;
   cr_node_t *leaf;
@@ -466,9 +468,10 @@ ds_status_t ds_chromatic_insert(ds_chromatic_tree_t *t, const void *elem) {
   if (!cr_reserve_pending(t)) {
     return DS_ERR_ALLOC;
   }
-  leaf = (cr_node_t *)ds_context_alloc(t->context, t->leaf_bytes);
-  if (leaf == NULL) {
-    return DS_ERR_ALLOC;
+  leaf = (cr_node_t *)ds_request_array(
+      &alloc_status, t->context, t->leaf_bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   leaf->child[0] = NULL;
   leaf->child[1] = NULL;
@@ -482,11 +485,12 @@ ds_status_t ds_chromatic_insert(ds_chromatic_tree_t *t, const void *elem) {
     t->size = 1;
     return DS_OK;
   }
-  p = (cr_node_t *)ds_context_alloc(
-      t->context, t->inline_routers ? t->leaf_bytes : sizeof(cr_node_t));
-  if (p == NULL) {
+  p = (cr_node_t *)ds_request_array(
+      &alloc_status, t->context,
+      t->inline_routers ? t->leaf_bytes : sizeof(cr_node_t), 1);
+  if (alloc_status != DS_OK) {
     ds_context_free(t->context, leaf);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
   p->pending = 0;
   if (rec) { /* count the new leaf along the recorded path */

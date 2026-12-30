@@ -28,12 +28,16 @@ ds_status_t ds_stack_create_context(ds_context_t *context, ds_stack_t **out) {
   if (out == NULL) {
     return DS_ERR_NULL;
   }
+  *out = NULL;
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out =
       stack_create_internal(context != NULL ? context : ds_default_context());
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
 }
 
-void ds_stack_push(ds_stack_t *stack, ds_stack_node_t *node) {
+static void stack_push_unchecked(ds_stack_t *stack, ds_stack_node_t *node) {
   if (node == stack->nil) {
     return;
   }
@@ -214,25 +218,10 @@ stack_clone_nodes(const ds_stack_t *stack, ds_stack_t *copy,
   return true;
 }
 
-ds_stack_t *ds_stack_clone(ds_stack_t *stack,
-                           ds_stack_node_t *(*clone_node)(ds_stack_node_t *)) {
-  ds_stack_t *copy;
-  if (stack == NULL || clone_node == NULL) {
-    return NULL;
-  }
-  copy = stack_create_internal(stack->context);
-  if (copy != NULL && !stack_clone_nodes(stack, copy, clone_node)) {
-    /* the clones made so far are not released */
-    ds_stack_destroy(copy, NULL);
-    copy = NULL;
-  }
-  return copy;
-}
-
-ds_status_t
-ds_stack_clone_ex(const ds_stack_t *stack,
-                  ds_stack_node_t *(*clone_node)(ds_stack_node_t *),
-                  void (*destroy_clone)(ds_stack_node_t *), ds_stack_t **out) {
+ds_status_t ds_stack_clone(const ds_stack_t *stack,
+                           ds_stack_node_t *(*clone_node)(ds_stack_node_t *),
+                           void (*destroy_clone)(ds_stack_node_t *),
+                           ds_stack_t **out) {
   ds_stack_t *copy;
   if (out == NULL) {
     return DS_ERR_NULL;
@@ -334,7 +323,7 @@ ds_status_t ds_stack_clone_with(const ds_stack_t *container,
   return DS_OK;
 }
 
-ds_status_t ds_stack_push_ex(ds_stack_t *container, ds_stack_node_t *node) {
+ds_status_t ds_stack_push(ds_stack_t *container, ds_stack_node_t *node) {
   if (container == NULL || node == NULL) {
     return DS_ERR_NULL;
   }
@@ -344,7 +333,7 @@ ds_status_t ds_stack_push_ex(ds_stack_t *container, ds_stack_node_t *node) {
   if (container->size == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
-  ds_stack_push(container, node);
+  stack_push_unchecked(container, node);
   return DS_OK;
 }
 

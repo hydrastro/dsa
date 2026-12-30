@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/array_span.h"
 #include <dsa/core/checked.h>
 #include <dsa/algorithms/kway_merge.h>
@@ -59,6 +60,7 @@ static ds_status_t km_check_config(const ds_tournament_config_t *config) {
 ds_status_t ds_tournament_init(ds_tournament_t *t,
                                const ds_tournament_config_t *config,
                                ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t size;
   void *block;
   ds_status_t st;
@@ -73,9 +75,9 @@ ds_status_t ds_tournament_init(ds_tournament_t *t,
   if (size == 0) {
     return DS_ERR_OVERFLOW;
   }
-  block = ds_context_alloc(context, size);
-  if (block == NULL) {
-    return DS_ERR_ALLOC;
+  block = ds_request_array(&alloc_status, context, size, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   km_attach(t, config, block);
   t->block = block;
@@ -528,6 +530,7 @@ ds_status_t ds_kway_merge_arrays(const void *const *arrays,
                                  size_t elem_size, ds_compare_func_t compare,
                                  void *user, ds_merge_policy_t policy,
                                  void *out, ds_context_t *context) {
+  ds_status_t alloc_status;
   km_arrays_t s;
   ds_kway_merge_config_t cfg;
   ds_status_t st;
@@ -550,9 +553,10 @@ ds_status_t ds_kway_merge_arrays(const void *const *arrays,
   if (st != DS_OK) {
     return st;
   }
-  s.pos = (size_t *)ds_context_calloc(context, ways, sizeof(size_t));
-  if (s.pos == NULL) {
-    return DS_ERR_ALLOC;
+  s.pos = (size_t *)ds_request_zeroed(
+      &alloc_status, context, ways, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   s.arrays = arrays;
   s.counts = counts;
@@ -621,6 +625,7 @@ ds_status_t ds_optimal_merge_plan(const size_t *lengths, size_t runs,
                                   size_t ways, size_t *out_parent,
                                   size_t *out_merges, double *out_cost,
                                   ds_context_t *context) {
+  ds_status_t alloc_status;
   km_run_entry_t *heap;
   km_run_entry_t top;
   size_t take;
@@ -654,9 +659,10 @@ ds_status_t ds_optimal_merge_plan(const size_t *lengths, size_t runs,
   }
   /* The first merge absorbs the implicit zero-length dummy runs. */
   take = 2 + (runs - 2) % (ways - 1);
-  heap = (km_run_entry_t *)ds_context_alloc_array(context, runs, sizeof(*heap));
-  if (heap == NULL) {
-    return DS_ERR_ALLOC;
+  heap = (km_run_entry_t *)ds_request_array(
+      &alloc_status, context, runs, sizeof(*heap));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   n = 0;
   for (i = 0; i < runs; i++) {
@@ -765,6 +771,7 @@ ds_status_t ds_optimal_merge_arrays(const void *const *arrays,
                                     size_t ways, size_t elem_size,
                                     ds_compare_func_t compare, void *user,
                                     void *out, ds_context_t *context) {
+  ds_status_t alloc_status;
   km_plan_t plan;
   ds_kway_merge_config_t cfg;
   size_t *parent;
@@ -798,9 +805,10 @@ ds_status_t ds_optimal_merge_arrays(const void *const *arrays,
     return ds_kway_merge_arrays(arrays, counts, runs, elem_size, compare, user,
                                 DS_MERGE_LOSER_TREE, out, context);
   }
-  parent = (size_t *)ds_context_alloc_array(context, 2 * runs, sizeof(*parent));
-  if (parent == NULL) {
-    return DS_ERR_ALLOC;
+  parent = (size_t *)ds_request_array(
+      &alloc_status, context, 2 * runs, sizeof(*parent));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   st = ds_optimal_merge_plan(counts, runs, ways, parent, &merges, &cost,
                              context);
@@ -808,10 +816,11 @@ ds_status_t ds_optimal_merge_arrays(const void *const *arrays,
     ds_context_free(context, parent);
     return st;
   }
-  r = (km_run_t *)ds_context_alloc_array(context, runs + merges, sizeof(*r));
-  if (r == NULL) {
+  r = (km_run_t *)ds_request_array(
+      &alloc_status, context, runs + merges, sizeof(*r));
+  if (alloc_status != DS_OK) {
     ds_context_free(context, parent);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
   for (i = 0; i < runs + merges; i++) {
     r[i].length = i < runs ? counts[i] : 0;

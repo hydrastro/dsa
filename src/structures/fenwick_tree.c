@@ -64,8 +64,8 @@ static size_t fw_collect(const ds_fenwick_tree_t *tree, size_t end,
   }
   return count;
 }
-ds_status_t ds_fenwick_tree_range_ex(const ds_fenwick_tree_t *tree,
-                                     size_t left, size_t right, long *out) {
+ds_status_t ds_fenwick_tree_range(const ds_fenwick_tree_t *tree, size_t left,
+                                  size_t right, long *out) {
   fw_term_t terms[2 * sizeof(size_t) * CHAR_BIT];
   size_t count;
   if (tree == NULL || out == NULL) {
@@ -78,19 +78,19 @@ ds_status_t ds_fenwick_tree_range_ex(const ds_fenwick_tree_t *tree,
   count = fw_collect(tree, left, true, terms, count);
   return fw_sum_terms(terms, count, out);
 }
-ds_status_t ds_fenwick_tree_prefix_ex(const ds_fenwick_tree_t *tree,
-                                      size_t count, long *out) {
-  return ds_fenwick_tree_range_ex(tree, 0, count, out);
+ds_status_t ds_fenwick_tree_prefix(const ds_fenwick_tree_t *tree, size_t count,
+                                   long *out) {
+  return ds_fenwick_tree_range(tree, 0, count, out);
 }
-ds_status_t ds_fenwick_tree_at_ex(const ds_fenwick_tree_t *tree, size_t index,
-                                  long *out) {
+ds_status_t ds_fenwick_tree_at(const ds_fenwick_tree_t *tree, size_t index,
+                               long *out) {
   if (tree == NULL || out == NULL) {
     return DS_ERR_NULL;
   }
   if (index >= tree->size) {
     return DS_ERR_RANGE;
   }
-  return ds_fenwick_tree_range_ex(tree, index, index + 1, out);
+  return ds_fenwick_tree_range(tree, index, index + 1, out);
 }
 static ds_status_t fw_mutate(ds_fenwick_tree_t *tree, size_t index, long value,
                              bool assign) {
@@ -105,7 +105,7 @@ static ds_status_t fw_mutate(ds_fenwick_tree_t *tree, size_t index, long value,
     return DS_ERR_RANGE;
   }
   if (assign) {
-    st = ds_fenwick_tree_at_ex(tree, index, &current);
+    st = ds_fenwick_tree_at(tree, index, &current);
     if (st != DS_OK) {
       return st;
     }
@@ -138,12 +138,12 @@ static ds_status_t fw_mutate(ds_fenwick_tree_t *tree, size_t index, long value,
   }
   return DS_OK;
 }
-ds_status_t ds_fenwick_tree_update_ex(ds_fenwick_tree_t *tree, size_t index,
-                                      long delta) {
+ds_status_t ds_fenwick_tree_update(ds_fenwick_tree_t *tree, size_t index,
+                                   long delta) {
   return fw_mutate(tree, index, delta, false);
 }
-ds_status_t ds_fenwick_tree_set_ex(ds_fenwick_tree_t *tree, size_t index,
-                                   long value) {
+ds_status_t ds_fenwick_tree_set(ds_fenwick_tree_t *tree, size_t index,
+                                long value) {
   return fw_mutate(tree, index, value, true);
 }
 
@@ -184,74 +184,12 @@ ds_status_t ds_fenwick_tree_create_context(size_t size, ds_context_t *context,
   if (size >= (size_t)-1 / sizeof(long)) {
     return DS_ERR_OVERFLOW;
   }
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = fenwick_tree_create_internal(
       size, context != NULL ? context : ds_default_context());
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
-}
-
-void ds_fenwick_tree_update(ds_fenwick_tree_t *tree, size_t index,
-                            long delta) {
-  size_t i;
-  if (index >= tree->size) {
-    return;
-  }
-  i = index + 1;
-  while (i <= tree->size) {
-    tree->data[i] += delta;
-    i += i & (~i + 1);
-  }
-}
-
-void ds_fenwick_tree_set(ds_fenwick_tree_t *tree, size_t index, long value) {
-  long current;
-  if (index >= tree->size) {
-    return;
-  }
-  current = ds_fenwick_tree_at(tree, index);
-  ds_fenwick_tree_update(tree, index, value - current);
-}
-
-long ds_fenwick_tree_prefix_sum(ds_fenwick_tree_t *tree, size_t index) {
-  long sum = 0;
-  size_t i;
-  if (tree->size == 0) {
-    return 0;
-  }
-  i = index < tree->size ? index + 1 : tree->size;
-  while (i > 0) {
-    sum += tree->data[i];
-    i -= i & (~i + 1);
-  }
-  return sum;
-}
-
-long ds_fenwick_tree_range_sum(ds_fenwick_tree_t *tree, size_t left,
-                               size_t right) {
-  long result;
-  if (left > right || left >= tree->size) {
-    return 0;
-  }
-  if (left == 0) {
-    result = ds_fenwick_tree_prefix_sum(tree, right);
-  } else {
-    result = ds_fenwick_tree_prefix_sum(tree, right) -
-             ds_fenwick_tree_prefix_sum(tree, left - 1);
-  }
-  return result;
-}
-
-long ds_fenwick_tree_at(ds_fenwick_tree_t *tree, size_t index) {
-  long result;
-  if (index >= tree->size) {
-    return 0;
-  }
-  if (index == 0) {
-    result = ds_fenwick_tree_prefix_sum(tree, 0);
-  } else {
-    result = ds_fenwick_tree_prefix_sum(tree, index) -
-             ds_fenwick_tree_prefix_sum(tree, index - 1);
-  }
-  return result;
 }
 
 size_t ds_fenwick_tree_size(ds_fenwick_tree_t *tree) {

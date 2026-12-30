@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/layout.h"
 #include <dsa/algorithms/hash.h>
 #include <dsa/structures/iblt.h>
@@ -113,6 +114,7 @@ static void ib_setup(ds_iblt_t *t, const ds_iblt_config_t *config,
 }
 
 ds_status_t ds_iblt_init(ds_iblt_t *iblt, const ds_iblt_config_t *config) {
+  ds_status_t alloc_status;
   void *block;
   ib_layout_t layout;
   ds_status_t status;
@@ -123,9 +125,9 @@ ds_status_t ds_iblt_init(ds_iblt_t *iblt, const ds_iblt_config_t *config) {
   if (status != DS_OK) {
     return status;
   }
-  block = ds_context_alloc(config->context, layout.bytes);
-  if (block == NULL) {
-    return DS_ERR_ALLOC;
+  block = ds_request_array(&alloc_status, config->context, layout.bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   ib_setup(iblt, config, &layout, block, false);
   return DS_OK;

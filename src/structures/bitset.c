@@ -57,35 +57,31 @@ ds_status_t ds_bitset_create_context(size_t num_bits, ds_context_t *context,
   if (words > (size_t)-1 / sizeof(unsigned long)) {
     return DS_ERR_OVERFLOW;
   }
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = bitset_create_internal(
       num_bits, context != NULL ? context : ds_default_context());
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
 }
 
-void ds_bitset_set(ds_bitset_t *bitset, size_t index) {
-  if (index < bitset->num_bits) {
-    bitset->words[bitset_word_index(index)] |= bitset_bit_mask(index);
-  }
+ds_status_t ds_bitset_set(ds_bitset_t *bitset, size_t index) {
+  return ds_bitset_set_value(bitset, index, true);
 }
 
-void ds_bitset_clear(ds_bitset_t *bitset, size_t index) {
-  if (index < bitset->num_bits) {
-    bitset->words[bitset_word_index(index)] &= ~bitset_bit_mask(index);
-  }
+ds_status_t ds_bitset_clear(ds_bitset_t *bitset, size_t index) {
+  return ds_bitset_set_value(bitset, index, false);
 }
 
-void ds_bitset_flip(ds_bitset_t *bitset, size_t index) {
-  if (index < bitset->num_bits) {
-    bitset->words[bitset_word_index(index)] ^= bitset_bit_mask(index);
+ds_status_t ds_bitset_flip(ds_bitset_t *bitset, size_t index) {
+  if (bitset == NULL) {
+    return DS_ERR_NULL;
   }
-}
-
-void ds_bitset_set_value(ds_bitset_t *bitset, size_t index, bool value) {
-  if (value) {
-    ds_bitset_set(bitset, index);
-  } else {
-    ds_bitset_clear(bitset, index);
+  if (index >= bitset->num_bits) {
+    return DS_ERR_RANGE;
   }
+  bitset->words[bitset_word_index(index)] ^= bitset_bit_mask(index);
+  return DS_OK;
 }
 
 bool ds_bitset_test(ds_bitset_t *bitset, size_t index) {
@@ -99,14 +95,19 @@ bool ds_bitset_test(ds_bitset_t *bitset, size_t index) {
   return result;
 }
 
-ds_status_t ds_bitset_set_ex(ds_bitset_t *bitset, size_t index, bool value) {
+ds_status_t ds_bitset_set_value(ds_bitset_t *bitset, size_t index,
+                                bool value) {
   if (bitset == NULL) {
     return DS_ERR_NULL;
   }
   if (index >= bitset->num_bits) {
     return DS_ERR_RANGE;
   }
-  ds_bitset_set_value(bitset, index, value);
+  if (value) {
+    bitset->words[bitset_word_index(index)] |= bitset_bit_mask(index);
+  } else {
+    bitset->words[bitset_word_index(index)] &= ~bitset_bit_mask(index);
+  }
   return DS_OK;
 }
 ds_status_t ds_bitset_get_ex(const ds_bitset_t *bitset, size_t index,

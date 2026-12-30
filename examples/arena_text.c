@@ -10,14 +10,18 @@ int main(void) {
   ds_str_t *text = NULL;
   int result = 1;
 
-  ds_arena_init(&arena, storage, sizeof(storage));
+  if (ds_arena_init(&arena, storage, sizeof(storage)) != DS_OK) {
+    return EXIT_FAILURE;
+  }
   ds_context_init(&context);
-  ds_context_use_arena(&context, &arena);
+  if (ds_context_use_arena(&context, &arena) != DS_OK) {
+    return EXIT_FAILURE;
+  }
   if (ds_str_create_context(&context, &text) != DS_OK) {
     return EXIT_FAILURE;
   }
   /* Decomposed e + acute accent becomes the composed UTF-8 character. */
-  if (ds_str_assign_ex(text, "Cafe\314\201", 6) != DS_OK) {
+  if (ds_str_assign(text, "Cafe\314\201", 6) != DS_OK) {
     goto done;
   }
   if (ds_str_u8_normalize(text, text, DS_U8_NFC) != 0) {

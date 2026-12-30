@@ -50,8 +50,6 @@ void ds_str_view_split_each_substr(ds_str_view_t v, const void *sep,
 typedef int (*ds_view_pred)(unsigned char c);
 typedef void (*ds_view_token_cb)(const char *ptr, size_t len, void *ud);
 
-int ds__view_in_set(unsigned char c, const unsigned char *set, size_t n);
-
 int ds_str_view_starts_with(ds_str_view_t v, const void *prefix, size_t n);
 int ds_str_view_ends_with(ds_str_view_t v, const void *suffix, size_t n);
 

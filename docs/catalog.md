@@ -110,7 +110,7 @@ of the consumer's behavior.
 | [timer_wheel.h](../include/dsa/structures/timer_wheel.h) | [top_tree.h](../include/dsa/structures/top_tree.h) | [topology_tree.h](../include/dsa/structures/topology_tree.h) | [treap.h](../include/dsa/structures/treap.h) |
 | [tree_automaton.h](../include/dsa/structures/tree_automaton.h) | [tree_walk.h](../include/dsa/structures/tree_walk.h) | [trie.h](../include/dsa/structures/trie.h) | [trie_stores.h](../include/dsa/structures/trie_stores.h) |
 | [tst.h](../include/dsa/structures/tst.h) | [turing_machine.h](../include/dsa/structures/turing_machine.h) | [two_choice_map.h](../include/dsa/structures/two_choice_map.h) | [ub_tree.h](../include/dsa/structures/ub_tree.h) |
-| [unicode_runtime.h](../include/dsa/structures/unicode_runtime.h) | [veb_tree.h](../include/dsa/structures/veb_tree.h) | [vec.h](../include/dsa/structures/vec.h) | [wal_store.h](../include/dsa/structures/wal_store.h) |
+|  | [veb_tree.h](../include/dsa/structures/veb_tree.h) | [vec.h](../include/dsa/structures/vec.h) | [wal_store.h](../include/dsa/structures/wal_store.h) |
 | [wavelet_matrix.h](../include/dsa/structures/wavelet_matrix.h) | [wavelet_tree.h](../include/dsa/structures/wavelet_tree.h) | [wb_tree.h](../include/dsa/structures/wb_tree.h) | [weak_heap.h](../include/dsa/structures/weak_heap.h) |
 | [xfast_trie.h](../include/dsa/structures/xfast_trie.h) | [xor_filter.h](../include/dsa/structures/xor_filter.h) | [yfast_trie.h](../include/dsa/structures/yfast_trie.h) | [zdd.h](../include/dsa/structures/zdd.h) |
 | [zipper.h](../include/dsa/structures/zipper.h) |  |  |  |

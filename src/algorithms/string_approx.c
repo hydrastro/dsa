@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/pattern_masks.h"
 #include <dsa/algorithms/string_approx.h>
 #include <limits.h>
@@ -1024,6 +1025,7 @@ ds_status_t ds_lcs_dominant_matches(const unsigned char *a, size_t n,
 
 ds_status_t ds_jaro(const unsigned char *a, size_t n, const unsigned char *b,
                     size_t m, double *out_similarity, ds_context_t *context) {
+  ds_status_t alloc_status;
   unsigned char *fa;
   unsigned char *fb;
   size_t window;
@@ -1045,9 +1047,9 @@ ds_status_t ds_jaro(const unsigned char *a, size_t n, const unsigned char *b,
     *out_similarity = 0.0;
     return DS_OK;
   }
-  fa = (unsigned char *)ds_context_calloc(context, n + m, 1);
-  if (fa == NULL) {
-    return DS_ERR_ALLOC;
+  fa = (unsigned char *)ds_request_zeroed(&alloc_status, context, n + m, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   fb = fa + n;
   window = (n > m ? n : m) / 2;

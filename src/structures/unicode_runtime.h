@@ -1,7 +1,7 @@
 #ifndef DS_UNICODE_RUNTIME_H
 #define DS_UNICODE_RUNTIME_H
 
-#include <dsa/structures/str.h>
+#include <dsa/structures/str_unicode.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -71,33 +71,10 @@ enum {
 /* Indic_Conjunct_Break values in the generated ds_ucd_incb_ranges */
 enum { INCB_None = 0, INCB_Linker, INCB_Consonant, INCB_Extend };
 
-typedef struct {
-  const char *buf;
-  size_t len;
-  size_t i;
-  size_t cur_start;
-  int have_prev;
-
-  unsigned long prev_prop;
-  int ri_run_len;
-  int prev_is_zwj_ign_ext;
-  int last_base_is_EP;
-  int incb_state; /* GB9c: 1 after Consonant [Extend Linker]*, 2 once a
-                     Linker is among them */
-
-  unsigned long cp, prop;
-  int break_here;
-  int prev_is_Control, cur_is_Control;
-} ds__grapheme_iter_t;
-
-int ds__grapheme_iter_init(ds__grapheme_iter_t *it, const char *buf,
+int ds__grapheme_iter_init(ds_u8_grapheme_iter_t *it, const char *buf,
                            size_t len);
-int ds__grapheme_iter_next(ds__grapheme_iter_t *it, size_t *out_start,
+int ds__grapheme_iter_next(ds_u8_grapheme_iter_t *it, size_t *out_start,
                            size_t *out_len);
-
-int ds_ucd_do_init(void);
-int ds_ucd_init_once(void);
-void ds_ensure_ucd_once_lock(void);
 
 int ds_u8_next(const char *buf, size_t len, size_t *ioff,
                unsigned long *out_cp);

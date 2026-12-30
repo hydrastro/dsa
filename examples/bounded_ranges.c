@@ -28,7 +28,7 @@ int main(void) {
   if (st != DS_OK) {
     goto done;
   }
-  st = ds_bitset_set_ex(flags, 3, true);
+  st = ds_bitset_set_value(flags, 3, true);
   if (st != DS_OK) {
     goto done;
   }
@@ -42,12 +42,12 @@ int main(void) {
     goto done;
   }
   for (i = 1; i < 7; i += 2) {
-    st = ds_bitvector_set_ex(index, i, true);
+    st = ds_bitvector_set(index, i, true);
     if (st != DS_OK) {
       goto done;
     }
   }
-  st = ds_bitvector_build_ex(index);
+  st = ds_bitvector_build(index);
   if (st != DS_OK) {
     goto done;
   }
@@ -62,25 +62,25 @@ int main(void) {
   printf("Rank before 6: %lu; second set bit: %lu\n", (unsigned long)rank,
          (unsigned long)position);
   printf("Write after freeze: %s\n",
-         ds_status_name(ds_bitvector_set_ex(index, 4, true)));
+         ds_status_name(ds_bitvector_set(index, 4, true)));
   st = ds_fenwick_tree_create_context(4, &context, &balances);
   if (st != DS_OK) {
     goto done;
   }
   for (i = 0; i < 4; i++) {
-    st = ds_fenwick_tree_set_ex(balances, i, amounts[i]);
+    st = ds_fenwick_tree_set(balances, i, amounts[i]);
     if (st != DS_OK) {
       goto done;
     }
   }
-  st = ds_fenwick_tree_range_ex(balances, 1, 3, &total);
+  st = ds_fenwick_tree_range(balances, 1, 3, &total);
   if (st != DS_OK) {
     goto done;
   }
   printf("Balance over [1,3): %ld\n", total);
   printf("Oversized adjustment: %s\n",
-         ds_status_name(ds_fenwick_tree_update_ex(balances, 0, LONG_MAX)));
-  st = ds_fenwick_tree_prefix_ex(balances, 4, &total);
+         ds_status_name(ds_fenwick_tree_update(balances, 0, LONG_MAX)));
+  st = ds_fenwick_tree_prefix(balances, 4, &total);
   if (st != DS_OK) {
     goto done;
   }
@@ -97,7 +97,7 @@ int main(void) {
   }
   for (i = 0; i < 3; i++) {
     events[i].id = (int)i + 1;
-    st = ds_circular_buffer_push_ex(queue, &events[i].node, &displaced);
+    st = ds_circular_buffer_push(queue, &events[i].node, &displaced);
     if (st != DS_OK) {
       goto done;
     }

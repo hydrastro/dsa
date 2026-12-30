@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/array_span.h"
 #include <dsa/structures/weak_heap.h>
 #include <string.h>
@@ -161,6 +162,7 @@ void ds_weak_heap_destroy(ds_weak_heap_t *heap) {
 }
 
 static ds_status_t wh_reserve_bits(ds_weak_heap_t *heap, size_t count) {
+  ds_status_t alloc_status;
   size_t want;
   unsigned char *bits;
   if (count <= heap->bits_capacity) {
@@ -176,11 +178,12 @@ static ds_status_t wh_reserve_bits(ds_weak_heap_t *heap, size_t count) {
     }
     want *= 2;
   }
-  bits = (unsigned char *)ds_context_resize(
-      heap->context, heap->bits, DS_WEAK_HEAP_BITS_SIZE(heap->bits_capacity),
-      DS_WEAK_HEAP_BITS_SIZE(want));
-  if (bits == NULL) {
-    return DS_ERR_ALLOC;
+  bits = (unsigned char *)ds_request_resize(
+      &alloc_status, heap->context, heap->bits,
+      DS_WEAK_HEAP_BITS_SIZE(heap->bits_capacity),
+      DS_WEAK_HEAP_BITS_SIZE(want), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   heap->bits = bits;
   heap->bits_capacity = want;

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/core/checked.h>
@@ -137,6 +138,7 @@ bool ds_quotient_filter_contains(const ds_quotient_filter_t *f,
  * high part, remainder low), in order */
 static ds_status_t qf_decode(ds_quotient_filter_t *f, size_t b, size_t extra,
                              size_t *out_n, size_t *out_len) {
+  ds_status_t alloc_status;
   size_t s = b, len = 0, n = 0, q = b;
   bool first = true;
   while (!qf_empty(f, s) && len < f->slots) {
@@ -152,9 +154,10 @@ static ds_status_t qf_decode(ds_quotient_filter_t *f, size_t b, size_t extra,
     if (!ds_size_mul(cap, sizeof(unsigned long), &bytes)) {
       return DS_ERR_OVERFLOW;
     }
-    p = (unsigned long *)ds_context_resize(f->context, f->scratch, 0, bytes);
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = (unsigned long *)ds_request_resize(
+        &alloc_status, f->context, f->scratch, 0, bytes, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     f->scratch = p;
     f->scratch_cap = cap;

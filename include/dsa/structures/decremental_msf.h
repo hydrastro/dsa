@@ -93,6 +93,17 @@ void ds_dmsf_destroy(ds_dmsf_t *g);
  * for an edge already deleted. */
 ds_status_t ds_dmsf_delete(ds_dmsf_t *g, size_t e, size_t *out_replacement);
 
+/* Stage a second forest at level zero and apply deletions in order.
+ * Only DS_OK commits. Optional replacements[count] receives the result
+ * of each deletion on success only. Optional failed_index receives the
+ * rejected edit's index, or count for success or a batch-wide failure.
+ * Keep the outputs disjoint from each other and the inputs. Exclusive
+ * access is required. An empty batch allocates nothing. A commit
+ * invalidates borrowed addresses but preserves surviving edge IDs. */
+ds_status_t ds_dmsf_apply_atomic(ds_dmsf_t *g, const size_t *ids, size_t count,
+                                 size_t *replacements, size_t *failed_index);
+ds_status_t ds_dmsf_connected_checked(const ds_dmsf_t *g, size_t u, size_t v,
+                                      bool *out);
 bool ds_dmsf_connected(const ds_dmsf_t *g, size_t u, size_t v);
 size_t ds_dmsf_component_size(const ds_dmsf_t *g, size_t v);
 bool ds_dmsf_live(const ds_dmsf_t *g, size_t e);
@@ -108,7 +119,8 @@ size_t ds_dmsf_forest_edges(const ds_dmsf_t *g);
 double ds_dmsf_weight(const ds_dmsf_t *g);
 
 bool ds_dmsf_broken(const ds_dmsf_t *g);
-/* the structure from scratch over the live edges, all at level 0 */
+/* Stage a fresh forest over the live edges at level zero. On failure
+ * the original graph and its recovery state are unchanged. */
 ds_status_t ds_dmsf_rebuild(ds_dmsf_t *g);
 /* the levels, the forests, the lists, heaps and aggregates, invariant (i)
  * (a non-tree edge's ends are connected at its level), the tree sizes,

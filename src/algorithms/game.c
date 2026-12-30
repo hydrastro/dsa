@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/algorithms/game.h>
 #include <limits.h>
 #include <string.h>
@@ -133,6 +134,7 @@ ds_status_t ds_game_search(const ds_game_t *game, void *state, size_t depth,
                            ds_game_algorithm_t algorithm, void *out_best_move,
                            long *out_value, size_t *out_nodes,
                            ds_context_t *context) {
+  ds_status_t alloc_status;
   gm_t s;
   unsigned char *root;
   size_t n;
@@ -161,10 +163,10 @@ ds_status_t ds_game_search(const ds_game_t *game, void *state, size_t depth,
   s.level_bytes = game->max_moves * game->move_size;
   s.nodes = 1;
   s.alg = algorithm;
-  s.buf =
-      (unsigned char *)ds_context_alloc(context, (depth + 1) * s.level_bytes);
-  if (s.buf == NULL) {
-    return DS_ERR_ALLOC;
+  s.buf = (unsigned char *)ds_request_array(
+      &alloc_status, context, (depth + 1) * s.level_bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   root = s.buf;
   n = gm_moves(&s, 0, depth);

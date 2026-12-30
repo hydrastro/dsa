@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/algorithms/matrix.h>
 #include <dsa/core/checked.h>
 #include <float.h>
@@ -162,6 +163,7 @@ ds_status_t ds_matrix_multiply(const double *a, const double *b, double *c,
                                size_t n, size_t m, size_t p,
                                ds_matmul_algorithm_t algorithm, size_t param,
                                ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t s;
   size_t mx;
   size_t work;
@@ -221,9 +223,9 @@ ds_status_t ds_matrix_multiply(const double *a, const double *b, double *c,
   if (!ds_size_mul(work, sizeof(double), &work)) {
     return DS_ERR_OVERFLOW;
   }
-  pa = (double *)ds_context_alloc(context, work);
-  if (pa == NULL) {
-    return DS_ERR_ALLOC;
+  pa = (double *)ds_request_array(&alloc_status, context, work, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   pb = pa + s * s;
   pc = pb + s * s;
@@ -689,6 +691,7 @@ ds_status_t ds_lu_solve(const double *lu, const size_t *perm, size_t n,
 /* A single allocation prevents a partial reservation on a fixed arena. */
 static ds_status_t mx_lu_workspace(size_t n, size_t extra, ds_context_t *ctx,
                                    double **data, size_t **perm) {
+  ds_status_t alloc_status;
   size_t count;
   size_t offset;
   size_t bytes;
@@ -699,9 +702,9 @@ static ds_status_t mx_lu_workspace(size_t n, size_t extra, ds_context_t *ctx,
       !ds_size_mul_add(n, sizeof(size_t), offset, &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  block = (unsigned char *)ds_context_alloc(ctx, bytes);
-  if (block == NULL) {
-    return DS_ERR_ALLOC;
+  block = (unsigned char *)ds_request_array(&alloc_status, ctx, bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   *data = (double *)(void *)block;
   *perm = (size_t *)(void *)(block + offset);

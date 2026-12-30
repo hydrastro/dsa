@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/context.h>
 #include <string.h>
@@ -73,14 +74,34 @@ void ds_context_set_diagnostic_sink(ds_context_t *context,
   context->reporter.sink = sink;
 }
 
+ds_status_t ds_context_check_allocator(const ds_context_t *context) {
+  if (context == NULL) {
+    context = ds_default_context();
+  }
+  return context->alloc != NULL && context->free != NULL
+             ? DS_OK : DS_ERR_UNSUPPORTED;
+}
+
+static ds_status_t ctx_owner(ds_context_t *context) {
+  if (context->alloc == NULL) {
+    return DS_CONTEXT_ERROR(context, DS_ERR_UNSUPPORTED,
+                            "ds.alloc/alloc_unsupported", "context",
+                            "Allocator callback is unavailable");
+  }
+  if (context->free == NULL) {
+    return DS_CONTEXT_ERROR(context, DS_ERR_UNSUPPORTED,
+                            "ds.alloc/free_unsupported", "context",
+                            "Release callback is unavailable");
+  }
+  return DS_OK;
+}
+
 void *ds_context_alloc(ds_context_t *context, size_t size) {
   void *memory;
   if (context == NULL) {
     context = ds_default_context();
   }
-  if (context->alloc == NULL) {
-    DS_CONTEXT_ERROR(context, DS_ERR_UNSUPPORTED, "ds.alloc/alloc_unsupported",
-                     "context", "Allocator callback is unavailable");
+  if (ctx_owner(context) != DS_OK) {
     return NULL;
   }
   memory = context->alloc(size, context->user);
@@ -145,6 +166,9 @@ void *ds_context_calloc(ds_context_t *context, size_t count, size_t size) {
     }
     return memory;
   }
+  if (ctx_owner(context) != DS_OK) {
+    return NULL;
+  }
   memory = context->calloc(count, size, context->user);
   if (memory == NULL && bytes != 0) {
     DS_CONTEXT_ERROR(context, DS_ERR_ALLOC, "ds.alloc/calloc_failed",
@@ -157,6 +181,9 @@ void *ds_context_realloc(ds_context_t *context, void *ptr, size_t size) {
   void *memory;
   if (context == NULL) {
     context = ds_default_context();
+  }
+  if (ctx_owner(context) != DS_OK) {
+    return NULL;
   }
   if (context->realloc == NULL) {
     DS_CONTEXT_ERROR(context, DS_ERR_UNSUPPORTED, "ds.alloc/realloc_unsupported",
@@ -214,19 +241,126 @@ void *ds_context_resize_array(ds_context_t *context, void *ptr, size_t used,
   return ds_context_resize(context, ptr, live, bytes);
 }
 
-void ds_context_free(ds_context_t *context, void *ptr) {
+ds_status_t ds_context_free(ds_context_t *context, void *ptr) {
   if (ptr == NULL) {
-    return;
+    return DS_OK;
   }
   if (context == NULL) {
     context = ds_default_context();
   }
   if (context->free == NULL) {
-    DS_CONTEXT_ERROR(context, DS_ERR_UNSUPPORTED, "ds.alloc/free_unsupported",
-                     "context", "Release callback is unavailable");
-    return;
+    return DS_CONTEXT_ERROR(context, DS_ERR_UNSUPPORTED,
+                            "ds.alloc/free_unsupported", "context",
+                            "Release callback is unavailable");
   }
   context->free(ptr, context->user);
+  return DS_OK;
+}
+
+ds_status_t ds_context_try_resize(ds_context_t *context, void *ptr,
+                                  size_t used, size_t count, size_t size,
+                                  void **out) {
+  size_t bytes, live;
+  if (out == NULL) {
+    return DS_ERR_NULL;
+  }
+  *out = NULL;
+  if (!ctx_bytes(context, count, size, &bytes) ||
+      !ctx_bytes(context, used, size, &live)) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (bytes == 0) {
+    return ds_context_free(context, ptr);
+  }
+  if (context == NULL) {
+    context = ds_default_context();
+  }
+  if (ctx_owner(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  *out = ds_context_resize(context, ptr, live, bytes);
+  return *out != NULL ? DS_OK : DS_ERR_ALLOC;
+}
+
+ds_status_t ds_context_try_alloc(ds_context_t *context, size_t count,
+                                 size_t size, void **out) {
+  return ds_context_try_resize(context, NULL, 0, count, size, out);
+}
+
+ds_status_t ds_context_try_calloc(ds_context_t *context, size_t count,
+                                  size_t size, void **out) {
+  size_t bytes;
+  if (out == NULL) {
+    return DS_ERR_NULL;
+  }
+  *out = NULL;
+  if (!ctx_bytes(context, count, size, &bytes)) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (bytes == 0) {
+    return DS_OK;
+  }
+  if (context == NULL) {
+    context = ds_default_context();
+  }
+  if (ctx_owner(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  *out = ds_context_calloc(context, count, size);
+  return *out != NULL ? DS_OK : DS_ERR_ALLOC;
+}
+
+void *ds_request_array(ds_status_t *status, ds_context_t *ctx,
+                       size_t count, size_t width) {
+  void *memory;
+  if (count == 0 || width == 0) {
+    count = width = 1;
+  }
+  *status = ds_context_try_alloc(ctx, count, width, &memory);
+  return memory;
+}
+
+void *ds_request_zeroed(ds_status_t *status, ds_context_t *ctx,
+                        size_t count, size_t width) {
+  void *memory;
+  if (count == 0 || width == 0) {
+    count = width = 1;
+  }
+  *status = ds_context_try_calloc(ctx, count, width, &memory);
+  return memory;
+}
+
+void *ds_request_extra(ds_status_t *status, ds_context_t *ctx,
+                       size_t count, size_t extra, size_t width) {
+  size_t total;
+  if (!ds_size_add(count, extra, &total)) {
+    *status = DS_CONTEXT_ERROR(ctx, DS_ERR_OVERFLOW, "ds.alloc/size_overflow",
+                               "context", "Element count overflows size_t");
+    return NULL;
+  }
+  return ds_request_array(status, ctx, total, width);
+}
+
+void *ds_request_matrix(ds_status_t *status, ds_context_t *ctx,
+                        size_t rows, size_t columns, size_t width) {
+  size_t count;
+  if (!ctx_bytes(ctx, rows, columns, &count)) {
+    *status = DS_ERR_OVERFLOW;
+    return NULL;
+  }
+  return ds_request_array(status, ctx, count, width);
+}
+
+void *ds_request_resize(ds_status_t *status, ds_context_t *ctx, void *ptr,
+                        size_t used, size_t count, size_t width) {
+  void *memory;
+  if (count == 0 || width == 0) {
+    *status = DS_CONTEXT_ERROR(ctx, DS_ERR_RANGE, "ds.alloc/empty_resize",
+                               "context", "A nonempty block is required");
+    return NULL;
+  }
+  *status = ds_context_try_resize(ctx, ptr, used, count, width, &memory);
+  return memory;
 }
 
 static ds_reporter_t *ctx_reports(ds_context_t *context) {

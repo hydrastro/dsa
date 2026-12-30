@@ -135,4 +135,16 @@ side-effect-free aggregate callbacks. The transaction covers the object.
 It cannot undo external callback effects or reclaim space from an arena
 whose free operation does nothing.
 
-See [replacing a route](../examples/route_update.c).
+For weighted networks, [replacing cables](../examples/network_maintenance.c)
+uses `ds_dyn_msf_apply_atomic`. It copies the edge slots and free list,
+applies all edits in order, and builds one forest from the final records.
+A deletion can release an ID for immediate reuse by a later insertion.
+For a fixed edge set, `ds_dmsf_apply_atomic` stages a fresh forest and
+replays deletions in order so it can report each replacement edge.
+Both publish the optional output array only on success. A rejected edit
+reports its index. Setup or final build failures report the batch length.
+Each rebuild also stages a second forest, so a failed recovery can be
+retried. Use the individual updates when a second forest would cost too
+much memory and recovery from the live edge set is acceptable.
+
+See also [replacing a route](../examples/route_update.c).

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/core/checked.h>
@@ -273,6 +274,7 @@ static void sf_rank_clear(ds_sf_rank_t *k) {
 
 /* lengthen the rank list for n items, from the garbage first */
 static ds_status_t sf_grow(ds_sf_heap_t *h, size_t n, size_t ceil_lg) {
+  ds_status_t alloc_status;
   size_t need = sf_ranks_for(n, ceil_lg);
   while (sf_ranks(h) < need) {
     ds_sf_rank_t *k = h->garbage;
@@ -282,9 +284,10 @@ static ds_status_t sf_grow(ds_sf_heap_t *h, size_t n, size_t ceil_lg) {
         h->garbage_tail = NULL;
       }
     } else {
-      k = (ds_sf_rank_t *)ds_context_alloc(h->context, sizeof(*k));
-      if (k == NULL) {
-        return DS_ERR_ALLOC;
+      k = (ds_sf_rank_t *)ds_request_array(
+          &alloc_status, h->context, sizeof(*k), 1);
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
     }
     sf_rank_clear(k);
@@ -776,6 +779,7 @@ static void sf_insert(ds_sf_heap_t *h, ds_sf_node_t *n) {
 
 ds_status_t ds_sf_heap_push(ds_sf_heap_t *h, const void *item,
                             ds_sf_cell_t **out_handle) {
+  ds_status_t alloc_status;
   ds_sf_node_t *n;
   ds_sf_cell_t *c;
   if (h == NULL || item == NULL) {
@@ -785,10 +789,10 @@ ds_status_t ds_sf_heap_push(ds_sf_heap_t *h, const void *item,
     return DS_ERR_OVERFLOW;
   }
   if (h->record == NULL) {
-    h->record =
-        (ds_sf_record_t *)ds_context_alloc(h->context, sizeof(ds_sf_record_t));
-    if (h->record == NULL) {
-      return DS_ERR_ALLOC;
+    h->record = (ds_sf_record_t *)ds_request_array(
+        &alloc_status, h->context, sizeof(ds_sf_record_t), 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     h->record->active = 1;
     h->record->owned = 1;
@@ -797,15 +801,16 @@ ds_status_t ds_sf_heap_push(ds_sf_heap_t *h, const void *item,
   if (sf_grow(h, h->size + 1, sf_next_lg(h)) != DS_OK) {
     return DS_ERR_ALLOC;
   }
-  n = (ds_sf_node_t *)ds_context_alloc(h->context, sizeof(ds_sf_node_t));
-  if (n == NULL) {
-    return DS_ERR_ALLOC;
+  n = (ds_sf_node_t *)ds_request_array(
+      &alloc_status, h->context, sizeof(ds_sf_node_t), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
-  c = (ds_sf_cell_t *)ds_context_alloc(h->context,
-                                       sf_item_at() + h->item_size);
-  if (c == NULL) {
+  c = (ds_sf_cell_t *)ds_request_array(
+      &alloc_status, h->context, sf_item_at() + h->item_size, 1);
+  if (alloc_status != DS_OK) {
     ds_context_free(h->context, n);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
   memcpy(sf_item(c), item, h->item_size);
   c->node = n;

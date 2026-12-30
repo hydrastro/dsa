@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/algorithms/alternating_tm.h>
 #include <dsa/algorithms/game.h>
@@ -41,6 +42,7 @@ static bool at_equal(const void *a, const void *b, void *user) {
 
 /* room for `more` bytes past the used ones and the slot of a candidate */
 static ds_status_t at_reserve(at_store_t *s, size_t more) {
+  ds_status_t alloc_status;
   if (s->used > (size_t)-1 - more) {
     return DS_ERR_OVERFLOW;
   }
@@ -53,10 +55,10 @@ static ds_status_t at_reserve(at_store_t *s, size_t more) {
       }
       cap *= 2;
     }
-    b = (unsigned char *)ds_context_resize(
-        s->context, s->bytes, s->used, cap);
-    if (b == NULL) {
-      return DS_ERR_ALLOC;
+    b = (unsigned char *)ds_request_resize(
+        &alloc_status, s->context, s->bytes, s->used, cap, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     s->bytes = b;
     s->cap = cap;
@@ -70,10 +72,10 @@ static ds_status_t at_reserve(at_store_t *s, size_t more) {
     if (cap > (size_t)-1 / sizeof(size_t)) {
       return DS_ERR_OVERFLOW;
     }
-    a = (size_t *)ds_context_resize_array(
-        s->context, s->at, s->at_cap, cap, sizeof(size_t));
-    if (a == NULL) {
-      return DS_ERR_ALLOC;
+    a = (size_t *)ds_request_resize(
+        &alloc_status, s->context, s->at, s->at_cap, cap, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     s->at = a;
     s->at_cap = cap;
@@ -172,16 +174,17 @@ typedef struct at_graph {
 } at_graph_t;
 
 static ds_status_t at_edge(at_graph_t *g, ds_context_t *ctx, size_t to) {
+  ds_status_t alloc_status;
   if (g->edges == g->edge_cap) {
     size_t cap = g->edge_cap < 64 ? 64 : g->edge_cap * 2;
     size_t *p;
     if (cap > (size_t)-1 / sizeof(size_t)) {
       return DS_ERR_OVERFLOW;
     }
-    p = (size_t *)ds_context_resize_array(
-        ctx, g->succ, g->edges, cap, sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = (size_t *)ds_request_resize(
+        &alloc_status, ctx, g->succ, g->edges, cap, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     g->succ = p;
     g->edge_cap = cap;
@@ -192,6 +195,7 @@ static ds_status_t at_edge(at_graph_t *g, ds_context_t *ctx, size_t to) {
 
 static ds_status_t at_offset(at_graph_t *g, ds_context_t *ctx, size_t i,
                              size_t value) {
+  ds_status_t alloc_status;
   if (i >= g->offset_cap) {
     size_t cap = g->offset_cap < 64 ? 64 : g->offset_cap * 2;
     size_t *p;
@@ -201,10 +205,10 @@ static ds_status_t at_offset(at_graph_t *g, ds_context_t *ctx, size_t i,
     if (cap > (size_t)-1 / sizeof(size_t)) {
       return DS_ERR_OVERFLOW;
     }
-    p = (size_t *)ds_context_resize_array(
-        ctx, g->offset, g->offset_cap, cap, sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = (size_t *)ds_request_resize(
+        &alloc_status, ctx, g->offset, g->offset_cap, cap, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     g->offset = p;
     g->offset_cap = cap;

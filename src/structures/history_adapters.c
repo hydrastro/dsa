@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/history_adapters.h>
 #include <limits.h>
@@ -322,6 +323,7 @@ ds_status_t ds_history_branch_merge_keyed(
     ds_history_branch_t *target, ds_history_branch_t *source,
     unsigned long from_time, unsigned long through_time, unsigned int flags,
     const ds_history_keyed_merge_t *config, size_t *out_merged) {
+  ds_status_t alloc_status;
   hk_state_t state;
   ds_history_branch_t *branch;
   ds_status_t st;
@@ -343,10 +345,10 @@ ds_status_t ds_history_branch_merge_keyed(
   state.config = config;
   state.lo = config->target_from_time;
   state.hi = config->target_through_time;
-  state.key =
-      (unsigned char *)ds_context_alloc(config->context, config->key_size);
-  if (state.key == NULL) {
-    return DS_ERR_ALLOC;
+  state.key = (unsigned char *)ds_request_array(
+      &alloc_status, config->context, config->key_size, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   st = ds_map_init(&state.map, config->map, config->key_size,
                    sizeof(hk_record_t), hk_hash, hk_equal, &state,

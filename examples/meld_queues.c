@@ -35,8 +35,14 @@ static ds_status_t jobs(bool keep_handles) {
   int i, x;
 
   ds_context_init(&context);
-  ds_arena_init(&arena, storage, sizeof storage);
-  ds_context_use_arena(&context, &arena);
+  st = ds_arena_init(&arena, storage, sizeof storage);
+  if (st != DS_OK) {
+    return st;
+  }
+  st = ds_context_use_arena(&context, &arena);
+  if (st != DS_OK) {
+    return st;
+  }
   st = ds_pq_init(&p, ds_pq_pairing_ops(), sizeof(int), ascending, NULL,
                   &context);
   if (st != DS_OK) {
@@ -89,7 +95,7 @@ static ds_status_t jobs(bool keep_handles) {
 done:
   ds_pq_destroy(&q);
   ds_pq_destroy(&p);
-  ds_arena_destroy(&arena, NULL);
+  ds_arena_destroy(&arena);
   return st;
 }
 

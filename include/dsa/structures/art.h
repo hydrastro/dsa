@@ -27,7 +27,7 @@ extern "C" {
  * destruction iterative with O(1) auxiliary memory.
  */
 
-typedef struct art ds_art_t;
+typedef struct ds_art ds_art_t;
 
 /* NULL when memory runs out */
 /* Context owns all internal storage and must outlive the container. NULL
@@ -38,11 +38,8 @@ ds_status_t ds_art_create_context(ds_context_t *context, ds_art_t **out);
 ds_art_t *ds_art_create(ds_context_t *context);
 /* DS_OK for a new key, DS_EXISTS for an update. Errors leave the tree and
  * borrowed values unchanged; every allocation precedes the commit. */
-ds_status_t ds_art_insert_ex(ds_art_t *art, const unsigned char *key,
-                             size_t key_length, void *value);
-/* true for a new key; false on update or failure (use _ex to distinguish). */
-bool ds_art_insert(ds_art_t *art, const unsigned char *key, size_t key_length,
-                   void *value);
+ds_status_t ds_art_insert(ds_art_t *art, const unsigned char *key,
+                          size_t key_length, void *value);
 bool ds_art_contains(ds_art_t *art, const unsigned char *key,
                      size_t key_length);
 void *ds_art_get(ds_art_t *art, const unsigned char *key, size_t key_length);

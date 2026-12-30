@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <ctype.h>
 #include <dsa/algorithms/matrix.h>
@@ -82,6 +83,7 @@ ds_status_t ds_sdp_set_rhs(ds_sdp_t *p, size_t i, double value) {
 
 ds_status_t ds_sdp_add(ds_sdp_t *p, size_t k, size_t block, size_t row,
                        size_t col, double value) {
+  ds_status_t alloc_status;
   ds_sdp_entry_t *e;
   if (p == NULL || p->dim == NULL) {
     return DS_ERR_NULL;
@@ -99,10 +101,11 @@ ds_status_t ds_sdp_add(ds_sdp_t *p, size_t k, size_t block, size_t row,
     if (cap > (size_t)-1 / sizeof(ds_sdp_entry_t)) {
       return DS_ERR_OVERFLOW;
     }
-    q = (ds_sdp_entry_t *)ds_context_resize_array(
-        p->context, p->entry, p->capacity, cap, sizeof(ds_sdp_entry_t));
-    if (q == NULL) {
-      return DS_ERR_ALLOC;
+    q = (ds_sdp_entry_t *)ds_request_resize(
+        &alloc_status, p->context, p->entry, p->capacity, cap,
+        sizeof(ds_sdp_entry_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     p->entry = q;
     p->capacity = cap;
@@ -172,6 +175,7 @@ static bool sd_double(const char **s, double *out) {
 
 ds_status_t ds_sdp_parse_sdpa(ds_sdp_t *p, const char *text,
                               ds_context_t *context) {
+  ds_status_t alloc_status;
   const char *s = text;
   long m;
   long nb;
@@ -204,9 +208,10 @@ ds_status_t ds_sdp_parse_sdpa(ds_sdp_t *p, const char *text,
     return DS_ERR_INVALID;
   }
   s = sd_line(s);
-  sizes = (long *)ds_context_alloc(context, (size_t)nb * sizeof(long));
-  if (sizes == NULL) {
-    return DS_ERR_ALLOC;
+  sizes = (long *)ds_request_array(
+      &alloc_status, context, (size_t)nb * sizeof(long), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (i = 0; i < nb; i++) {
     if (!sd_long(&s, &sizes[i]) || sizes[i] == 0) {
@@ -1451,6 +1456,7 @@ static int sd_cmp_pair(const void *x, const void *y) {
 ds_status_t ds_sdp_lovasz_theta(size_t n, const size_t *u, const size_t *v,
                                 size_t edges, double *out,
                                 ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t *pair;
   size_t k = 0;
   size_t i;
@@ -1474,9 +1480,10 @@ ds_status_t ds_sdp_lovasz_theta(size_t n, const size_t *u, const size_t *v,
   if (n > (size_t)LONG_MAX || edges > (size_t)-1 / (2 * sizeof(size_t))) {
     return DS_ERR_OVERFLOW;
   }
-  pair = (size_t *)ds_context_alloc(context, (2 * edges + 2) * sizeof(size_t));
-  if (pair == NULL) {
-    return DS_ERR_ALLOC;
+  pair = (size_t *)ds_request_array(
+      &alloc_status, context, (2 * edges + 2) * sizeof(size_t), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (i = 0; i < edges; i++) {
     if (u[i] != v[i]) {

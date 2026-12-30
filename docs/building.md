@@ -147,6 +147,18 @@ Keep both files together. For a linker with a different spelling of the
 shared library name option, override `SONAME_FLAGS`. Include the ABI number
 in that name. Recompile all consumers when changing public struct layouts.
 
+### Checking exported names
+
+The full Make build uses a GNU-style ELF version script. Set `EXPORT_FLAGS`
+to the platform's linker option when using another linker. The CMake
+build uses the same symbol list for ELF, Apple and Windows shared libraries.
+To compare the installed declarations, the symbol list and the actual ELF
+exports, run `make check-exports` with Python 3.7 or newer and GNU
+`nm`. The `NM` environment variable selects the tool. When intentionally
+changing the API, run `python3 tools/exports.py refresh`, review the diff
+of `tools/exports.txt` and rebuild. This check compares names only.
+Review signatures, enum values and layouts separately.
+
 ## Byte width and checksums
 
 The full library targets eight-bit bytes. On a wider machine, select modules
@@ -222,8 +234,10 @@ ds_arena_t arena;
 ds_context_t context;
 
 ds_context_init(&context);
-ds_arena_init(&arena, storage, sizeof storage);
-ds_context_use_arena(&context, &arena);
+if (ds_arena_init(&arena, storage, sizeof storage) != DS_OK ||
+    ds_context_use_arena(&context, &arena) != DS_OK) {
+  return EXIT_FAILURE;
+}
 ```
 
 Pass `&context` to constructors and keep the context, arena and storage

@@ -116,7 +116,10 @@ static ds_status_t jf_build(const ds_jellyfish_t *t, unsigned char *items,
     list->nil->next = list->nil;
     list->head = list->tail = list->nil;
     for (j = 0; j < each + (i < extra ? 1 : 0); j++) {
-      ds_list_append(list, &jf_item(t, s, at++)->link);
+      st = ds_list_append(list, &jf_item(t, s, at++)->link);
+      if (st != DS_OK) {
+        goto fail;
+      }
     }
     if (i < bodies) {
       s->body[i].rank = i;

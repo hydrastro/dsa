@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/callback.h"
 #include "core/retain.h"
 #include <dsa/structures/persistent_rbt.h>
@@ -835,6 +836,7 @@ static ds_prbt_node_t *prbt_select_node(ds_prbt_node_t *node, size_t rank) {
 }
 
 ds_status_t ds_prbt_create_ex(const ds_prbt_config_t *config, ds_prbt_t **out) {
+  ds_status_t alloc_status;
   ds_prbt_t *tree;
   if (out == NULL) {
     return DS_ERR_NULL;
@@ -851,9 +853,10 @@ ds_status_t ds_prbt_create_ex(const ds_prbt_config_t *config, ds_prbt_t **out) {
       (config->clone_value != NULL && config->clone_value_ex != NULL)) {
     return DS_ERR_INVALID;
   }
-  tree = (ds_prbt_t *)ds_context_alloc(config->context, sizeof(*tree));
-  if (tree == NULL) {
-    return DS_ERR_ALLOC;
+  tree = (ds_prbt_t *)ds_request_array(
+      &alloc_status, config->context, sizeof(*tree), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   tree->config = *config;
   if (tree->config.context == NULL) {

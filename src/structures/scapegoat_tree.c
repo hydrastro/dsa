@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/scapegoat_tree.h>
 #include <string.h>
@@ -55,40 +56,42 @@ size_t ds_scapegoat_tree_size(const ds_scapegoat_tree_t *t) {
 }
 
 static ds_status_t sg_grow(ds_scapegoat_tree_t *t) {
+  ds_status_t alloc_status;
   size_t cap = t->capacity < 8 ? 8 : t->capacity * 2;
   void *p;
   if (cap <= t->capacity || cap > ((size_t)-1) / t->elem_size ||
       cap > ((size_t)-1) / sizeof(size_t) - 1) {
     return DS_ERR_OVERFLOW;
   }
-  p = ds_context_resize_array(
-      t->context, t->data, t->capacity, cap, t->elem_size);
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->data, t->capacity, cap, t->elem_size);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->data = (unsigned char *)p;
-  p = ds_context_resize_array(
-      t->context, t->left, t->capacity, cap, sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->left, t->capacity, cap, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->left = (size_t *)p;
-  p = ds_context_resize_array(
-      t->context, t->right, t->capacity, cap, sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->right, t->capacity, cap, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->right = (size_t *)p;
-  p = ds_context_resize_array(
-      t->context, t->path, (t->capacity + 1), (cap + 1), sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->path, (t->capacity + 1), (cap + 1),
+      sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->path = (size_t *)p;
-  p = ds_context_resize_array(
-      t->context, t->order, t->capacity, cap, sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->order, t->capacity, cap, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->order = (size_t *)p;
   t->capacity = cap;

@@ -6,7 +6,7 @@
  * design): thousands of timeouts with O(1) start and cancel.
  *
  * Timers are intrusive: embed a ds_timer_t in your own struct and recover the
- * struct in the callback (CAST / offsetof). The wheel itself is a fixed array
+ * struct in the callback (DS_CAST / offsetof). The wheel itself is a fixed array
  * of list heads, so it never allocates and can live in static storage, which
  * suits interrupt-driven or bare-metal schedulers.
  *

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/algorithms/numeric.h>
@@ -83,6 +84,7 @@ static ds_status_t qr_state(size_t count, ds_context_t *ctx,
 static ds_status_t qr_table(size_t count, size_t limit,
                             ds_qref_oracle_fn oracle, void *user,
                             ds_context_t *ctx, size_t **out) {
+  ds_status_t alloc_status;
   size_t i, bytes, *table;
   ds_status_t st;
   *out = NULL;
@@ -92,9 +94,9 @@ static ds_status_t qr_table(size_t count, size_t limit,
   if (!ds_size_mul(count, sizeof(size_t), &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  table = (size_t *)ds_context_alloc(ctx, bytes);
-  if (table == NULL) {
-    return DS_ERR_ALLOC;
+  table = (size_t *)ds_request_array(&alloc_status, ctx, bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (i = 0; i < count; i++) {
     st = oracle(i, &table[i], user);

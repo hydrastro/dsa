@@ -16,12 +16,11 @@ extern "C" {
  * "mutable" phase (set/clear); calling ds_bitvector_build freezes the contents
  * and computes a two-level rank index (superblocks + blocks) so that rank1
  * answers in O(1) and select1 in O(log n) via binary search over the index.
- * A successful build freezes the vector. The direct setter ignores
- * further writes, and set_ex reports DS_ERR_STATE for a valid index.
+ * A successful build freezes the vector. Subsequent writes report DS_ERR_STATE for a valid index.
  * Repeating build on a frozen vector succeeds without allocating.
  */
 
-typedef struct bitvector {
+typedef struct ds_bitvector {
   unsigned long *words;
   size_t num_bits;
   size_t num_words;
@@ -40,11 +39,10 @@ typedef struct bitvector {
 /* NULL when memory runs out */
 
 ds_bitvector_t *ds_bitvector_create(size_t num_bits, ds_context_t *context);
-void ds_bitvector_set(ds_bitvector_t *bv, size_t index, bool value);
 /* Checked set rejects writes after build (DS_ERR_STATE). Checked rank/select
  * require a completed build; errors preserve outputs. Rank accepts
  * 0..num_bits; select returns DS_NOT_FOUND when k has no corresponding bit. */
-ds_status_t ds_bitvector_set_ex(ds_bitvector_t *bv, size_t index, bool value);
+ds_status_t ds_bitvector_set(ds_bitvector_t *bv, size_t index, bool value);
 ds_status_t ds_bitvector_rank1_ex(ds_bitvector_t *bv, size_t index,
                                   size_t *out);
 ds_status_t ds_bitvector_rank0_ex(ds_bitvector_t *bv, size_t index,
@@ -52,12 +50,9 @@ ds_status_t ds_bitvector_rank0_ex(ds_bitvector_t *bv, size_t index,
 ds_status_t ds_bitvector_select1_ex(ds_bitvector_t *bv, size_t k, size_t *out);
 ds_status_t ds_bitvector_select0_ex(ds_bitvector_t *bv, size_t k, size_t *out);
 bool ds_bitvector_get(ds_bitvector_t *bv, size_t index);
-/* Direct build leaves the vector mutable on allocation failure.
- * Use build_ex to check for success before calling rank or select. */
-void ds_bitvector_build(ds_bitvector_t *bv);
 /* DS_ERR_ALLOC when the rank directory cannot be allocated, with the
  * vector unchanged */
-ds_status_t ds_bitvector_build_ex(ds_bitvector_t *bv);
+ds_status_t ds_bitvector_build(ds_bitvector_t *bv);
 size_t ds_bitvector_size(ds_bitvector_t *bv);
 size_t ds_bitvector_count_ones(ds_bitvector_t *bv);
 /* rank1(i): number of set bits in [0, i). rank0(i) = i - rank1(i). */

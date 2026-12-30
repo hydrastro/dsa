@@ -52,7 +52,7 @@ typedef struct art_leaf {
   unsigned char key[1];
 } art_leaf_t;
 
-struct art {
+struct ds_art {
   art_node_t *root;
   size_t size;
   ds_context_t *context; /* borrowed allocation owner */
@@ -339,12 +339,16 @@ ds_status_t ds_art_create_context(ds_context_t *context, ds_art_t **out) {
   if (out == NULL) {
     return DS_ERR_NULL;
   }
+  *out = NULL;
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = art_create_internal(context != NULL ? context : ds_default_context());
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
 }
 
-ds_status_t ds_art_insert_ex(ds_art_t *a, const unsigned char *key, size_t len,
-                             void *value) {
+ds_status_t ds_art_insert(ds_art_t *a, const unsigned char *key, size_t len,
+                          void *value) {
   art_node_t **ref;
   size_t depth = 0;
   if (a == NULL || (key == NULL && len != 0)) {
@@ -489,11 +493,6 @@ ds_status_t ds_art_insert_ex(ds_art_t *a, const unsigned char *key, size_t len,
     }
     depth++;
   }
-}
-
-bool ds_art_insert(ds_art_t *a, const unsigned char *key, size_t len,
-                   void *value) {
-  return ds_art_insert_ex(a, key, len, value) == DS_OK;
 }
 
 static art_leaf_t *art_search(ds_art_t *a, const unsigned char *key,

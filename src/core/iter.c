@@ -77,9 +77,8 @@ static ds_status_t iter_ready(const ds_iter_t *it) {
   return it->status < DS_OK ? it->status : DS_OK;
 }
 
-static ds_status_t iter_move(ds_iter_t *it, bool reverse) {
+static ds_status_t iter_begin(ds_iter_t *it, bool reverse) {
   ds_status_t st = iter_ready(it);
-  size_t index;
   if (st != DS_OK) {
     return st;
   }
@@ -95,10 +94,13 @@ static ds_status_t iter_move(ds_iter_t *it, bool reverse) {
                     it->position == it->length))) {
     return DS_STOP;
   }
-  index = reverse ? it->position - 1 : it->position;
-  it->item.index = index;
+  it->item.index = reverse ? it->position - 1 : it->position;
   it->active = true;
-  st = it->step(it, reverse, &it->item);
+  return DS_OK;
+}
+
+static ds_status_t iter_finish(ds_iter_t *it, bool reverse, ds_status_t st) {
+  size_t index = reverse ? it->position - 1 : it->position;
   it->active = false;
   if (st == DS_STOP && (reverse || (it->traits & DS_ITER_SIZED) != 0)) {
     st = DS_ERR_CALLBACK;
@@ -118,6 +120,15 @@ static ds_status_t iter_move(ds_iter_t *it, bool reverse) {
     DS_RESET_OBJECT(ds_iter_item_t, it->item);
   }
   return st;
+}
+
+static ds_status_t iter_move(ds_iter_t *it, bool reverse) {
+  ds_status_t st = iter_begin(it, reverse);
+  if (st != DS_OK) {
+    return st;
+  }
+  st = it->step(it, reverse, &it->item);
+  return iter_finish(it, reverse, st);
 }
 
 ds_status_t ds_iter_next(ds_iter_t *it) { return iter_move(it, false); }
@@ -188,36 +199,64 @@ ds_status_t ds_iter_for_each(ds_iter_t *it, ds_iter_visit_fn visit, void *user) 
   return st == DS_STOP ? DS_OK : st;
 }
 
-static ds_status_t iter_stream_step(ds_iter_t *it, bool reverse,
+/* Each borrowed stream carries its own return link. Enter and finish
+ * each nested cursor exactly once per pull, even on an error. Rejected
+ * items and the second half of a chain resume at the consuming adapter.
+ * The outer iter_move owns the root's begin/finish pair. */
+static ds_status_t iter_stream_step(ds_iter_t *root, bool reverse,
                                     ds_iter_item_t *out) {
-  ds_iter_t *in = it->cursor.stream.input;
+  ds_iter_t *it = root;
+  ds_iter_t *in;
   ds_status_t st;
   (void)reverse;
-  if (it->cursor.stream.predicate != NULL) {
-    st = ds_iter_find(in, it->cursor.stream.predicate, it->user);
-    if (st == DS_NOT_FOUND) {
-      return DS_STOP;
+  (void)out;
+  for (;;) {
+    in = it->cursor.stream.input;
+    st = iter_begin(in, false);
+    if (st == DS_OK) {
+      if (in->step == iter_stream_step) {
+        in->cursor.stream.parent = it;
+        it = in;
+        continue;
+      }
+      st = in->step(in, false, &in->item);
+      st = iter_finish(in, false, st);
     }
-  } else {
-    st = ds_iter_next(in);
-    if (st == DS_STOP && it->cursor.stream.second != NULL) {
-      in = it->cursor.stream.second;
-      it->cursor.stream.input = in;
-      it->cursor.stream.second = NULL;
-      st = ds_iter_next(in);
+    for (;;) {
+      if (st == DS_STOP && it->cursor.stream.second != NULL) {
+        it->cursor.stream.input = it->cursor.stream.second;
+        it->cursor.stream.second = NULL;
+        break;
+      }
+      if (st == DS_OK && it->cursor.stream.predicate != NULL) {
+        bool keep = false;
+        in->active = true;
+        st = ds_callback_status(
+            it->cursor.stream.predicate(&in->item, &keep, it->user));
+        in->active = false;
+        if (st == DS_OK && !keep) {
+          break;
+        }
+      }
+      if (st == DS_OK) {
+        if (it->cursor.stream.transform == NULL) {
+          it->item = in->item;
+        } else {
+          in->active = true;
+          st = ds_callback_status(
+              it->cursor.stream.transform(&in->item, &it->item, it->user));
+          in->active = false;
+        }
+      }
+      if (it == root) {
+        return st;
+      }
+      in = it;
+      it = in->cursor.stream.parent;
+      in->cursor.stream.parent = NULL;
+      st = iter_finish(in, false, st);
     }
   }
-  if (st != DS_OK) {
-    return st;
-  }
-  if (it->cursor.stream.transform == NULL) {
-    *out = in->item;
-    return DS_OK;
-  }
-  in->active = true;
-  st = ds_callback_status(it->cursor.stream.transform(&in->item, out, it->user));
-  in->active = false;
-  return st;
 }
 
 static ds_status_t iter_stream(ds_iter_t *out, ds_iter_t *input,

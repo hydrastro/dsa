@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/algorithms/anneal.h>
 #include <math.h>
@@ -164,6 +165,7 @@ ds_status_t ds_anneal_run(const ds_anneal_problem_t *problem,
                           const ds_anneal_config_t *config, ds_rng_t *rng,
                           void *state, void *best, ds_anneal_result_t *result,
                           ds_context_t *context) {
+  ds_status_t alloc_status;
   an_run_t r;
   ds_anneal_result_t res;
   double energy;
@@ -193,11 +195,11 @@ ds_status_t ds_anneal_run(const ds_anneal_problem_t *problem,
   r.c = config;
   r.rng = rng;
   r.state = state;
-  r.scratch = (unsigned char *)ds_context_alloc(
-      context,
-      problem->propose != NULL ? problem->move_size : problem->state_size);
-  if (r.scratch == NULL) {
-    return DS_ERR_ALLOC;
+  r.scratch = (unsigned char *)ds_request_array(
+      &alloc_status, context,
+      problem->propose != NULL ? problem->move_size : problem->state_size, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   if (problem->propose == NULL && problem->clone != NULL) {
     /* the candidate buffer is a state of its own */

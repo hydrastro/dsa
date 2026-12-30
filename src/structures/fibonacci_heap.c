@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/fibonacci_heap.h>
 #include <string.h>
@@ -59,6 +60,9 @@ ds_fibonacci_heap_create_context(ds_fibonacci_heap_compare_fn compare,
   if (compare == NULL) {
     return DS_ERR_NULL;
   }
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = fib_create_internal(
       NULL, context != NULL ? context : ds_default_context(), compare, user);
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
@@ -90,8 +94,8 @@ static void fib_list_remove(ds_fibonacci_heap_node_t *node) {
   node->right = node;
 }
 
-void ds_fibonacci_heap_insert(ds_fibonacci_heap_t *heap,
-                              ds_fibonacci_heap_node_t *node) {
+static void fibonacci_heap_insert_unchecked(ds_fibonacci_heap_t *heap,
+                                            ds_fibonacci_heap_node_t *node) {
   node->parent = NULL;
   node->child = NULL;
   node->left = node;
@@ -255,8 +259,8 @@ static void fib_cascading_cut(ds_fibonacci_heap_t *heap,
   }
 }
 
-void ds_fibonacci_heap_decrease_key(ds_fibonacci_heap_t *heap,
-                                    ds_fibonacci_heap_node_t *node) {
+static void fibonacci_heap_decrease_key_unchecked(
+    ds_fibonacci_heap_t *heap, ds_fibonacci_heap_node_t *node) {
   ds_fibonacci_heap_node_t *parent;
   parent = node->parent;
   if (parent != NULL && fib_compare(heap, node, parent) < 0) {
@@ -268,8 +272,8 @@ void ds_fibonacci_heap_decrease_key(ds_fibonacci_heap_t *heap,
   }
 }
 
-ds_status_t ds_fibonacci_heap_merge_ex(ds_fibonacci_heap_t *heap,
-                                       ds_fibonacci_heap_t *other) {
+ds_status_t ds_fibonacci_heap_merge(ds_fibonacci_heap_t *heap,
+                                    ds_fibonacci_heap_t *other) {
   if (heap == NULL || other == NULL) {
     return DS_ERR_NULL;
   }
@@ -306,11 +310,6 @@ ds_status_t ds_fibonacci_heap_merge_ex(ds_fibonacci_heap_t *heap,
   other->min = other->nil;
   other->size = 0;
   return DS_OK;
-}
-
-void ds_fibonacci_heap_merge(ds_fibonacci_heap_t *heap,
-                             ds_fibonacci_heap_t *other) {
-  (void)ds_fibonacci_heap_merge_ex(heap, other);
 }
 
 size_t ds_fibonacci_heap_size(ds_fibonacci_heap_t *heap) {
@@ -365,8 +364,8 @@ void ds_fibonacci_heap_destroy(ds_fibonacci_heap_t *heap,
   ds_fibonacci_heap_destroy_with(
       heap, destroy != NULL ? fib_destroy_direct : NULL, &destroy);
 }
-ds_status_t ds_fibonacci_heap_insert_ex(ds_fibonacci_heap_t *heap,
-                                        ds_fibonacci_heap_node_t *node) {
+ds_status_t ds_fibonacci_heap_insert(ds_fibonacci_heap_t *heap,
+                                     ds_fibonacci_heap_node_t *node) {
   if (heap == NULL || node == NULL) {
     return DS_ERR_NULL;
   }
@@ -376,7 +375,7 @@ ds_status_t ds_fibonacci_heap_insert_ex(ds_fibonacci_heap_t *heap,
   if (heap->size == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
-  ds_fibonacci_heap_insert(heap, node);
+  fibonacci_heap_insert_unchecked(heap, node);
   return DS_OK;
 }
 ds_status_t ds_fibonacci_heap_extract_ex(ds_fibonacci_heap_t *heap,
@@ -390,8 +389,8 @@ ds_status_t ds_fibonacci_heap_extract_ex(ds_fibonacci_heap_t *heap,
   *out = ds_fibonacci_heap_extract(heap);
   return DS_OK;
 }
-ds_status_t ds_fibonacci_heap_decrease_key_ex(ds_fibonacci_heap_t *heap,
-                                              ds_fibonacci_heap_node_t *node) {
+ds_status_t ds_fibonacci_heap_decrease_key(ds_fibonacci_heap_t *heap,
+                                           ds_fibonacci_heap_node_t *node) {
   if (heap == NULL || node == NULL) {
     return DS_ERR_NULL;
   }
@@ -401,7 +400,7 @@ ds_status_t ds_fibonacci_heap_decrease_key_ex(ds_fibonacci_heap_t *heap,
   if (heap->size == 0) {
     return DS_ERR_STATE;
   }
-  ds_fibonacci_heap_decrease_key(heap, node);
+  fibonacci_heap_decrease_key_unchecked(heap, node);
   return DS_OK;
 }
 ds_status_t ds_fibonacci_heap_walk_with(const ds_fibonacci_heap_t *heap,
@@ -451,7 +450,7 @@ static ds_status_t fib_clone_visit(ds_fibonacci_heap_node_t *source,
     return status < 0 ? status : DS_ERR_CALLBACK;
   }
   /* Source size already bounds the copy; no insertion allocation can fail. */
-  ds_fibonacci_heap_insert(policy->copy, node);
+  fibonacci_heap_insert_unchecked(policy->copy, node);
   return DS_OK;
 }
 ds_status_t ds_fibonacci_heap_clone_with(const ds_fibonacci_heap_t *heap,
@@ -597,6 +596,7 @@ void ds_fib_heap_destroy(ds_fib_heap_t *h) {
 
 ds_status_t ds_fib_heap_push(ds_fib_heap_t *h, const void *item,
                              ds_fib_item_t **out_handle) {
+  ds_status_t alloc_status;
   ds_fib_item_t *x;
   if (h == NULL || item == NULL) {
     return DS_ERR_NULL;
@@ -604,9 +604,10 @@ ds_status_t ds_fib_heap_push(ds_fib_heap_t *h, const void *item,
   if (h->size == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
-  x = (ds_fib_item_t *)ds_context_alloc(h->context, fh_at() + h->item_size);
-  if (x == NULL) {
-    return DS_ERR_ALLOC;
+  x = (ds_fib_item_t *)ds_request_array(
+      &alloc_status, h->context, fh_at() + h->item_size, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   x->child = NULL;
   x->degree = 0;

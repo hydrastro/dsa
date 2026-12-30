@@ -38,6 +38,8 @@ typedef struct ds_graph {
   ds_context_t *context;
 } ds_graph_t;
 
+/* On failure *out is NULL. NULL context selects the default. */
+ds_status_t ds_graph_create_context(ds_context_t *context, ds_graph_t **out);
 ds_graph_t *ds_graph_create(ds_context_t *context);
 void ds_graph_destroy(ds_graph_t *graph, void (*destroy_vertex)(void *),
                       void (*destroy_edge)(void *));

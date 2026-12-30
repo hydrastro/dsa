@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/pushdown.h>
 #include <string.h>
@@ -9,6 +10,7 @@ ds_status_t ds_pda_init(ds_pda_t *pda, size_t states, size_t input_symbols,
                         size_t stack_symbols, size_t start, size_t start_stack,
                         ds_pda_acceptance_t acceptance,
                         ds_context_t *context) {
+  ds_status_t alloc_status;
   if (pda == NULL) {
     return DS_ERR_NULL;
   }
@@ -18,9 +20,10 @@ ds_status_t ds_pda_init(ds_pda_t *pda, size_t states, size_t input_symbols,
       states > (size_t)-1 / 8 || stack_symbols > (size_t)-1 / 8) {
     return DS_ERR_INVALID;
   }
-  pda->accepting = (bool *)ds_context_calloc(context, states, sizeof(bool));
-  if (pda->accepting == NULL) {
-    return DS_ERR_ALLOC;
+  pda->accepting = (bool *)ds_request_zeroed(
+      &alloc_status, context, states, sizeof(bool));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   pda->states = states;
   pda->input_symbols = input_symbols;
@@ -56,6 +59,7 @@ ds_status_t ds_pda_set_accepting(ds_pda_t *pda, size_t state, bool accepting) {
 
 static ds_status_t pd_reserve(ds_context_t *ctx, void **p, size_t *cap,
                               size_t need, size_t elem) {
+  ds_status_t alloc_status;
   size_t nc;
   void *q;
   if (need <= *cap) {
@@ -68,9 +72,9 @@ static ds_status_t pd_reserve(ds_context_t *ctx, void **p, size_t *cap,
     }
     nc *= 2;
   }
-  q = ds_context_resize_array(ctx, *p, *cap, nc, elem);
-  if (q == NULL) {
-    return DS_ERR_ALLOC;
+  q = ds_request_resize(&alloc_status, ctx, *p, *cap, nc, elem);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   *p = q;
   *cap = nc;

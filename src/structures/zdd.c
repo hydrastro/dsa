@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/zdd.h>
@@ -157,6 +158,7 @@ static ds_status_t zdd_rehash(ds_zdd_t *m, size_t size) {
 /* the node (v, lo, hi), zero-suppressed: hi empty gives lo */
 static ds_status_t zdd_mk(ds_zdd_t *m, size_t v, size_t lo, size_t hi,
                           size_t *out) {
+  ds_status_t alloc_status;
   size_t h;
   size_t id;
   if (hi == DS_ZDD_EMPTY) {
@@ -185,22 +187,22 @@ static ds_status_t zdd_mk(ds_zdd_t *m, size_t v, size_t lo, size_t hi,
     if (cap <= m->capacity || cap > (size_t)-1 / sizeof(size_t)) {
       return DS_ERR_OVERFLOW;
     }
-    g = (size_t *)ds_context_resize_array(
-        m->context, m->var, m->capacity, cap, sizeof(size_t));
-    if (g == NULL) {
-      return DS_ERR_ALLOC;
+    g = (size_t *)ds_request_resize(
+        &alloc_status, m->context, m->var, m->capacity, cap, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     m->var = g;
-    g = (size_t *)ds_context_resize_array(
-        m->context, m->low, m->capacity, cap, sizeof(size_t));
-    if (g == NULL) {
-      return DS_ERR_ALLOC;
+    g = (size_t *)ds_request_resize(
+        &alloc_status, m->context, m->low, m->capacity, cap, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     m->low = g;
-    g = (size_t *)ds_context_resize_array(
-        m->context, m->high, m->capacity, cap, sizeof(size_t));
-    if (g == NULL) {
-      return DS_ERR_ALLOC;
+    g = (size_t *)ds_request_resize(
+        &alloc_status, m->context, m->high, m->capacity, cap, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     m->high = g;
     m->capacity = cap;
@@ -287,6 +289,7 @@ void ds_zdd_destroy(ds_zdd_t *m) {
 
 static ds_status_t zdd_push(ds_zdd_t *m, size_t *top, unsigned op, size_t f,
                             size_t g) {
+  ds_status_t alloc_status;
   size_t *fr;
   if (*top >= m->stack_capacity / ZF) {
     size_t cap = m->stack_capacity < 64 * ZF ? 64 * ZF : m->stack_capacity * 2;
@@ -294,10 +297,11 @@ static ds_status_t zdd_push(ds_zdd_t *m, size_t *top, unsigned op, size_t f,
     if (cap <= m->stack_capacity || cap > (size_t)-1 / sizeof(size_t)) {
       return DS_ERR_OVERFLOW;
     }
-    s = (size_t *)ds_context_resize_array(
-        m->context, m->stack, m->stack_capacity, cap, sizeof(size_t));
-    if (s == NULL) {
-      return DS_ERR_ALLOC;
+    s = (size_t *)ds_request_resize(
+        &alloc_status, m->context, m->stack, m->stack_capacity, cap,
+        sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     m->stack = s;
     m->stack_capacity = cap;

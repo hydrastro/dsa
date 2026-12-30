@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/algorithms/graph_np.h>
 #include <string.h>
@@ -502,6 +503,7 @@ static size_t np_dsatur(const unsigned char *adj, size_t n, size_t *color,
 ds_status_t ds_color_greedy(const unsigned char *adj, size_t n,
                             ds_color_order_t order, size_t *color,
                             size_t *out_colors, ds_context_t *context) {
+  ds_status_t alloc_status;
   unsigned char *used;
   size_t i;
   size_t j;
@@ -518,9 +520,9 @@ ds_status_t ds_color_greedy(const unsigned char *adj, size_t n,
   if (n == 0) {
     return DS_OK;
   }
-  used = (unsigned char *)ds_context_alloc(context, sq);
-  if (used == NULL) {
-    return DS_ERR_ALLOC;
+  used = (unsigned char *)ds_request_array(&alloc_status, context, sq, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   if (order == DS_COLOR_DSATUR) {
     colors = np_dsatur(adj, n, color, NULL, used);
@@ -651,6 +653,7 @@ ds_status_t ds_k_coloring(const unsigned char *adj, size_t n, size_t k,
 ds_status_t ds_chromatic_number(const unsigned char *adj, size_t n,
                                 size_t *color, size_t *out_chi, size_t budget,
                                 ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t *clique;
   size_t lb;
   size_t ub;
@@ -667,9 +670,10 @@ ds_status_t ds_chromatic_number(const unsigned char *adj, size_t n,
   if (st != DS_OK) {
     return st;
   }
-  clique = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
-  if (clique == NULL) {
-    return DS_ERR_ALLOC;
+  clique = (size_t *)ds_request_array(
+      &alloc_status, context, n, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   st = ds_max_clique(adj, n, clique, &lb, context);
   ds_context_free(context, clique);
@@ -880,6 +884,7 @@ ds_status_t ds_edge_color(const unsigned char *adj, size_t n, size_t *ecolor,
 ds_status_t ds_chromatic_index(const unsigned char *adj, size_t n,
                                size_t *ecolor, size_t *out_index,
                                size_t budget, ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t *eu;
   size_t *ev;
   size_t *next;
@@ -921,9 +926,10 @@ ds_status_t ds_chromatic_index(const unsigned char *adj, size_t n,
     return DS_OK;
   }
   /* try Delta colours by backtracking over the edges */
-  eu = (size_t *)ds_context_alloc(context, (3 * m + 1) * sizeof(size_t));
-  if (eu == NULL) {
-    return DS_ERR_ALLOC;
+  eu = (size_t *)ds_request_array(
+      &alloc_status, context, (3 * m + 1) * sizeof(size_t), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   ev = eu + m;
   next = ev + m;
@@ -1010,6 +1016,7 @@ ds_status_t ds_chromatic_index(const unsigned char *adj, size_t n,
 
 static ds_status_t np_ham_dp(const unsigned char *adj, size_t n, bool cycle,
                              size_t *order, ds_context_t *context) {
+  ds_status_t alloc_status;
   unsigned long *dp; /* per mask: set of possible end vertices */
   unsigned long full;
   unsigned long mask;
@@ -1022,10 +1029,10 @@ static ds_status_t np_ham_dp(const unsigned char *adj, size_t n, bool cycle,
     return DS_ERR_UNSUPPORTED;
   }
   full = (1UL << n) - 1UL;
-  dp = (unsigned long *)ds_context_calloc(context, (size_t)full + 1,
-                                          sizeof(unsigned long));
-  if (dp == NULL) {
-    return DS_ERR_ALLOC;
+  dp = (unsigned long *)ds_request_zeroed(
+      &alloc_status, context, (size_t)full + 1, sizeof(unsigned long));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (v = 0; v < n; v++) {
     if (!cycle || v == 0) {
@@ -1357,6 +1364,7 @@ ds_status_t ds_feedback_vertex_set(const unsigned char *adj, size_t n,
                                    bool directed, ds_fvs_method_t method,
                                    unsigned char *in_set, size_t *out_size,
                                    ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t *scratch;
   size_t *comb;
   size_t k;
@@ -1372,9 +1380,10 @@ ds_status_t ds_feedback_vertex_set(const unsigned char *adj, size_t n,
   if (n == 0) {
     return DS_OK;
   }
-  scratch = (size_t *)ds_context_alloc_array(context, n, 3 * sizeof(size_t));
-  if (scratch == NULL) {
-    return DS_ERR_ALLOC;
+  scratch = (size_t *)ds_request_array(
+      &alloc_status, context, n, 3 * sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   comb = scratch + 2 * n;
   memset(in_set, 0, n);
@@ -1715,6 +1724,7 @@ ds_status_t ds_graph_bisection(const double *w, size_t n,
                                ds_bisect_method_t method, unsigned long seed,
                                unsigned char *side, double *out_cut,
                                ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t i;
   size_t j;
   size_t h;
@@ -1735,9 +1745,9 @@ ds_status_t ds_graph_bisection(const double *w, size_t n,
     if (n > 30) {
       return DS_ERR_UNSUPPORTED;
     }
-    cur = (unsigned char *)ds_context_alloc(context, n);
-    if (cur == NULL) {
-      return DS_ERR_ALLOC;
+    cur = (unsigned char *)ds_request_array(&alloc_status, context, n, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     for (i = 0; i < h; i++) {
       comb[i] = i;

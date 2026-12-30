@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/image64.h"
 #include <dsa/core/checked.h>
@@ -866,6 +867,7 @@ static ds_status_t pb_iter_settle(ds_pbtree_iter_t *it) {
 
 ds_status_t ds_pbtree_iter_init(ds_pbtree_iter_t *it, ds_pbtree_t *tree,
                                 unsigned long from) {
+  ds_status_t alloc_status;
   unsigned char *b = NULL;
   ds_status_t st;
   if (it == NULL || tree == NULL || tree->pager == NULL) {
@@ -874,10 +876,11 @@ ds_status_t ds_pbtree_iter_init(ds_pbtree_iter_t *it, ds_pbtree_t *tree,
   DS_RESET_OBJECT(ds_pbtree_iter_t, *it);
   it->tree = tree;
   it->leaves_left = ds_pager_page_count(tree->pager);
-  it->value = (unsigned char *)ds_context_alloc(
-      tree->pager->context, tree->value_size == 0 ? 1 : tree->value_size);
-  if (it->value == NULL) {
-    return DS_ERR_ALLOC;
+  it->value = (unsigned char *)ds_request_array(
+      &alloc_status, tree->pager->context,
+      tree->value_size == 0 ? 1 : tree->value_size, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   st = pb_find_leaf(tree, from, &it->leaf);
   if (st == DS_OK) {
@@ -938,6 +941,7 @@ static bool pb_bit_test_set(unsigned char *bits, unsigned long i) {
 }
 
 ds_status_t ds_pbtree_verify(ds_pbtree_t *tree, ds_context_t *context) {
+  ds_status_t alloc_status;
   pb_vframe_t stack[PB_MAXH];
   size_t sp = 0;
   size_t seen_size;
@@ -958,9 +962,10 @@ ds_status_t ds_pbtree_verify(ds_pbtree_t *tree, ds_context_t *context) {
       (unsigned long)(seen_size - 1) != pages / CHAR_BIT) {
     return DS_ERR_OVERFLOW;
   }
-  seen = (unsigned char *)ds_context_calloc(context, seen_size, 1);
-  if (seen == NULL) {
-    return DS_ERR_ALLOC;
+  seen = (unsigned char *)ds_request_zeroed(
+      &alloc_status, context, seen_size, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   (void)pb_bit_test_set(seen, 0);
   expect_leaf = tree->first_leaf;

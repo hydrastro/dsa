@@ -72,6 +72,9 @@ ds_status_t ds_treap_create_with(const ds_treap_config_t *config,
   if (config == NULL || config->compare == NULL) {
     return DS_ERR_NULL;
   }
+  if (ds_context_check_allocator(config->context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = tr_create(NULL, config->seed, NULL, config);
   return *out == NULL ? DS_ERR_ALLOC : DS_OK;
 }
@@ -138,7 +141,7 @@ static void treap_right_rotate(ds_treap_t *treap, ds_treap_node_t *node) {
   node->parent = left;
 }
 
-ds_status_t ds_treap_insert_ex(ds_treap_t *treap, ds_treap_node_t *node) {
+ds_status_t ds_treap_insert(ds_treap_t *treap, ds_treap_node_t *node) {
   ds_treap_node_t *current;
   ds_treap_node_t *parent;
   int cmp;
@@ -186,10 +189,6 @@ ds_status_t ds_treap_insert_ex(ds_treap_t *treap, ds_treap_node_t *node) {
   }
   treap->size += 1;
   return DS_OK;
-}
-
-void ds_treap_insert(ds_treap_t *treap, ds_treap_node_t *node) {
-  (void)ds_treap_insert_ex(treap, node);
 }
 
 ds_treap_node_t *ds_treap_search(ds_treap_t *treap, ds_treap_node_t *node) {
@@ -490,23 +489,10 @@ ds_status_t ds_treap_clone_with(const ds_treap_t *t, ds_treap_clone_fn clone,
   return tr_clone(t, &callbacks, out);
 }
 
-ds_treap_t *ds_treap_clone(ds_treap_t *t,
-                           ds_treap_node_t *(*clone)(ds_treap_node_t *)) {
-  ds_treap_t *out = NULL;
-  tr_clone_callbacks_t callbacks;
-  if (t == NULL || clone == NULL) {
-    return NULL;
-  }
-  DS_RESET_OBJECT(tr_clone_callbacks_t, callbacks);
-  callbacks.direct = clone;
-  (void)tr_clone(t, &callbacks, &out);
-  return out;
-}
-
-ds_status_t ds_treap_clone_ex(const ds_treap_t *t,
-                              ds_treap_node_t *(*clone)(ds_treap_node_t *),
-                              void (*destroy)(ds_treap_node_t *),
-                              ds_treap_t **out) {
+ds_status_t ds_treap_clone(const ds_treap_t *t,
+                           ds_treap_node_t *(*clone)(ds_treap_node_t *),
+                           void (*destroy)(ds_treap_node_t *),
+                           ds_treap_t **out) {
   tr_clone_callbacks_t callbacks;
   if (out == NULL) {
     return DS_ERR_NULL;

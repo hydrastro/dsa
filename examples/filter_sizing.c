@@ -32,7 +32,10 @@ int main(void) {
     }
     for (i = 0; i < inserted; i++) {
       sprintf(key, "present:%lu", (unsigned long)i);
-      ds_bloom_filter_add(filter, key, strlen(key));
+      if (ds_bloom_filter_add(filter, key, strlen(key)) != DS_OK) {
+        ds_bloom_filter_destroy(filter);
+        return EXIT_FAILURE;
+      }
     }
     for (i = 0; i < probes; i++) {
       sprintf(key, "absent:%lu", (unsigned long)i);

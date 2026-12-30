@@ -10,7 +10,7 @@ void ds_rbt_set_parent(ds_rbt_node_t *node, ds_rbt_node_t *parent) {
 void ds_rbt_set_parent_color(ds_rbt_node_t *node, ds_rbt_node_t *parent,
                              int color) {
   node->parent = parent;
-  RBT_SET_COLOR_FROM_NODE(node, color);
+  DS_RBT_SET_COLOR_FROM_NODE(node, color);
 }
 
 static ds_rbt_t *rbt_create_internal(ds_context_t *context) {
@@ -29,7 +29,7 @@ static ds_rbt_t *rbt_create_internal(ds_context_t *context) {
     return NULL;
   }
   tree->root = tree->nil;
-  ds_rbt_set_parent_color(tree->root, tree->nil, RBT_BLACK);
+  ds_rbt_set_parent_color(tree->root, tree->nil, DS_RBT_BLACK);
   tree->root->left = tree->nil;
   tree->root->right = tree->nil;
   tree->size = 0;
@@ -43,6 +43,10 @@ ds_rbt_t *ds_rbt_create(ds_context_t *context) {
 ds_status_t ds_rbt_create_context(ds_context_t *context, ds_rbt_t **out) {
   if (out == NULL) {
     return DS_ERR_NULL;
+  }
+  *out = NULL;
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
   }
   *out = rbt_create_internal(context != NULL ? context : ds_default_context());
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
@@ -67,10 +71,10 @@ ds_rbt_node_t *ds_rbt_successor(ds_rbt_t *tree, ds_rbt_node_t *node_x) {
   if (node_x->right != tree->nil) {
     return ds_rbt_minimum(tree, node_x->right);
   }
-  node_y = RBT_GET_PARENT_FROM_NODE(node_x);
+  node_y = DS_RBT_GET_PARENT_FROM_NODE(node_x);
   while (node_y != tree->nil && node_x == node_y->right) {
     node_x = node_y;
-    node_y = RBT_GET_PARENT_FROM_NODE(node_y);
+    node_y = DS_RBT_GET_PARENT_FROM_NODE(node_y);
   }
   return node_y;
 }
@@ -80,10 +84,10 @@ ds_rbt_node_t *ds_rbt_predecessor(ds_rbt_t *tree, ds_rbt_node_t *node_x) {
   if (node_x->left != tree->nil) {
     return ds_rbt_maximum(tree, node_x->left);
   }
-  node_y = RBT_GET_PARENT_FROM_NODE(node_x);
+  node_y = DS_RBT_GET_PARENT_FROM_NODE(node_x);
   while (node_y != tree->nil && node_x == node_y->left) {
     node_x = node_y;
-    node_y = RBT_GET_PARENT_FROM_NODE(node_y);
+    node_y = DS_RBT_GET_PARENT_FROM_NODE(node_y);
   }
   return node_y;
 }
@@ -148,13 +152,13 @@ void ds_rbt_left_rotate(ds_rbt_t *tree, ds_rbt_node_t *node_x) {
   if (node_y->left != tree->nil) {
     ds_rbt_set_parent(node_y->left, node_x);
   }
-  ds_rbt_set_parent(node_y, RBT_GET_PARENT_FROM_NODE(node_x));
-  if (RBT_GET_PARENT_FROM_NODE(node_x) == tree->nil) {
+  ds_rbt_set_parent(node_y, DS_RBT_GET_PARENT_FROM_NODE(node_x));
+  if (DS_RBT_GET_PARENT_FROM_NODE(node_x) == tree->nil) {
     tree->root = node_y;
-  } else if (node_x == RBT_GET_PARENT_FROM_NODE(node_x)->left) {
-    RBT_GET_PARENT_FROM_NODE(node_x)->left = node_y;
+  } else if (node_x == DS_RBT_GET_PARENT_FROM_NODE(node_x)->left) {
+    DS_RBT_GET_PARENT_FROM_NODE(node_x)->left = node_y;
   } else {
-    RBT_GET_PARENT_FROM_NODE(node_x)->right = node_y;
+    DS_RBT_GET_PARENT_FROM_NODE(node_x)->right = node_y;
   }
   node_y->left = node_x;
   ds_rbt_set_parent(node_x, node_y);
@@ -167,68 +171,68 @@ void ds_rbt_right_rotate(ds_rbt_t *tree, ds_rbt_node_t *node_x) {
   if (node_y->right != tree->nil) {
     ds_rbt_set_parent(node_y->right, node_x);
   }
-  ds_rbt_set_parent(node_y, RBT_GET_PARENT_FROM_NODE(node_x));
-  if (RBT_GET_PARENT_FROM_NODE(node_x) == tree->nil) {
+  ds_rbt_set_parent(node_y, DS_RBT_GET_PARENT_FROM_NODE(node_x));
+  if (DS_RBT_GET_PARENT_FROM_NODE(node_x) == tree->nil) {
     tree->root = node_y;
-  } else if (node_x == RBT_GET_PARENT_FROM_NODE(node_x)->right) {
-    RBT_GET_PARENT_FROM_NODE(node_x)->right = node_y;
+  } else if (node_x == DS_RBT_GET_PARENT_FROM_NODE(node_x)->right) {
+    DS_RBT_GET_PARENT_FROM_NODE(node_x)->right = node_y;
   } else {
-    RBT_GET_PARENT_FROM_NODE(node_x)->left = node_y;
+    DS_RBT_GET_PARENT_FROM_NODE(node_x)->left = node_y;
   }
   node_y->right = node_x;
   ds_rbt_set_parent(node_x, node_y);
 }
 
 void ds_rbt_insert_fixup(ds_rbt_t *tree, ds_rbt_node_t *node_z) {
-  while (RBT_IS_RED_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_z))) {
-    if (RBT_GET_PARENT_FROM_NODE(node_z) ==
-        RBT_GET_PARENT_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_z))->left) {
+  while (DS_RBT_IS_RED_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_z))) {
+    if (DS_RBT_GET_PARENT_FROM_NODE(node_z) ==
+        DS_RBT_GET_PARENT_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_z))->left) {
       ds_rbt_node_t *node_y;
       node_y =
-          RBT_GET_PARENT_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_z))->right;
-      if (RBT_IS_RED_FROM_NODE(node_y)
+          DS_RBT_GET_PARENT_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_z))->right;
+      if (DS_RBT_IS_RED_FROM_NODE(node_y)
 
       ) {
-        RBT_SET_BLACK_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_z));
-        RBT_SET_BLACK_FROM_NODE(node_y);
-        RBT_SET_RED_FROM_NODE(
-            RBT_GET_PARENT_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_z)));
-        node_z = RBT_GET_PARENT_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_z));
+        DS_RBT_SET_BLACK_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_z));
+        DS_RBT_SET_BLACK_FROM_NODE(node_y);
+        DS_RBT_SET_RED_FROM_NODE(
+            DS_RBT_GET_PARENT_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_z)));
+        node_z = DS_RBT_GET_PARENT_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_z));
       } else {
-        if (node_z == RBT_GET_PARENT_FROM_NODE(node_z)->right) {
-          node_z = RBT_GET_PARENT_FROM_NODE(node_z);
+        if (node_z == DS_RBT_GET_PARENT_FROM_NODE(node_z)->right) {
+          node_z = DS_RBT_GET_PARENT_FROM_NODE(node_z);
           ds_rbt_left_rotate(tree, node_z);
         }
-        RBT_SET_BLACK_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_z));
-        RBT_SET_RED_FROM_NODE(
-            RBT_GET_PARENT_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_z)));
+        DS_RBT_SET_BLACK_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_z));
+        DS_RBT_SET_RED_FROM_NODE(
+            DS_RBT_GET_PARENT_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_z)));
         ds_rbt_right_rotate(
-            tree, RBT_GET_PARENT_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_z)));
+            tree, DS_RBT_GET_PARENT_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_z)));
       }
     } else {
       ds_rbt_node_t *node_y;
       node_y =
-          RBT_GET_PARENT_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_z))->left;
-      if (RBT_IS_RED_FROM_NODE(node_y)) {
-        RBT_SET_BLACK_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_z));
-        RBT_SET_BLACK_FROM_NODE(node_y);
-        RBT_SET_RED_FROM_NODE(
-            RBT_GET_PARENT_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_z)));
-        node_z = RBT_GET_PARENT_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_z));
+          DS_RBT_GET_PARENT_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_z))->left;
+      if (DS_RBT_IS_RED_FROM_NODE(node_y)) {
+        DS_RBT_SET_BLACK_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_z));
+        DS_RBT_SET_BLACK_FROM_NODE(node_y);
+        DS_RBT_SET_RED_FROM_NODE(
+            DS_RBT_GET_PARENT_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_z)));
+        node_z = DS_RBT_GET_PARENT_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_z));
       } else {
-        if (node_z == RBT_GET_PARENT_FROM_NODE(node_z)->left) {
-          node_z = RBT_GET_PARENT_FROM_NODE(node_z);
+        if (node_z == DS_RBT_GET_PARENT_FROM_NODE(node_z)->left) {
+          node_z = DS_RBT_GET_PARENT_FROM_NODE(node_z);
           ds_rbt_right_rotate(tree, node_z);
         }
-        RBT_SET_BLACK_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_z));
-        RBT_SET_RED_FROM_NODE(
-            RBT_GET_PARENT_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_z)));
+        DS_RBT_SET_BLACK_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_z));
+        DS_RBT_SET_RED_FROM_NODE(
+            DS_RBT_GET_PARENT_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_z)));
         ds_rbt_left_rotate(
-            tree, RBT_GET_PARENT_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_z)));
+            tree, DS_RBT_GET_PARENT_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_z)));
       }
     }
   }
-  RBT_SET_BLACK_FROM_NODE(tree->root);
+  DS_RBT_SET_BLACK_FROM_NODE(tree->root);
 }
 
 static ds_status_t rbt_insert_core(ds_rbt_t *tree, ds_rbt_node_t *node_z,
@@ -245,7 +249,7 @@ static ds_status_t rbt_insert_core(ds_rbt_t *tree, ds_rbt_node_t *node_z,
       node_x = node_x->right;
     }
   }
-  ds_rbt_set_parent_color(node_z, node_y, RBT_RED);
+  ds_rbt_set_parent_color(node_z, node_y, DS_RBT_RED);
   if (node_y == tree->nil) {
     tree->root = node_z;
   } else if (compare(node_z, node_y, user) < 0) {
@@ -277,9 +281,12 @@ ds_status_t ds_rbt_insert_with(ds_rbt_t *tree, ds_rbt_node_t *node,
   }
   return rbt_insert_core(tree, node, compare, user);
 }
-void ds_rbt_insert(ds_rbt_t *tree, ds_rbt_node_t *node_z,
-                   int (*compare)(ds_rbt_node_t *, ds_rbt_node_t *)) {
-  (void)ds_rbt_insert_with(tree, node_z, rbt_compare_direct, &compare);
+ds_status_t ds_rbt_insert(ds_rbt_t *tree, ds_rbt_node_t *node_z,
+                          int (*compare)(ds_rbt_node_t *, ds_rbt_node_t *)) {
+  if (compare == NULL) {
+    return DS_ERR_NULL;
+  }
+  return ds_rbt_insert_with(tree, node_z, rbt_compare_direct, &compare);
 }
 
 void ds_rbt_inorder_walk_helper(ds_rbt_t *tree, ds_rbt_node_t *node,
@@ -338,75 +345,75 @@ void ds_rbt_postorder_walk_tree(ds_rbt_t *tree, void (*callback)(void *)) {
 
 void ds_rbt_transplant(ds_rbt_t *tree, ds_rbt_node_t *node_u,
                        ds_rbt_node_t *node_v) {
-  if (RBT_GET_PARENT_FROM_NODE(node_u) == tree->nil) {
+  if (DS_RBT_GET_PARENT_FROM_NODE(node_u) == tree->nil) {
     tree->root = node_v;
-  } else if (node_u == RBT_GET_PARENT_FROM_NODE(node_u)->left) {
-    RBT_GET_PARENT_FROM_NODE(node_u)->left = node_v;
+  } else if (node_u == DS_RBT_GET_PARENT_FROM_NODE(node_u)->left) {
+    DS_RBT_GET_PARENT_FROM_NODE(node_u)->left = node_v;
   } else {
-    RBT_GET_PARENT_FROM_NODE(node_u)->right = node_v;
+    DS_RBT_GET_PARENT_FROM_NODE(node_u)->right = node_v;
   }
-  ds_rbt_set_parent(node_v, RBT_GET_PARENT_FROM_NODE(node_u));
+  ds_rbt_set_parent(node_v, DS_RBT_GET_PARENT_FROM_NODE(node_u));
 }
 
 void ds_rbt_delete_fixup(ds_rbt_t *tree, ds_rbt_node_t *node_x) {
-  while (node_x != tree->root && RBT_IS_BLACK_FROM_NODE(node_x)) {
-    if (node_x == RBT_GET_PARENT_FROM_NODE(node_x)->left) {
+  while (node_x != tree->root && DS_RBT_IS_BLACK_FROM_NODE(node_x)) {
+    if (node_x == DS_RBT_GET_PARENT_FROM_NODE(node_x)->left) {
       ds_rbt_node_t *node_w;
-      node_w = RBT_GET_PARENT_FROM_NODE(node_x)->right;
-      if (RBT_IS_RED_FROM_NODE(node_w)) {
-        RBT_SET_BLACK_FROM_NODE(node_w);
-        RBT_SET_RED_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_x));
-        ds_rbt_left_rotate(tree, RBT_GET_PARENT_FROM_NODE(node_x));
-        node_w = RBT_GET_PARENT_FROM_NODE(node_x)->right;
+      node_w = DS_RBT_GET_PARENT_FROM_NODE(node_x)->right;
+      if (DS_RBT_IS_RED_FROM_NODE(node_w)) {
+        DS_RBT_SET_BLACK_FROM_NODE(node_w);
+        DS_RBT_SET_RED_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_x));
+        ds_rbt_left_rotate(tree, DS_RBT_GET_PARENT_FROM_NODE(node_x));
+        node_w = DS_RBT_GET_PARENT_FROM_NODE(node_x)->right;
       }
-      if (RBT_IS_BLACK_FROM_NODE(node_w->left) &&
-          RBT_IS_BLACK_FROM_NODE(node_w->right)) {
-        RBT_SET_RED_FROM_NODE(node_w);
-        node_x = RBT_GET_PARENT_FROM_NODE(node_x);
+      if (DS_RBT_IS_BLACK_FROM_NODE(node_w->left) &&
+          DS_RBT_IS_BLACK_FROM_NODE(node_w->right)) {
+        DS_RBT_SET_RED_FROM_NODE(node_w);
+        node_x = DS_RBT_GET_PARENT_FROM_NODE(node_x);
       } else {
-        if (RBT_IS_BLACK_FROM_NODE(node_w->right)) {
-          RBT_SET_BLACK_FROM_NODE(node_w->left);
-          RBT_SET_RED_FROM_NODE(node_w);
+        if (DS_RBT_IS_BLACK_FROM_NODE(node_w->right)) {
+          DS_RBT_SET_BLACK_FROM_NODE(node_w->left);
+          DS_RBT_SET_RED_FROM_NODE(node_w);
           ds_rbt_right_rotate(tree, node_w);
-          node_w = RBT_GET_PARENT_FROM_NODE(node_x)->right;
+          node_w = DS_RBT_GET_PARENT_FROM_NODE(node_x)->right;
         }
-        RBT_SET_COLOR_FROM_NODE(
-            node_w, RBT_GET_COLOR_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_x)));
-        RBT_SET_BLACK_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_x));
-        RBT_SET_BLACK_FROM_NODE(node_w->right);
-        ds_rbt_left_rotate(tree, RBT_GET_PARENT_FROM_NODE(node_x));
+        DS_RBT_SET_COLOR_FROM_NODE(
+            node_w, DS_RBT_GET_COLOR_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_x)));
+        DS_RBT_SET_BLACK_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_x));
+        DS_RBT_SET_BLACK_FROM_NODE(node_w->right);
+        ds_rbt_left_rotate(tree, DS_RBT_GET_PARENT_FROM_NODE(node_x));
         node_x = tree->root;
       }
     } else {
       ds_rbt_node_t *node_w;
-      node_w = RBT_GET_PARENT_FROM_NODE(node_x)->left;
-      if (RBT_IS_RED_FROM_NODE(node_w)) {
-        RBT_SET_BLACK_FROM_NODE(node_w);
-        RBT_SET_RED_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_x));
-        ds_rbt_right_rotate(tree, RBT_GET_PARENT_FROM_NODE(node_x));
-        node_w = RBT_GET_PARENT_FROM_NODE(node_x)->left;
+      node_w = DS_RBT_GET_PARENT_FROM_NODE(node_x)->left;
+      if (DS_RBT_IS_RED_FROM_NODE(node_w)) {
+        DS_RBT_SET_BLACK_FROM_NODE(node_w);
+        DS_RBT_SET_RED_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_x));
+        ds_rbt_right_rotate(tree, DS_RBT_GET_PARENT_FROM_NODE(node_x));
+        node_w = DS_RBT_GET_PARENT_FROM_NODE(node_x)->left;
       }
-      if (RBT_IS_BLACK_FROM_NODE(node_w->right) &&
-          RBT_IS_BLACK_FROM_NODE(node_w->left)) {
-        RBT_SET_RED_FROM_NODE(node_w);
-        node_x = RBT_GET_PARENT_FROM_NODE(node_x);
+      if (DS_RBT_IS_BLACK_FROM_NODE(node_w->right) &&
+          DS_RBT_IS_BLACK_FROM_NODE(node_w->left)) {
+        DS_RBT_SET_RED_FROM_NODE(node_w);
+        node_x = DS_RBT_GET_PARENT_FROM_NODE(node_x);
       } else {
-        if (RBT_IS_BLACK_FROM_NODE(node_w->left)) {
-          RBT_SET_BLACK_FROM_NODE(node_w->right);
-          RBT_SET_RED_FROM_NODE(node_w);
+        if (DS_RBT_IS_BLACK_FROM_NODE(node_w->left)) {
+          DS_RBT_SET_BLACK_FROM_NODE(node_w->right);
+          DS_RBT_SET_RED_FROM_NODE(node_w);
           ds_rbt_left_rotate(tree, node_w);
-          node_w = RBT_GET_PARENT_FROM_NODE(node_x)->left;
+          node_w = DS_RBT_GET_PARENT_FROM_NODE(node_x)->left;
         }
-        RBT_SET_COLOR_FROM_NODE(
-            node_w, RBT_GET_COLOR_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_x)));
-        RBT_SET_BLACK_FROM_NODE(RBT_GET_PARENT_FROM_NODE(node_x));
-        RBT_SET_BLACK_FROM_NODE(node_w->left);
-        ds_rbt_right_rotate(tree, RBT_GET_PARENT_FROM_NODE(node_x));
+        DS_RBT_SET_COLOR_FROM_NODE(
+            node_w, DS_RBT_GET_COLOR_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_x)));
+        DS_RBT_SET_BLACK_FROM_NODE(DS_RBT_GET_PARENT_FROM_NODE(node_x));
+        DS_RBT_SET_BLACK_FROM_NODE(node_w->left);
+        ds_rbt_right_rotate(tree, DS_RBT_GET_PARENT_FROM_NODE(node_x));
         node_x = tree->root;
       }
     }
   }
-  RBT_SET_BLACK_FROM_NODE(node_x);
+  DS_RBT_SET_BLACK_FROM_NODE(node_x);
 }
 
 void ds_rbt_delete_node(ds_rbt_t *tree, ds_rbt_node_t *node_z) {
@@ -414,7 +421,7 @@ void ds_rbt_delete_node(ds_rbt_t *tree, ds_rbt_node_t *node_z) {
   ds_rbt_node_t *node_x;
   unsigned int color;
   node_y = node_z;
-  color = RBT_GET_COLOR_FROM_NODE(node_y);
+  color = DS_RBT_GET_COLOR_FROM_NODE(node_y);
   if (node_z->left == tree->nil) {
     node_x = node_z->right;
     ds_rbt_transplant(tree, node_z, node_z->right);
@@ -423,9 +430,9 @@ void ds_rbt_delete_node(ds_rbt_t *tree, ds_rbt_node_t *node_z) {
     ds_rbt_transplant(tree, node_z, node_z->left);
   } else {
     node_y = ds_rbt_minimum(tree, node_z->right);
-    color = RBT_GET_COLOR_FROM_NODE(node_y);
+    color = DS_RBT_GET_COLOR_FROM_NODE(node_y);
     node_x = node_y->right;
-    if (RBT_GET_PARENT_FROM_NODE(node_y) == node_z) {
+    if (DS_RBT_GET_PARENT_FROM_NODE(node_y) == node_z) {
       ds_rbt_set_parent(node_x, node_y);
     } else {
       ds_rbt_transplant(tree, node_y, node_y->right);
@@ -435,9 +442,9 @@ void ds_rbt_delete_node(ds_rbt_t *tree, ds_rbt_node_t *node_z) {
     ds_rbt_transplant(tree, node_z, node_y);
     node_y->left = node_z->left;
     ds_rbt_set_parent(node_y->left, node_y);
-    RBT_SET_COLOR_FROM_NODE(node_y, RBT_GET_COLOR_FROM_NODE(node_z));
+    DS_RBT_SET_COLOR_FROM_NODE(node_y, DS_RBT_GET_COLOR_FROM_NODE(node_z));
   }
-  if (color == RBT_BLACK) {
+  if (color == DS_RBT_BLACK) {
     ds_rbt_delete_fixup(tree, node_x);
   }
   tree->size -= 1;
@@ -519,7 +526,7 @@ static bool rbt_clone_subtree(const ds_rbt_t *tree, ds_rbt_t *new_tree,
     return false;
   }
   ds_rbt_set_parent_color(copy, new_tree->nil,
-                          (int)RBT_GET_COLOR_FROM_NODE(node));
+                          (int)DS_RBT_GET_COLOR_FROM_NODE(node));
   copy->left = new_tree->nil;
   copy->right = new_tree->nil;
   *out = copy;
@@ -536,48 +543,10 @@ static bool rbt_clone_subtree(const ds_rbt_t *tree, ds_rbt_t *new_tree,
   return ok;
 }
 
-ds_rbt_node_t *
-ds_rbt_clone_recursive(ds_rbt_t *tree, ds_rbt_t *new_tree, ds_rbt_node_t *node,
-                       ds_rbt_node_t *(*clone_node)(ds_rbt_node_t *)) {
-  ds_rbt_node_t *copy;
-  rbt_clone_policy_t policy;
-  policy.direct = clone_node;
-  policy.checked = NULL;
-  policy.user = NULL;
-  policy.status = DS_OK;
-  (void)rbt_clone_subtree(tree, new_tree, node, &policy, &copy);
-  return copy;
-}
-
-ds_rbt_t *ds_rbt_clone(ds_rbt_t *tree,
-                       ds_rbt_node_t *(*clone_node)(ds_rbt_node_t *)) {
-  ds_rbt_t *new_tree;
-  rbt_clone_policy_t policy;
-  policy.direct = clone_node;
-  policy.checked = NULL;
-  policy.user = NULL;
-  policy.status = DS_OK;
-  if (tree == NULL || clone_node == NULL) {
-    return NULL;
-  }
-  new_tree = rbt_create_internal(tree->context);
-  if (new_tree == NULL) {
-    return NULL;
-  }
-  if (!rbt_clone_subtree(tree, new_tree, tree->root, &policy,
-                         &new_tree->root)) {
-    ds_rbt_destroy_tree(new_tree, NULL); /* the clones are not released */
-    return NULL;
-  }
-  new_tree->size = tree->size;
-
-  return new_tree;
-}
-
-ds_status_t ds_rbt_clone_ex(const ds_rbt_t *tree,
-                            ds_rbt_node_t *(*clone_node)(ds_rbt_node_t *),
-                            void (*destroy_clone)(ds_rbt_node_t *),
-                            ds_rbt_t **out) {
+ds_status_t ds_rbt_clone(const ds_rbt_t *tree,
+                         ds_rbt_node_t *(*clone_node)(ds_rbt_node_t *),
+                         void (*destroy_clone)(ds_rbt_node_t *),
+                         ds_rbt_t **out) {
   ds_rbt_t *new_tree;
   rbt_clone_policy_t policy;
   policy.direct = clone_node;
@@ -673,7 +642,7 @@ ds_status_t ds_rbt_traverse_with(const ds_rbt_t *tree, ds_rbt_node_t *root,
     if (node == root) {
       break;
     }
-    parent = RBT_GET_PARENT_FROM_NODE(node);
+    parent = DS_RBT_GET_PARENT_FROM_NODE(node);
     state = node == parent->left ? 1 : 2;
     node = parent;
   }
@@ -702,7 +671,7 @@ void ds_rbt_destroy_with(ds_rbt_t *tree, ds_rbt_destroy_fn destroy,
       node = node->right;
       continue;
     }
-    parent = RBT_GET_PARENT_FROM_NODE(node);
+    parent = DS_RBT_GET_PARENT_FROM_NODE(node);
     if (parent != tree->nil) {
       if (parent->left == node) {
         parent->left = tree->nil;

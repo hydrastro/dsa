@@ -15,8 +15,12 @@ int main(void) {
   void *value;
 
   ds_context_init(&context);
-  ds_arena_init(&arena, storage, sizeof storage);
-  ds_context_use_arena(&context, &arena);
+  if (ds_arena_init(&arena, storage, sizeof storage) != DS_OK) {
+    return EXIT_FAILURE;
+  }
+  if (ds_context_use_arena(&context, &arena) != DS_OK) {
+    return EXIT_FAILURE;
+  }
   ds_ptrie_config_init(&config);
   config.context = &context;
   st = ds_ptrie_create_ex(&config, &trie);
@@ -45,6 +49,6 @@ done:
   }
   ds_ptrie_version_release(trie, v1);
   ds_ptrie_destroy(trie);
-  ds_arena_destroy(&arena, NULL);
+  ds_arena_destroy(&arena);
   return st == DS_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

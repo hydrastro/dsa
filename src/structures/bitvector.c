@@ -57,12 +57,16 @@ ds_status_t ds_bitvector_create_context(size_t num_bits, ds_context_t *context,
   if (words > (size_t)-1 / sizeof(unsigned long)) {
     return DS_ERR_OVERFLOW;
   }
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = bitvector_create_internal(
       num_bits, context != NULL ? context : ds_default_context());
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
 }
 
-void ds_bitvector_set(ds_bitvector_t *bv, size_t index, bool value) {
+static void bitvector_set_unchecked(ds_bitvector_t *bv, size_t index,
+                                    bool value) {
   if (bv != NULL && !bv->built && index < bv->num_bits) {
     size_t w = index / DS_BV_BITS_PER_WORD;
     unsigned long mask = 1UL << (index % DS_BV_BITS_PER_WORD);
@@ -83,7 +87,7 @@ bool ds_bitvector_get(ds_bitvector_t *bv, size_t index) {
   return result;
 }
 
-ds_status_t ds_bitvector_set_ex(ds_bitvector_t *bv, size_t index, bool value) {
+ds_status_t ds_bitvector_set(ds_bitvector_t *bv, size_t index, bool value) {
   if (bv == NULL) {
     return DS_ERR_NULL;
   }
@@ -93,11 +97,11 @@ ds_status_t ds_bitvector_set_ex(ds_bitvector_t *bv, size_t index, bool value) {
   if (bv->built) {
     return DS_ERR_STATE;
   }
-  ds_bitvector_set(bv, index, value);
+  bitvector_set_unchecked(bv, index, value);
   return DS_OK;
 }
 
-ds_status_t ds_bitvector_build_ex(ds_bitvector_t *bv) {
+ds_status_t ds_bitvector_build(ds_bitvector_t *bv) {
   size_t i;
   size_t cumulative = 0;
   size_t sb;
@@ -147,10 +151,6 @@ ds_status_t ds_bitvector_build_ex(ds_bitvector_t *bv) {
   bv->total_ones = cumulative;
   bv->built = true;
   return DS_OK;
-}
-
-void ds_bitvector_build(ds_bitvector_t *bv) {
-  (void)ds_bitvector_build_ex(bv);
 }
 
 size_t ds_bitvector_size(ds_bitvector_t *bv) {

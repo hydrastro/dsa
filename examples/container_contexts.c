@@ -100,7 +100,7 @@ static ds_status_t use_containers(ds_context_t *context) {
   ds_trie_config_init(&trie_config);
   trie_config.context = context;
   trie_config.store_ops = ds_trie_rh_map_store_ops();
-  st = ds_trie_create_config_ex(&trie_config, &words);
+  st = ds_trie_create_config(&trie_config, &words);
   if (st != DS_OK) {
     goto done;
   }
@@ -119,7 +119,10 @@ static ds_status_t use_containers(ds_context_t *context) {
     goto done;
   }
   event.id = 7;
-  ds_list_append(events, &event.link);
+  st = ds_list_append(events, &event.link);
+  if (st != DS_OK) {
+    goto done;
+  }
   st = ds_list_clone_with(events, copy_event, drop_event, context, NULL,
                           &event_copy);
   if (st != DS_OK) {
@@ -157,30 +160,30 @@ static ds_status_t use_containers(ds_context_t *context) {
   if (st != DS_OK) {
     goto done;
   }
-  st = ds_hamt_insert_ex(names, "route", 5, (void *)value);
+  st = ds_hamt_insert(names, "route", 5, (void *)value);
   if (st != DS_OK) {
     goto done;
   }
   st =
-      ds_art_insert_ex(routes, (const unsigned char *)"long/shared/prefix/one",
+      ds_art_insert(routes, (const unsigned char *)"long/shared/prefix/one",
                        22, (void *)value);
   if (st != DS_OK) {
     goto done;
   }
-  st = ds_radix_trie_insert_ex(prefixes, "long/shared/prefix/two", 22,
+  st = ds_radix_trie_insert(prefixes, "long/shared/prefix/two", 22,
                                (void *)value);
   if (st != DS_OK) {
     goto done;
   }
-  st = ds_rope_append_ex(text, "owned by ", 9);
+  st = ds_rope_append(text, "owned by ", 9);
   if (st != DS_OK) {
     goto done;
   }
-  st = ds_rope_append_ex(tail, "the selected context", 20);
+  st = ds_rope_append(tail, "the selected context", 20);
   if (st != DS_OK) {
     goto done;
   }
-  st = ds_rope_concat_ex(text, tail);
+  st = ds_rope_concat(text, tail);
   if (st != DS_OK) {
     goto done;
   }

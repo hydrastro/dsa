@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/layout.h"
 #include "core/map_stage.h"
 #include <dsa/core/platform.h>
@@ -268,6 +269,7 @@ void ds_open_map_compact(ds_open_map_t *map) {
 }
 
 static ds_status_t om_alloc(ds_open_map_t *map, size_t capacity) {
+  ds_status_t alloc_status;
   om_layout_t layout;
   size_t bytes = om_layout(capacity, map->config.key_size,
                            map->config.value_size, false, &layout);
@@ -275,9 +277,9 @@ static ds_status_t om_alloc(ds_open_map_t *map, size_t capacity) {
   if (bytes == 0) {
     return DS_ERR_OVERFLOW;
   }
-  block = ds_context_alloc(map->config.context, bytes);
-  if (block == NULL) {
-    return DS_ERR_ALLOC;
+  block = ds_request_array(&alloc_status, map->config.context, bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   om_carve(map, block, capacity, &layout);
   return DS_OK;

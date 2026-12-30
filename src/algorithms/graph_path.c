@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/algorithms/graph_path.h>
 #include <dsa/algorithms/graph_struct.h>
@@ -40,6 +41,7 @@ typedef struct gp_heap {
 } gp_heap_t;
 
 static ds_status_t gp_heap_push(gp_heap_t *h, double key, size_t val) {
+  ds_status_t alloc_status;
   size_t i;
   size_t p;
   double *k;
@@ -50,16 +52,16 @@ static ds_status_t gp_heap_push(gp_heap_t *h, double key, size_t val) {
         c > (size_t)-1 / sizeof(size_t)) {
       return DS_ERR_OVERFLOW;
     }
-    k = (double *)ds_context_resize_array(
-        h->ctx, h->key, h->size, c, sizeof(double));
-    if (k == NULL) {
-      return DS_ERR_ALLOC;
+    k = (double *)ds_request_resize(
+        &alloc_status, h->ctx, h->key, h->size, c, sizeof(double));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     h->key = k;
-    v = (size_t *)ds_context_resize_array(
-        h->ctx, h->val, h->size, c, sizeof(size_t));
-    if (v == NULL) {
-      return DS_ERR_ALLOC;
+    v = (size_t *)ds_request_resize(
+        &alloc_status, h->ctx, h->val, h->size, c, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     h->val = v;
     h->capacity = c;
@@ -330,6 +332,7 @@ ds_status_t ds_gview_best_first(const ds_gview_t *g, size_t source,
                                 void *user, double g_weight, double *out_dist,
                                 size_t *out_parent, size_t *out_expanded,
                                 ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t n;
   unsigned char *closed;
   gp_heap_t heap;
@@ -350,9 +353,9 @@ ds_status_t ds_gview_best_first(const ds_gview_t *g, size_t source,
   if (source >= n || (target != GP_NONE && target >= n)) {
     return DS_ERR_RANGE;
   }
-  closed = (unsigned char *)ds_context_calloc(context, n + 1, 1);
-  if (closed == NULL) {
-    return DS_ERR_ALLOC;
+  closed = (unsigned char *)ds_request_zeroed(&alloc_status, context, n + 1, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   heap.key = NULL;
   heap.val = NULL;

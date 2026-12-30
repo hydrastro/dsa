@@ -1,50 +1,15 @@
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200112L
 #endif
+#include "core/requests.h"
 #include "core/va_copy.h"
+#include "core/str_internal.h"
 #include <dsa/structures/str.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
-int ds__ensure_exact(ds_str_t *s, size_t need_cap) {
-  char *nbuf;
-  size_t bytes;
-  if (!s) {
-    return -1;
-  }
-  if (s->cap >= need_cap) {
-    return 0;
-  }
-  if (need_cap > ((size_t)-1) - 1u) {
-    return -1;
-  }
-  bytes = need_cap + 1u;
-  if (s->buf == NULL) {
-    nbuf = (char *)ds_context_alloc(s->context, bytes);
-    if (!nbuf) {
-      return -1;
-    }
-    nbuf[0] = '\0';
-  } else {
-    char *tmp = (char *)ds_context_alloc(s->context, bytes);
-    size_t copy = s->len;
-    if (!tmp) {
-      return -1;
-    }
-    if (copy) {
-      memcpy(tmp, s->buf, copy);
-    }
-    tmp[copy] = '\0';
-    ds_context_free(s->context, s->buf);
-    nbuf = tmp;
-  }
-  s->buf = nbuf;
-  s->cap = need_cap;
-  return 0;
-}
-
-size_t ds__grow_cap(size_t cur, size_t need) {
+static size_t str_grow_cap(size_t cur, size_t need) {
   size_t cap = cur ? cur : 16u;
   while (cap < need) {
     if (cap > ((size_t)-1) / 2u) {
@@ -54,44 +19,6 @@ size_t ds__grow_cap(size_t cur, size_t need) {
     cap *= 2u;
   }
   return cap;
-}
-
-int ds__ensure(ds_str_t *s, size_t need_cap) {
-  char *nbuf;
-  size_t bytes;
-  if (!s) {
-    return -1;
-  }
-  if (s->cap >= need_cap) {
-    return 0;
-  }
-  need_cap = ds__grow_cap(s->cap, need_cap);
-  if (need_cap > ((size_t)-1) - 1u) {
-    return -1;
-  }
-  bytes = need_cap + 1u;
-  if (s->buf == NULL) {
-    nbuf = (char *)ds_context_alloc(s->context, bytes);
-    if (!nbuf) {
-      return -1;
-    }
-    nbuf[0] = '\0';
-  } else {
-    char *tmp = (char *)ds_context_alloc(s->context, bytes);
-    size_t copy = s->len;
-    if (!tmp) {
-      return -1;
-    }
-    if (copy) {
-      memcpy(tmp, s->buf, copy);
-    }
-    tmp[copy] = '\0';
-    ds_context_free(s->context, s->buf);
-    nbuf = tmp;
-  }
-  s->buf = nbuf;
-  s->cap = need_cap;
-  return 0;
 }
 
 static ds_str_t *str_create_internal(ds_context_t *context) {
@@ -114,6 +41,10 @@ ds_status_t ds_str_create_context(ds_context_t *context, ds_str_t **out) {
   if (out == NULL) {
     return DS_ERR_NULL;
   }
+  *out = NULL;
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = str_create_internal(context != NULL ? context : ds_default_context());
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
 }
@@ -124,10 +55,6 @@ ds_str_t *ds_str_with_capacity(size_t cap, ds_context_t *context) {
     return NULL;
   }
   if (cap == 0) {
-    if (ds__ensure(s, 0) != 0) {
-      ds_str_destroy(s);
-      return NULL;
-    }
     if (!s->buf) {
       char *p = (char *)ds_context_alloc(s->context, 1u);
       if (!p) {
@@ -140,7 +67,7 @@ ds_str_t *ds_str_with_capacity(size_t cap, ds_context_t *context) {
     }
     return s;
   }
-  if (ds__ensure(s, cap) != 0) {
+  if (ds_str_reserve(s, cap) != 0) {
     ds_str_destroy(s);
     return NULL;
   }
@@ -190,28 +117,54 @@ void ds_str_clear(ds_str_t *s) {
 
 void ds_str_delete(ds_str_t *s) { ds_str_clear(s); }
 
-int ds_str_reserve(ds_str_t *s, size_t need) {
-  int r;
-  r = ds__ensure(s, need);
-  return r;
+ds_status_t ds_str_reserve_exact(ds_str_t *s, size_t capacity) {
+  ds_status_t st;
+  char *buffer;
+  if (s == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (capacity <= s->cap) {
+    return DS_OK;
+  }
+  buffer = (char *)ds_request_extra(&st, s->context, capacity, 1, 1);
+  if (st != DS_OK) {
+    return st;
+  }
+  if (s->len != 0) {
+    memcpy(buffer, s->buf, s->len);
+  }
+  buffer[s->len] = '\0';
+  ds_context_free(s->context, s->buf);
+  s->buf = buffer;
+  s->cap = capacity;
+  return DS_OK;
 }
 
-int ds_str_shrink_to_fit(ds_str_t *s) {
+ds_status_t ds_str_reserve(ds_str_t *s, size_t need) {
+  if (s == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (s->cap >= need) {
+    return DS_OK;
+  }
+  return ds_str_reserve_exact(s, str_grow_cap(s->cap, need));
+}
+
+ds_status_t ds_str_shrink_to_fit(ds_str_t *s) {
   char *nbuf;
-  size_t bytes;
+  ds_status_t st;
   if (!s) {
-    return -1;
+    return DS_ERR_NULL;
   }
   if (s->cap == s->len) {
-    return 0;
+    return DS_OK;
   }
   if (s->len == ((size_t)-1)) {
-    return -1;
+    return DS_ERR_OVERFLOW;
   }
-  bytes = s->len + 1u;
-  nbuf = (char *)ds_context_alloc(s->context, bytes);
-  if (!nbuf) {
-    return -1;
+  nbuf = (char *)ds_request_extra(&st, s->context, s->len, 1, 1);
+  if (st != DS_OK) {
+    return st;
   }
   if (s->len) {
     memcpy(nbuf, s->buf, s->len);
@@ -222,35 +175,33 @@ int ds_str_shrink_to_fit(ds_str_t *s) {
   }
   s->buf = nbuf;
   s->cap = s->len;
-  return 0;
+  return DS_OK;
 }
 
-/* Grows s like ds__ensure, but hands the old buffer to the caller in *old
+/* Grows s like ds_str_reserve, but hands the old buffer to the caller in *old
  * (NULL when the buffer did not move) instead of freeing it, so that data
  * read from the string itself stays valid until the caller releases it
  * with str_release. */
-static int str_grow_keep(ds_str_t *s, size_t need_cap, char **old) {
+static ds_status_t str_grow_keep(ds_str_t *s, size_t need_cap, char **old) {
+  ds_status_t st;
   char *nbuf;
   *old = NULL;
   if (s->cap >= need_cap) {
-    return 0;
+    return DS_OK;
   }
-  need_cap = ds__grow_cap(s->cap, need_cap);
-  if (need_cap > ((size_t)-1) - 1u) {
-    return -1;
+  need_cap = str_grow_cap(s->cap, need_cap);
+  nbuf = (char *)ds_request_extra(&st, s->context, need_cap, 1, 1);
+  if (st != DS_OK) {
+    return st;
   }
-  nbuf = (char *)ds_context_alloc_array_extra(s->context, need_cap, 1u, 1);
-  if (!nbuf) {
-    return -1;
-  }
-  if (s->len) {
+  if (s->len != 0) {
     memcpy(nbuf, s->buf, s->len);
   }
   nbuf[s->len] = '\0';
   *old = s->buf;
   s->buf = nbuf;
   s->cap = need_cap;
-  return 0;
+  return DS_OK;
 }
 
 static void str_release(ds_str_t *s, char *old) {
@@ -275,63 +226,70 @@ static void str_reverse(char *p, size_t n) {
 
 /* data may be a part of s itself: the old buffer outlives the copy, and in
  * place the bytes written are past the end of the string */
-int ds_str_append(ds_str_t *s, const void *data, size_t n) {
+ds_status_t ds_str_append(ds_str_t *s, const void *data, size_t n) {
   size_t need_len;
   char *old;
+  ds_status_t st;
   if (!s || (!data && n)) {
-    return -1;
+    return DS_ERR_NULL;
   }
   if (n == 0u) {
-    return 0;
+    return DS_OK;
   }
   if (n >= (size_t)-1 - s->len) {
-    return -1;
+    return DS_ERR_OVERFLOW;
   }
   need_len = s->len + n;
-  if (str_grow_keep(s, need_len, &old) != 0) {
-    return -1;
+  st = str_grow_keep(s, need_len, &old);
+  if (st != DS_OK) {
+    return st;
   }
-  memcpy(s->buf + s->len, data, n);
+  memmove(s->buf + s->len, data, n);
   s->len = need_len;
   s->buf[s->len] = '\0';
   str_release(s, old);
-  return 0;
+  return DS_OK;
 }
 
-int ds_str_append_cstr(ds_str_t *s, const char *cstr) {
-  size_t n = cstr ? strlen(cstr) : 0u;
-  return ds_str_append(s, cstr, n);
+ds_status_t ds_str_append_cstr(ds_str_t *s, const char *cstr) {
+  if (cstr == NULL) {
+    return DS_ERR_NULL;
+  }
+  return ds_str_append(s, cstr, strlen(cstr));
 }
 
-int ds_str_pushc(ds_str_t *s, int c) {
+ds_status_t ds_str_pushc(ds_str_t *s, int c) {
   unsigned char ch = (unsigned char)c;
   return ds_str_append(s, &ch, 1u);
 }
 
 /* data may be a part of s itself (see ds_str_append) */
-int ds_str_insert(ds_str_t *s, size_t pos, const void *data, size_t n) {
+ds_status_t ds_str_insert(ds_str_t *s, size_t pos, const void *data,
+                          size_t n) {
   size_t len;
   char *old;
+  ds_status_t st;
   if (!s || (!data && n)) {
-    return -1;
+    return DS_ERR_NULL;
   }
   len = s->len;
   if (pos > len) {
-    pos = len;
+    return DS_ERR_RANGE;
   }
   if (n == 0u) {
-    return 0;
+    return DS_OK;
   }
   if (n >= (size_t)-1 - len) {
-    return -1;
+    return DS_ERR_OVERFLOW;
   }
-  if (str_grow_keep(s, len + n, &old) != 0) {
-    return -1;
+  st = str_grow_keep(s, len + n, &old);
+  if (st != DS_OK) {
+    return st;
   }
   if (old || pos == len) {
     /* data is intact: in the old buffer, or before the bytes that move */
     memmove(s->buf + pos + n, s->buf + pos, len - pos);
-    memcpy(s->buf + pos, data, n);
+    memmove(s->buf + pos, data, n);
   } else if (n <= STR_STAGE_BYTES) {
     char stage[STR_STAGE_BYTES];
     memcpy(stage, data, n);
@@ -339,7 +297,7 @@ int ds_str_insert(ds_str_t *s, size_t pos, const void *data, size_t n) {
     memcpy(s->buf + pos, stage, n);
   } else {
     /* staged past the end, then rotated in front of the tail */
-    memcpy(s->buf + len, data, n);
+    memmove(s->buf + len, data, n);
     str_reverse(s->buf + pos, len - pos);
     str_reverse(s->buf + len, n);
     str_reverse(s->buf + pos, len - pos + n);
@@ -347,28 +305,25 @@ int ds_str_insert(ds_str_t *s, size_t pos, const void *data, size_t n) {
   s->len = len + n;
   s->buf[s->len] = '\0';
   str_release(s, old);
-  return 0;
+  return DS_OK;
 }
 
-int ds_str_erase(ds_str_t *s, size_t pos, size_t n) {
+ds_status_t ds_str_erase(ds_str_t *s, size_t pos, size_t n) {
   size_t len;
   if (!s) {
-    return -1;
+    return DS_ERR_NULL;
   }
   len = s->len;
-  if (pos > len) {
-    return 0;
-  }
-  if (n > len - pos) {
-    n = len - pos;
+  if (pos > len || n > len - pos) {
+    return DS_ERR_RANGE;
   }
   if (n == 0u) {
-    return 0;
+    return DS_OK;
   }
   memmove(s->buf + pos, s->buf + pos + n, len - pos - n);
   s->len = len - n;
   s->buf[s->len] = '\0';
-  return 0;
+  return DS_OK;
 }
 
 ds_str_t *ds_str_clone(ds_str_t *s) {
@@ -380,7 +335,7 @@ ds_str_t *ds_str_clone(ds_str_t *s) {
   if (!n) {
     return NULL;
   }
-  if (ds__ensure(n, s->len) != 0) {
+  if (ds_str_reserve(n, s->len) != 0) {
     ds_str_destroy(n);
     return NULL;
   }
@@ -405,7 +360,7 @@ ds_str_t *ds_str_clone_cap(ds_str_t *s) {
     return NULL;
   }
   want = s->cap ? s->cap : s->len;
-  if (want && ds__ensure(n, want) != 0) {
+  if (want && ds_str_reserve(n, want) != 0) {
     ds_str_destroy(n);
     return NULL;
   }
@@ -555,7 +510,8 @@ void ds_str_to_lower(ds_str_t *s) {
   }
 }
 
-ds_status_t ds_str_swap_ex(ds_str_t *a, ds_str_t *b) {
+ds_status_t ds_str_swap(ds_str_t *a, ds_str_t *b) {
+  ds_status_t alloc_status;
   char *abuf, *bbuf, *tmp;
   size_t len, cap;
   bool compatible;
@@ -577,19 +533,19 @@ ds_status_t ds_str_swap_ex(ds_str_t *a, ds_str_t *b) {
       return DS_ERR_OVERFLOW;
     }
     if (b->buf != NULL) {
-      abuf = (char *)ds_context_alloc_array_extra(a->context, b->cap, 1, 1);
-      if (abuf == NULL) {
-        return DS_ERR_ALLOC;
+      abuf = (char *)ds_request_extra(&alloc_status, a->context, b->cap, 1, 1);
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       memcpy(abuf, b->buf, b->len + 1);
     }
     if (a->buf != NULL) {
-      bbuf = (char *)ds_context_alloc_array_extra(b->context, a->cap, 1, 1);
-      if (bbuf == NULL) {
+      bbuf = (char *)ds_request_extra(&alloc_status, b->context, a->cap, 1, 1);
+      if (alloc_status != DS_OK) {
         if (abuf != NULL) {
           ds_context_free(a->context, abuf);
         }
-        return DS_ERR_ALLOC;
+        return alloc_status;
       }
       memcpy(bbuf, a->buf, a->len + 1);
     }
@@ -610,11 +566,10 @@ ds_status_t ds_str_swap_ex(ds_str_t *a, ds_str_t *b) {
   b->cap = cap;
   return DS_OK;
 }
-void ds_str_swap(ds_str_t *a, ds_str_t *b) { (void)ds_str_swap_ex(a, b); }
 
-int ds_str_clear_freebuf(ds_str_t *s) {
+ds_status_t ds_str_clear_freebuf(ds_str_t *s) {
   if (!s) {
-    return -1;
+    return DS_ERR_NULL;
   }
   if (s->buf) {
     ds_context_free(s->context, s->buf);
@@ -622,75 +577,69 @@ int ds_str_clear_freebuf(ds_str_t *s) {
   s->buf = NULL;
   s->len = 0;
   s->cap = 0;
-  return 0;
+  return DS_OK;
 }
 
-int ds_str_append_vfmt(ds_str_t *s, const char *fmt, va_list ap) {
+ds_status_t ds_str_append_vfmt(ds_str_t *s, const char *fmt, va_list ap) {
   va_list ap2;
   int need;
   if (!s || !fmt) {
-    return -1;
+    return DS_ERR_NULL;
   }
 
   DS_VA_COPY(ap2, ap);
   need = vsnprintf(NULL, 0, fmt, ap2);
   va_end(ap2);
-  if (need < 0 || (int)(size_t)need != need ||
+  if (need < 0) {
+    return DS_ERR_INVALID;
+  }
+  if ((int)(size_t)need != need ||
       (size_t)need >= (size_t)-1 - s->len) {
-    return -1;
+    return DS_ERR_OVERFLOW;
   }
 
   /* formatted apart, then appended: an argument may point into s */
   if ((size_t)need < STR_STAGE_BYTES) {
     char stage[STR_STAGE_BYTES];
     if (vsnprintf(stage, sizeof(stage), fmt, ap) != need) {
-      return -1;
+      return DS_ERR_INVALID;
     }
     return ds_str_append(s, stage, (size_t)need);
   } else {
-    char *tmp = (char *)ds_context_alloc(s->context, (size_t)need + 1u);
-    int r;
-    if (!tmp) {
-      return -1;
+    ds_status_t r;
+    char *tmp = (char *)ds_request_extra(&r, s->context, (size_t)need, 1, 1);
+    if (r != DS_OK) {
+      return r;
     }
     r = vsnprintf(tmp, (size_t)need + 1u, fmt, ap) == need
             ? ds_str_append(s, tmp, (size_t)need)
-            : -1;
+            : DS_ERR_INVALID;
     ds_context_free(s->context, tmp);
     return r;
   }
 }
 
-int ds_str_reserve_exact(ds_str_t *s, size_t cap) {
-  int r;
-  if (!s) {
-    return -1;
-  }
-  r = ds__ensure_exact(s, cap);
-  return r;
-}
-
-int ds_str_append_fmt(ds_str_t *s, const char *fmt, ...) {
+ds_status_t ds_str_append_fmt(ds_str_t *s, const char *fmt, ...) {
   va_list ap;
-  int r;
+  ds_status_t r;
   va_start(ap, fmt);
   r = ds_str_append_vfmt(s, fmt, ap);
   va_end(ap);
   return r;
 }
 
-int ds_str_assign(ds_str_t *s, const void *data, size_t n) {
-  int r;
+ds_status_t ds_str_assign(ds_str_t *s, const void *data, size_t n) {
+  ds_status_t r;
   char *old;
   if (!s) {
-    return -1;
+    return DS_ERR_NULL;
   }
   if (!data && n) {
-    return -1;
+    return DS_ERR_NULL;
   }
   r = str_grow_keep(s, n, &old);
-  if (r != 0) {
-    return -1;
+  if (r != DS_OK) {
+    return r;
   }
   if (n) { /* data may be a part of s itself */
     memmove(s->buf, data, n);
@@ -700,29 +649,27 @@ int ds_str_assign(ds_str_t *s, const void *data, size_t n) {
     s->buf[s->len] = '\0';
   }
   str_release(s, old);
-  return 0;
+  return DS_OK;
 }
 
-int ds_str_pop(ds_str_t *s, int *out_ch) {
+ds_status_t ds_str_pop(ds_str_t *s, int *out_ch) {
   unsigned char c;
-  if (!s) {
-    return -1;
+  if (s == NULL || out_ch == NULL) {
+    return DS_ERR_NULL;
   }
   if (s->len == 0u) {
-    return -1;
+    return DS_EMPTY;
   }
   c = (unsigned char)s->buf[s->len - 1u];
 #if UCHAR_MAX > INT_MAX
-  if (out_ch != NULL && c > INT_MAX) {
-    return -1;
+  if (c > INT_MAX) {
+    return DS_ERR_RANGE;
   }
 #endif
   s->len -= 1u;
   s->buf[s->len] = '\0';
-  if (out_ch) {
-    *out_ch = (int)c;
-  }
-  return 0;
+  *out_ch = (int)c;
+  return DS_OK;
 }
 
 ds_str_t *ds_str_slice(ds_str_t *s, size_t pos, size_t n) {
@@ -764,18 +711,21 @@ char *ds_str_detach(ds_str_t *s, size_t *len_out, size_t *cap_out) {
   return p;
 }
 
-int ds_str_adopt(ds_str_t *s, char *buf, size_t len, size_t cap) {
+ds_status_t ds_str_adopt(ds_str_t *s, char *buf, size_t len, size_t cap) {
   if (!s) {
-    return -1;
+    return DS_ERR_NULL;
   }
   if (!buf && (len != 0u || cap != 0u)) {
-    return -1;
+    return DS_ERR_NULL;
   }
   if (buf && cap < len) {
-    return -1;
+    return DS_ERR_RANGE;
   }
-  if (cap == (size_t)-1 || (buf == s->buf && cap > s->cap)) {
-    return -1;
+  if (cap == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (buf == s->buf && cap > s->cap) {
+    return DS_ERR_RANGE;
   }
   if (s->buf && s->buf != buf) {
     ds_context_free(s->context, s->buf);
@@ -786,7 +736,7 @@ int ds_str_adopt(ds_str_t *s, char *buf, size_t len, size_t cap) {
   if (s->buf) {
     s->buf[s->len] = '\0';
   }
-  return 0;
+  return DS_OK;
 }
 
 void ds_str_free_external(ds_str_t *owner, void *p) {
@@ -796,77 +746,21 @@ void ds_str_free_external(ds_str_t *owner, void *p) {
   ds_context_free(owner->context, p);
 }
 
-int ds_str_adopt_safe(ds_str_t *s, char *buf, size_t len, size_t cap,
-                      int has_room_for_nul) {
-  if (s == NULL || (buf == NULL && (len != 0 || cap != 0)) || cap < len) {
-    return -1;
+ds_status_t ds_str_adopt_safe(ds_str_t *s, char *buf, size_t len, size_t cap,
+                              int has_room_for_nul) {
+  if (s == NULL || (buf == NULL && (len != 0 || cap != 0))) {
+    return DS_ERR_NULL;
+  }
+  if (cap < len) {
+    return DS_ERR_RANGE;
   }
   if (buf != NULL && !has_room_for_nul && len == cap) {
-    return ds_str_assign(s, buf,
-                         len); /* copies; caller retains external buf */
+    /* Copy. The caller retains the external buffer. */
+    return ds_str_assign(s, buf, len);
   }
   return ds_str_adopt(s, buf, len, cap);
 }
 
-ds_status_t ds_str_reserve_ex(ds_str_t *s, size_t capacity) {
-  if (s == NULL) {
-    return DS_ERR_NULL;
-  }
-  if (capacity == (size_t)-1) {
-    return DS_ERR_OVERFLOW;
-  }
-  return ds_str_reserve(s, capacity) == 0 ? DS_OK : DS_ERR_ALLOC;
-}
-ds_status_t ds_str_assign_ex(ds_str_t *s, const void *data, size_t length) {
-  if (s == NULL || (data == NULL && length != 0)) {
-    return DS_ERR_NULL;
-  }
-  if (length == (size_t)-1) {
-    return DS_ERR_OVERFLOW;
-  }
-  return ds_str_assign(s, data, length) == 0 ? DS_OK : DS_ERR_ALLOC;
-}
-ds_status_t ds_str_append_ex(ds_str_t *s, const void *data, size_t length) {
-  if (s == NULL || (data == NULL && length != 0)) {
-    return DS_ERR_NULL;
-  }
-  if (length >= (size_t)-1 - s->len) {
-    return DS_ERR_OVERFLOW;
-  }
-  return ds_str_append(s, data, length) == 0 ? DS_OK : DS_ERR_ALLOC;
-}
-ds_status_t ds_str_insert_ex(ds_str_t *s, size_t position, const void *data,
-                             size_t length) {
-  if (s == NULL || (data == NULL && length != 0)) {
-    return DS_ERR_NULL;
-  }
-  if (position > s->len) {
-    return DS_ERR_RANGE;
-  }
-  if (length >= (size_t)-1 - s->len) {
-    return DS_ERR_OVERFLOW;
-  }
-  return ds_str_insert(s, position, data, length) == 0 ? DS_OK : DS_ERR_ALLOC;
-}
-ds_status_t ds_str_erase_ex(ds_str_t *s, size_t position, size_t length) {
-  if (s == NULL) {
-    return DS_ERR_NULL;
-  }
-  if (position > s->len || length > s->len - position) {
-    return DS_ERR_RANGE;
-  }
-  (void)ds_str_erase(s, position, length);
-  return DS_OK;
-}
-ds_status_t ds_str_pop_ex(ds_str_t *s, int *out) {
-  if (s == NULL || out == NULL) {
-    return DS_ERR_NULL;
-  }
-  if (s->len == 0) {
-    return DS_EMPTY;
-  }
-  return ds_str_pop(s, out) == 0 ? DS_OK : DS_ERR_RANGE;
-}
 ds_status_t ds_str_clone_with(const ds_str_t *s, bool keep_capacity,
                               ds_context_t *context, ds_str_t **out) {
   ds_str_t *copy;
@@ -878,13 +772,13 @@ ds_status_t ds_str_clone_with(const ds_str_t *s, bool keep_capacity,
   if (s == NULL) {
     return DS_ERR_NULL;
   }
-  copy = str_create_internal(context != NULL ? context : s->context);
-  if (copy == NULL) {
-    return DS_ERR_ALLOC;
+  st = ds_str_create_context(context != NULL ? context : s->context, &copy);
+  if (st != DS_OK) {
+    return st;
   }
-  st = ds_str_reserve_ex(copy, keep_capacity ? s->cap : s->len);
+  st = ds_str_reserve(copy, keep_capacity ? s->cap : s->len);
   if (st == DS_OK) {
-    st = ds_str_assign_ex(copy, s->buf, s->len);
+    st = ds_str_assign(copy, s->buf, s->len);
   }
   if (st != DS_OK) {
     ds_str_destroy(copy);
@@ -893,3 +787,13 @@ ds_status_t ds_str_clone_with(const ds_str_t *s, bool keep_capacity,
   *out = copy;
   return DS_OK;
 }
+
+size_t ds_str_len(const ds_str_t *s) { return s != NULL ? s->len : 0; }
+
+size_t ds_str_cap(const ds_str_t *s) { return s != NULL ? s->cap : 0; }
+
+const char *ds_str_cstr(const ds_str_t *s) {
+  return s != NULL && s->buf != NULL ? s->buf : "";
+}
+
+char *ds_str_data(ds_str_t *s) { return s != NULL ? s->buf : NULL; }

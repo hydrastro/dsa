@@ -1,17 +1,14 @@
+#include "core/str_internal.h"
 #include "core/reset.h"
 #include <dsa/structures/str.h>
 #include <dsa/structures/str_io.h>
 #include <dsa/structures/str_unicode.h>
-#include <dsa/structures/unicode_runtime.h>
+#include "unicode_runtime.h"
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "unicode_tables.h"
-
-int ds_ucd_do_init(void) { return 0; }
-int ds_ucd_init_once(void) { return 0; }
-void ds_ensure_ucd_once_lock(void){}
 
 /* Unicode scalar values: noncharacters are valid text and pass through
  * normalization, case mapping and segmentation; surrogates, overlong forms
@@ -493,7 +490,7 @@ int ds__ucd_toupper(ds_str_t *dst, const ds_str_t *src) {
 }
 
 long ds__ucd_grapheme_len(const ds_str_t *s) {
-  ds__grapheme_iter_t it;
+  ds_u8_grapheme_iter_t it;
   long n = 0;
   size_t a, l;
   int r;
@@ -513,7 +510,7 @@ long ds__ucd_grapheme_len(const ds_str_t *s) {
   return n;
 }
 
-int ds__grapheme_iter_init(ds__grapheme_iter_t *it, const char *buf,
+int ds__grapheme_iter_init(ds_u8_grapheme_iter_t *it, const char *buf,
                            size_t len) {
   if (!it) {
     return -1;
@@ -553,7 +550,7 @@ static unsigned long incb_get(unsigned long cp) {
 
 /* GB9c (Consonant [Extend Linker]* Linker [Extend Linker]* x Consonant)
  * as a state, see incb_state */
-static void gb9c_update(ds__grapheme_iter_t *it) {
+static void gb9c_update(ds_u8_grapheme_iter_t *it) {
   unsigned long v = incb_get(it->cp);
   if (v == INCB_Consonant) {
     it->incb_state = 1;
@@ -567,7 +564,7 @@ static void gb9c_update(ds__grapheme_iter_t *it) {
 /* GB11 (ExtPict Extend* ZWJ x ExtPict) as a state: last_base_is_EP says
  * the text so far ends with ExtPict Extend*, prev_is_zwj_ign_ext that it
  * ends with ExtPict Extend* ZWJ. */
-static void gb11_update(ds__grapheme_iter_t *it, unsigned long prop) {
+static void gb11_update(ds_u8_grapheme_iter_t *it, unsigned long prop) {
   if (prop == GB_Extend) {
     it->prev_is_zwj_ign_ext = 0;
   } else if (prop == GB_ZWJ) {
@@ -579,7 +576,7 @@ static void gb11_update(ds__grapheme_iter_t *it, unsigned long prop) {
   }
 }
 
-int ds__grapheme_iter_next(ds__grapheme_iter_t *it, size_t *out_start,
+int ds__grapheme_iter_next(ds_u8_grapheme_iter_t *it, size_t *out_start,
                            size_t *out_len) {
   while (1) {
     size_t cp_start;
@@ -770,7 +767,7 @@ int ds__map_newlines(ds_str_t *out, const ds_str_t *src, unsigned int flags) {
   unsigned long target = to_ls ? 0x2028ul : (to_ps ? 0x2029ul : 0x0Aul);
 
   if (!(to_lf || to_ls || to_ps)) {
-    return ds_str_assign(out, src->buf, src->len);
+    return ds_str_assign(out, src->buf, src->len) == DS_OK ? 0 : -1;
   }
 
   i = 0;

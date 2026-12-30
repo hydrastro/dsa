@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/octets.h"
 #include <dsa/algorithms/hsadelta.h>
@@ -495,6 +496,7 @@ ds_status_t ds_hsadelta_apply(const ds_hsadelta_script_t *s,
                               const void *reference, size_t size,
                               size_t max_output, void **out_data,
                               size_t *out_size, ds_context_t *context) {
+  ds_status_t alloc_status;
   unsigned char digest[DS_SHA256_SIZE], *output = NULL;
   size_t i, total = 0;
   if (s == NULL || out_data == NULL || out_size == NULL ||
@@ -544,9 +546,9 @@ ds_status_t ds_hsadelta_apply(const ds_hsadelta_script_t *s,
     *out_size = 0;
     return DS_OK;
   }
-  output = (unsigned char *)ds_context_alloc(context, total);
-  if (output == NULL) {
-    return DS_ERR_ALLOC;
+  output = (unsigned char *)ds_request_array(&alloc_status, context, total, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   total = 0;
   for (i = 0; i < s->commands.size; i++) {

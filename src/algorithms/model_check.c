@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/algorithms/model_check.h>
 #include <string.h>
@@ -7,6 +8,7 @@
 
 static ds_status_t mc_reserve(ds_context_t *ctx, void **p, size_t *cap,
                               size_t need, size_t elem) {
+  ds_status_t alloc_status;
   size_t nc;
   void *q;
   if (need <= *cap) {
@@ -19,9 +21,9 @@ static ds_status_t mc_reserve(ds_context_t *ctx, void **p, size_t *cap,
     }
     nc *= 2;
   }
-  q = ds_context_resize_array(ctx, *p, *cap, nc, elem);
-  if (q == NULL) {
-    return DS_ERR_ALLOC;
+  q = ds_request_resize(&alloc_status, ctx, *p, *cap, nc, elem);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   *p = q;
   *cap = nc;
@@ -189,6 +191,7 @@ bool ds_kripke_is_total(ds_kripke_t *k) {
 }
 
 ds_status_t ds_kripke_make_total(ds_kripke_t *k) {
+  ds_status_t alloc_status;
   size_t s;
   size_t n;
   bool *has;
@@ -197,9 +200,9 @@ ds_status_t ds_kripke_make_total(ds_kripke_t *k) {
     return DS_ERR_NULL;
   }
   n = k->states;
-  has = (bool *)ds_context_calloc(k->context, n, sizeof(bool));
-  if (has == NULL) {
-    return DS_ERR_ALLOC;
+  has = (bool *)ds_request_zeroed(&alloc_status, k->context, n, sizeof(bool));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (s = 0; s < k->edges; s++) {
     has[k->edge_from[s]] = true;
@@ -995,6 +998,7 @@ done:
 ds_status_t ds_ctl_holds(ds_kripke_t *k, const ds_ctl_t *ctl, size_t formula,
                          const bool *const *fair, size_t fair_count,
                          bool *out) {
+  ds_status_t alloc_status;
   bool *sat;
   bool any = false;
   size_t s;
@@ -1008,9 +1012,10 @@ ds_status_t ds_ctl_holds(ds_kripke_t *k, const ds_ctl_t *ctl, size_t formula,
   if (!any) {
     return DS_ERR_STATE;
   }
-  sat = (bool *)ds_context_alloc_array(k->context, k->states, sizeof(bool));
-  if (sat == NULL) {
-    return DS_ERR_ALLOC;
+  sat = (bool *)ds_request_array(
+      &alloc_status, k->context, k->states, sizeof(bool));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   st = ds_ctl_check(k, ctl, formula, fair, fair_count, sat);
   if (st == DS_OK) {
@@ -1028,6 +1033,7 @@ ds_status_t ds_ctl_holds(ds_kripke_t *k, const ds_ctl_t *ctl, size_t formula,
 ds_status_t ds_ctl_witness_until(ds_kripke_t *k, const bool *a, const bool *b,
                                  size_t start, size_t *path, size_t capacity,
                                  size_t *length) {
+  ds_status_t alloc_status;
   size_t *parent;
   size_t *queue;
   size_t head = 0;
@@ -1046,11 +1052,10 @@ ds_status_t ds_ctl_witness_until(ds_kripke_t *k, const bool *a, const bool *b,
   if (st != DS_OK) {
     return st;
   }
-  parent =
-      (size_t *)ds_context_alloc_array(
-          k->context, k->states, 2 * sizeof(size_t));
-  if (parent == NULL) {
-    return DS_ERR_ALLOC;
+  parent = (size_t *)ds_request_array(
+      &alloc_status, k->context, k->states, 2 * sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   queue = parent + k->states;
   for (s = 0; s < k->states; s++) {

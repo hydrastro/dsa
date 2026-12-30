@@ -3,7 +3,7 @@
 
 #include <dsa/core/common.h>
 #include <dsa/core/context.h>
-#include <dsa/structures/bitvector.h>
+#include <dsa/core/status.h>
 #include <stddef.h>
 
 #ifdef __cplusplus
@@ -28,24 +28,10 @@ extern "C" {
  * when the symbol is within the declared alphabet).
  */
 
-typedef struct wavelet_node {
-  ds_bitvector_t *bv;
-  struct wavelet_node *left;
-  struct wavelet_node *right;
-  size_t lo; /* inclusive low symbol of this node's alphabet range */
-  size_t hi; /* inclusive high symbol of this node's alphabet range */
-} ds_wavelet_node_t;
-
-typedef struct wavelet_tree {
-  ds_wavelet_node_t *root;
-  size_t length;         /* sequence length */
-  size_t sigma;          /* alphabet size (symbols are in [0, sigma)) */
-  ds_context_t *context; /* borrowed allocation owner */
-} ds_wavelet_tree_t;
+typedef struct ds_wavelet_tree ds_wavelet_tree_t;
 
 #define DS_WAVELET_NPOS ((size_t) - 1)
 
-/* NULL when memory runs out */
 
 ds_wavelet_tree_t *ds_wavelet_tree_create(const size_t *sequence,
                                           size_t length, size_t sigma,

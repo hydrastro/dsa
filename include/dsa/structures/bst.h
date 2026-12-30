@@ -12,13 +12,13 @@
 extern "C" {
 #endif
 
-typedef struct bst_node {
-  struct bst_node *left;
-  struct bst_node *right;
-  struct bst_node *parent;
+typedef struct ds_bst_node {
+  struct ds_bst_node *left;
+  struct ds_bst_node *right;
+  struct ds_bst_node *parent;
 } ds_bst_node_t;
 
-typedef struct bst {
+typedef struct ds_bst {
   ds_bst_node_t *root;
   ds_bst_node_t *nil;
   size_t size;
@@ -32,8 +32,8 @@ typedef struct bst {
 ds_status_t ds_bst_create_context(ds_context_t *context, ds_bst_t **out);
 
 ds_bst_t *ds_bst_create(ds_context_t *context);
-void ds_bst_insert(ds_bst_t *tree, ds_bst_node_t *node,
-                   int (*compare)(ds_bst_node_t *, ds_bst_node_t *));
+ds_status_t ds_bst_insert(ds_bst_t *tree, ds_bst_node_t *node,
+                          int (*compare)(ds_bst_node_t *, ds_bst_node_t *));
 ds_bst_node_t *ds_bst_search(ds_bst_t *tree, ds_bst_node_t *data,
                              int (*compare)(ds_bst_node_t *, ds_bst_node_t *));
 ds_bst_node_t *ds_bst_minimum(ds_bst_t *tree, ds_bst_node_t *node);
@@ -64,22 +64,14 @@ void ds_bst_postorder_walk_tree(ds_bst_t *tree, void (*callback)(void *));
 ds_bst_node_t *ds_bst_successor(ds_bst_t *tree, ds_bst_node_t *node_x);
 ds_bst_node_t *ds_bst_predecessor(ds_bst_t *tree, ds_bst_node_t *node_x);
 
-ds_bst_node_t *
-ds_bst_clone_recursive(ds_bst_t *tree, ds_bst_t *new_tree, ds_bst_node_t *node,
-                       ds_bst_node_t *(*clone_node)(ds_bst_node_t *));
-/* Direct clone: NULL when the copy cannot be allocated, or when clone_node
- * returns NULL; the clones it made before are then not released (clone_ex
- * releases them). */
-ds_bst_t *ds_bst_clone(ds_bst_t *tree,
-                       ds_bst_node_t *(*clone_node)(ds_bst_node_t *));
 /* Strong failure guarantee: NULL from clone_node rolls back the clones
  * made so far through destroy_clone and returns DS_ERR_CALLBACK;
  * DS_ERR_ALLOC when the copy itself cannot be allocated. All callbacks
  * are required. On any error *out is NULL and the source is unchanged. */
-ds_status_t ds_bst_clone_ex(const ds_bst_t *tree,
-                            ds_bst_node_t *(*clone_node)(ds_bst_node_t *),
-                            void (*destroy_clone)(ds_bst_node_t *),
-                            ds_bst_t **out);
+ds_status_t ds_bst_clone(const ds_bst_t *tree,
+                         ds_bst_node_t *(*clone_node)(ds_bst_node_t *),
+                         void (*destroy_clone)(ds_bst_node_t *),
+                         ds_bst_t **out);
 
 typedef int (*ds_bst_compare_fn)(ds_bst_node_t *a, ds_bst_node_t *b,
                                  void *user);

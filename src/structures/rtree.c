@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/spatial_heap.h"
 #include "core/coordinates.h"
@@ -146,6 +147,7 @@ static void rt_begin(const ds_rtree_t *t, rt_edit_t *edit, bool removing) {
 
 static ds_status_t rt_save(const ds_rtree_t *t, rt_edit_t *edit, size_t v,
                            bool was_free) {
+  ds_status_t alloc_status;
   rt_change_t *c;
   size_t bytes;
   size_t n;
@@ -163,9 +165,9 @@ static ds_status_t rt_save(const ds_rtree_t *t, rt_edit_t *edit, size_t v,
                        sizeof(*c), &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  c = (rt_change_t *)ds_context_alloc(t->context, bytes);
-  if (c == NULL) {
-    return DS_ERR_ALLOC;
+  c = (rt_change_t *)ds_request_array(&alloc_status, t->context, bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   c->v = v;
   c->was_free = was_free;
@@ -235,6 +237,7 @@ static ds_status_t rt_finish(ds_rtree_t *t, rt_edit_t *edit, ds_status_t st) {
 
 static ds_status_t rt_node(ds_rtree_t *t, rt_edit_t *edit, bool leaf, size_t level,
                            size_t *out) {
+  ds_status_t alloc_status;
   size_t v;
   size_t cap;
   void *p;
@@ -253,40 +256,45 @@ static ds_status_t rt_node(ds_rtree_t *t, rt_edit_t *edit, bool leaf, size_t lev
           cap > (size_t)-1 / RT_E(t) / 2 / t->dim / sizeof(double)) {
         return DS_ERR_OVERFLOW;
       }
-      p = ds_context_resize_array(
-          t->context, t->count, t->capacity, cap, sizeof(size_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->count, t->capacity, cap,
+          sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->count = (size_t *)p;
-      p = ds_context_resize_array(
-          t->context, t->level, t->capacity, cap, sizeof(size_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->level, t->capacity, cap,
+          sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->level = (size_t *)p;
-      p = ds_context_resize_array(
-          t->context, t->parent, t->capacity, cap, sizeof(size_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->parent, t->capacity, cap,
+          sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->parent = (size_t *)p;
-      p = ds_context_resize(t->context, t->leaf, t->capacity, cap);
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->leaf, t->capacity, cap, 1);
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->leaf = (unsigned char *)p;
-      p = ds_context_resize_array(
-          t->context, t->box, t->capacity, cap,
+      p = ds_request_resize(
+          &alloc_status, t->context, t->box, t->capacity, cap,
           RT_E(t) * 2 * t->dim * sizeof(double));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->box = (double *)p;
-      p = ds_context_resize_array(
-          t->context, t->ref, t->capacity, cap, RT_E(t) * sizeof(size_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->ref, t->capacity, cap,
+          RT_E(t) * sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->ref = (size_t *)p;
       t->capacity = cap;
@@ -831,6 +839,7 @@ ds_status_t ds_rtree_insert(ds_rtree_t *t, const double *box, size_t value) {
 }
 
 static ds_status_t rt_stack_need(ds_rtree_t *t, size_t need) {
+  ds_status_t alloc_status;
   void *p;
   size_t cap;
   if (need <= t->stack_capacity) {
@@ -846,10 +855,11 @@ static ds_status_t rt_stack_need(ds_rtree_t *t, size_t need) {
   if (cap > (size_t)-1 / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  p = ds_context_resize_array(
-      t->context, t->stack, t->stack_capacity, cap, sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->stack, t->stack_capacity, cap,
+      sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->stack = (size_t *)p;
   t->stack_capacity = cap;
@@ -1303,6 +1313,7 @@ typedef struct rp_work {
 } rp_work_t;
 
 static ds_status_t rp_grow(ds_rplus_t *t, size_t *cap, size_t need) {
+  ds_status_t alloc_status;
   size_t nc;
   void *p;
   if (need <= *cap) {
@@ -1312,25 +1323,28 @@ static ds_status_t rp_grow(ds_rplus_t *t, size_t *cap, size_t need) {
   while (nc < need) {
     nc *= 2;
   }
-  p = ds_context_resize_array(
-      t->context, t->region, *cap, nc, 2 * t->dim * sizeof(double));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->region, *cap, nc,
+      2 * t->dim * sizeof(double));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->region = (double *)p;
-  p = ds_context_resize_array(t->context, t->first, *cap, nc, sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->first, *cap, nc, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->first = (size_t *)p;
-  p = ds_context_resize_array(t->context, t->count, *cap, nc, sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->count, *cap, nc, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->count = (size_t *)p;
-  p = ds_context_resize(t->context, t->leaf, *cap, nc);
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(&alloc_status, t->context, t->leaf, *cap, nc, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->leaf = (unsigned char *)p;
   *cap = nc;
@@ -1340,6 +1354,7 @@ static ds_status_t rp_grow(ds_rplus_t *t, size_t *cap, size_t need) {
 static ds_status_t rp_make_leaf(ds_rplus_t *t, const double *boxes,
                                 const size_t *values, size_t node,
                                 const size_t *idx, size_t n, size_t *ecap) {
+  ds_status_t alloc_status;
   size_t i;
   size_t d = t->dim;
   if (t->entries + n > *ecap) {
@@ -1348,16 +1363,16 @@ static ds_status_t rp_make_leaf(ds_rplus_t *t, const double *boxes,
     while (nc < t->entries + n) {
       nc *= 2;
     }
-    p = ds_context_resize_array(
-        t->context, t->ebox, *ecap, nc, 2 * d * sizeof(double));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, t->context, t->ebox, *ecap, nc, 2 * d * sizeof(double));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     t->ebox = (double *)p;
-    p = ds_context_resize_array(
-        t->context, t->evalue, *ecap, nc, sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, t->context, t->evalue, *ecap, nc, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     t->evalue = (size_t *)p;
     *ecap = nc;
@@ -1582,6 +1597,7 @@ void ds_rplus_destroy(ds_rplus_t *t) {
 
 ds_status_t ds_rplus_query(const ds_rplus_t *t, const double *box,
                            ds_rtree_visit_func_t visit, void *user) {
+  ds_status_t alloc_status;
   size_t *stack;
   size_t top = 0;
   size_t d;
@@ -1596,10 +1612,10 @@ ds_status_t ds_rplus_query(const ds_rplus_t *t, const double *box,
     return DS_OK;
   }
   d = t->dim;
-  stack = (size_t *)ds_context_alloc_array(
-      t->context, t->nodes, sizeof(size_t));
-  if (stack == NULL) {
-    return DS_ERR_ALLOC;
+  stack = (size_t *)ds_request_array(
+      &alloc_status, t->context, t->nodes, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   stack[top++] = 0;
   while (top > 0 && st == DS_OK) {

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/algorithms/scan.h>
 #include <dsa/core/checked.h>
 #include <string.h>
@@ -23,6 +24,7 @@ static ds_status_t scan_check(const ds_monoid_t *m) {
 }
 
 static ds_status_t scan_temps_get(const ds_monoid_t *m, scan_temps_t *tt) {
+  ds_status_t alloc_status;
   if (m->elem_size > (size_t)-1 / DS_SCAN_SCRATCH_ELEMS) {
     return DS_ERR_OVERFLOW;
   }
@@ -35,10 +37,10 @@ static ds_status_t scan_temps_get(const ds_monoid_t *m, scan_temps_t *tt) {
     tt->t = (unsigned char *)tt->stack;
     return DS_OK;
   }
-  tt->t = (unsigned char *)ds_context_alloc_array(
-      m->context, m->elem_size, DS_SCAN_SCRATCH_ELEMS);
-  if (tt->t == NULL) {
-    return DS_ERR_ALLOC;
+  tt->t = (unsigned char *)ds_request_array(
+      &alloc_status, m->context, m->elem_size, DS_SCAN_SCRATCH_ELEMS);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   tt->owned = true;
   return DS_OK;
@@ -344,6 +346,7 @@ ds_status_t ds_scan_hillis_steele_with_workspace(
 ds_status_t ds_scan_hillis_steele_with(const ds_monoid_t *m, const void *in,
                                        void *out, size_t count, void *scratch,
                                        const ds_executor_t *executor) {
+  ds_status_t alloc_status;
   ds_executor_t ex;
   unsigned char *extra = NULL;
   ds_status_t st = scan_args(m, in, out, count);
@@ -355,10 +358,10 @@ ds_status_t ds_scan_hillis_steele_with(const ds_monoid_t *m, const void *in,
   }
   ex = executor == NULL ? *ds_executor_sequential() : *executor;
   if (scan_needs_extra(&ex, count)) {
-    extra = (unsigned char *)ds_context_alloc_array(m->context, count,
-                                                    m->elem_size);
-    if (extra == NULL) {
-      return DS_ERR_ALLOC;
+    extra = (unsigned char *)ds_request_array(
+        &alloc_status, m->context, count, m->elem_size);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
   }
   st = scan_hillis_run(m, in, out, count, scratch,
@@ -433,6 +436,7 @@ static ds_status_t scan_blelloch_run(
     const ds_monoid_t *m, void *data, size_t count, void *out_total,
     const ds_executor_t *executor, void *workspace, size_t capacity,
     bool allocate) {
+  ds_status_t alloc_status;
   scan_round_t r;
   ds_executor_t schedule;
   unsigned char *storage = (unsigned char *)workspace;
@@ -455,9 +459,10 @@ static ds_status_t scan_blelloch_run(
     return st;
   }
   if (allocate) {
-    storage = (unsigned char *)ds_context_alloc_array(m->context, slots, es);
-    if (storage == NULL) {
-      return DS_ERR_ALLOC;
+    storage = (unsigned char *)ds_request_array(
+        &alloc_status, m->context, slots, es);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
   } else if (capacity < slots) {
     return DS_ERR_RANGE;

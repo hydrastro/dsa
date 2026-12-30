@@ -11,14 +11,14 @@
 extern "C" {
 #endif
 
-typedef struct avl_node {
-  struct avl_node *left;
-  struct avl_node *right;
-  struct avl_node *parent;
+typedef struct ds_avl_node {
+  struct ds_avl_node *left;
+  struct ds_avl_node *right;
+  struct ds_avl_node *parent;
   int height;
 } ds_avl_node_t;
 
-typedef struct avl {
+typedef struct ds_avl {
   ds_avl_node_t *root;
   ds_avl_node_t *nil;
   size_t size;
@@ -34,8 +34,8 @@ ds_status_t ds_avl_create_context(ds_context_t *context, ds_avl_t **out);
 ds_avl_t *ds_avl_create(ds_context_t *context);
 ds_avl_node_t *ds_avl_search(ds_avl_t *tree, ds_avl_node_t *data,
                              int (*compare)(ds_avl_node_t *, ds_avl_node_t *));
-void ds_avl_insert(ds_avl_t *tree, ds_avl_node_t *data,
-                   int (*compare)(ds_avl_node_t *, ds_avl_node_t *));
+ds_status_t ds_avl_insert(ds_avl_t *tree, ds_avl_node_t *data,
+                          int (*compare)(ds_avl_node_t *, ds_avl_node_t *));
 void ds_avl_inorder_walk_helper(ds_avl_t *tree, ds_avl_node_t *node,
                                 void (*callback)(ds_avl_node_t *));
 void ds_avl_inorder_walk(ds_avl_t *tree, ds_avl_node_t *node,
@@ -71,22 +71,14 @@ void ds_avl_destroy_recursive(ds_avl_t *tree, ds_avl_node_t *node,
 void ds_avl_destroy_tree(ds_avl_t *tree, void (*destroy)(ds_avl_node_t *));
 void ds_avl_delete_tree(ds_avl_t *tree);
 bool ds_avl_is_empty(ds_avl_t *tree);
-ds_avl_node_t *
-ds_avl_clone_recursive(ds_avl_t *tree, ds_avl_t *new_tree, ds_avl_node_t *node,
-                       ds_avl_node_t *(*clone_node)(ds_avl_node_t *));
-/* Direct clone: NULL when the copy cannot be allocated, or when clone_node
- * returns NULL; the clones it made before are then not released (clone_ex
- * releases them). */
-ds_avl_t *ds_avl_clone(ds_avl_t *tree,
-                       ds_avl_node_t *(*clone_node)(ds_avl_node_t *));
 /* Strong failure guarantee: NULL from clone_node rolls back the clones
  * made so far through destroy_clone and returns DS_ERR_CALLBACK;
  * DS_ERR_ALLOC when the copy itself cannot be allocated. All callbacks
  * are required. On any error *out is NULL and the source is unchanged. */
-ds_status_t ds_avl_clone_ex(const ds_avl_t *tree,
-                            ds_avl_node_t *(*clone_node)(ds_avl_node_t *),
-                            void (*destroy_clone)(ds_avl_node_t *),
-                            ds_avl_t **out);
+ds_status_t ds_avl_clone(const ds_avl_t *tree,
+                         ds_avl_node_t *(*clone_node)(ds_avl_node_t *),
+                         void (*destroy_clone)(ds_avl_node_t *),
+                         ds_avl_t **out);
 
 typedef int (*ds_avl_compare_fn)(ds_avl_node_t *a, ds_avl_node_t *b,
                                  void *user);

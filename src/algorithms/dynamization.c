@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/algorithms/dynamization.h>
 #include <string.h>
@@ -72,6 +73,7 @@ void ds_dynamization_destroy(ds_dynamization_t *dyn) {
 }
 
 static ds_status_t dy_levels(ds_dynamization_t *d, size_t n) {
+  ds_status_t alloc_status;
   ds_dynamization_level_t *nl;
   size_t nc;
   if (n <= d->level_capacity) {
@@ -84,11 +86,11 @@ static ds_status_t dy_levels(ds_dynamization_t *d, size_t n) {
   while (nc < n) {
     nc *= 2;
   }
-  nl = (ds_dynamization_level_t *)ds_context_resize_array(
-      d->context, d->levels, d->level_capacity, nc,
+  nl = (ds_dynamization_level_t *)ds_request_resize(
+      &alloc_status, d->context, d->levels, d->level_capacity, nc,
       sizeof(ds_dynamization_level_t));
-  if (nl == NULL) {
-    return DS_ERR_ALLOC;
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   d->levels = nl;
   d->level_capacity = nc;

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/image.h"
 #include "core/image64.h"
@@ -74,6 +75,7 @@ static unsigned long wal_crc(const void *p, size_t n) {
 /* the logged pages at or past from, into a fresh array */
 static ds_status_t wal_collect(const wal_t *w, unsigned long from,
                                unsigned long **out, size_t *n) {
+  ds_status_t alloc_status;
   ds_map_cursor_t cursor = DS_MAP_CURSOR_INIT;
   size_t cap = ds_map_size(&w->index);
   size_t k = 0;
@@ -89,9 +91,9 @@ static ds_status_t wal_collect(const wal_t *w, unsigned long from,
   if (!ds_size_mul(cap, sizeof(unsigned long), &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  keys = (unsigned long *)ds_context_alloc(w->context, bytes);
-  if (keys == NULL) {
-    return DS_ERR_ALLOC;
+  keys = (unsigned long *)ds_request_array(&alloc_status, w->context, bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   while ((st = ds_map_next_status(&w->index, &cursor, &key, NULL)) == DS_OK) {
     unsigned long page;
@@ -507,6 +509,7 @@ static ds_status_t wal_group_read(wal_t *w, unsigned long pos,
                                   unsigned long *count, wal_entry_t **pend,
                                   size_t *npend, size_t *cap, bool *commit,
                                   unsigned long *ndata) {
+  ds_status_t alloc_status;
   unsigned char *h = w->hdr;
   unsigned long epoch, seq, c, crc, n, flags;
   size_t i;
@@ -579,10 +582,10 @@ static ds_status_t wal_group_read(wal_t *w, unsigned long pos,
       if (!ds_size_mul(nc, sizeof(wal_entry_t), &bytes)) {
         return DS_ERR_OVERFLOW;
       }
-      p = (wal_entry_t *)ds_context_resize(
-          w->context, *pend, *npend * sizeof(*p), bytes);
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = (wal_entry_t *)ds_request_resize(
+          &alloc_status, w->context, *pend, *npend * sizeof(*p), bytes, 1);
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       *pend = p;
       *cap = nc;

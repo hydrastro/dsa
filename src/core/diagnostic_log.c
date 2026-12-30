@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/callback.h"
 #include "core/reset.h"
 #include <dsa/core/checked.h>
@@ -60,14 +61,16 @@ static ds_diagnostic_snapshot_t *log_rrb_at(const void *state, size_t index) {
 }
 static ds_status_t log_rrb_new(const ds_diagnostic_log_config_t *config,
                                log_rrb_t **out) {
+  ds_status_t alloc_status;
   log_rrb_t *s;
   ds_status_t st;
   if (config->bits < 2 || config->bits > 8) {
     return DS_ERR_RANGE;
   }
-  s = (log_rrb_t *)ds_context_alloc(config->context, sizeof(*s));
-  if (s == NULL) {
-    return DS_ERR_ALLOC;
+  s = (log_rrb_t *)ds_request_array(
+      &alloc_status, config->context, sizeof(*s), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   s->refs = 1;
   ds_rrb_config_init(&s->config, sizeof(ds_diagnostic_snapshot_t *));
@@ -160,6 +163,7 @@ static ds_status_t log_flat_build(const log_flat_t *a, const log_flat_t *b,
                                   ds_diagnostic_snapshot_t *extra,
                                   const ds_diagnostic_log_config_t *config,
                                   void **out) {
+  ds_status_t alloc_status;
   log_flat_t *s;
   size_t ac = a != NULL ? a->count : 0, bc = b != NULL ? b->count : 0;
   size_t count, bytes, i;
@@ -169,18 +173,19 @@ static ds_status_t log_flat_build(const log_flat_t *a, const log_flat_t *b,
       !ds_size_mul(count, sizeof(ds_diagnostic_snapshot_t *), &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  s = (log_flat_t *)ds_context_alloc(config->context, sizeof(*s));
-  if (s == NULL) {
-    return DS_ERR_ALLOC;
+  s = (log_flat_t *)ds_request_array(
+      &alloc_status, config->context, sizeof(*s), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   s->refs = 1;
   s->count = 0;
   s->context = config->context;
-  s->items =
-      (ds_diagnostic_snapshot_t **)ds_context_alloc(config->context, bytes);
-  if (s->items == NULL) {
+  s->items = (ds_diagnostic_snapshot_t **)ds_request_array(
+      &alloc_status, config->context, bytes, 1);
+  if (alloc_status != DS_OK) {
     ds_context_free(config->context, s);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
   for (i = 0; i < count; ++i) {
     ds_diagnostic_snapshot_t *item =

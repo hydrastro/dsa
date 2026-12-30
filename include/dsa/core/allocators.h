@@ -10,6 +10,10 @@ extern "C" {
 #endif
 
 /*
+ * create captures the release function and its user argument. Keep that
+ * backing allocator state alive until destroy. init borrows the buffer.
+ * Destroy releases only owned storage and may be repeated.
+ *
  * Alignment: arenas and pools align the actual addresses they return
  * (not just offsets into a buffer of unknown alignment) to `alignment`,
  * DS_MAX_ALIGN by default (enough for any C89 object); a power of two can
@@ -27,7 +31,8 @@ typedef struct ds_arena {
   unsigned char *buffer;
   size_t capacity;
   size_t offset;
-  int owns_buffer;
+  void (*release)(void *, void *); /* NULL for caller storage */
+  void *release_user;
   size_t alignment;
 } ds_arena_t;
 
@@ -41,7 +46,8 @@ typedef struct ds_pool {
   size_t block_count;
   ds_pool_free_node_t *free_list;
   size_t available_count;
-  int owns_buffer;
+  void (*release)(void *, void *); /* NULL for caller storage */
+  void *release_user;
   unsigned char *base; /* the buffer as given or allocated */
   size_t alignment;
 } ds_pool_t;
@@ -61,14 +67,18 @@ typedef struct ds_debug_allocator {
   ds_debug_allocator_stats_t stats;
 } ds_debug_allocator_t;
 
-void ds_arena_init(ds_arena_t *arena, void *buffer, size_t capacity);
+/* A NULL buffer is valid only for zero bytes. Adapters borrow initialized
+ * state, reject incomplete callbacks and leave the context unchanged on
+ * failure. Initialize the destination context first. Keep backing contexts,
+ * allocator state and callbacks stable while allocations are live. */
+ds_status_t ds_arena_init(ds_arena_t *arena, void *buffer, size_t capacity);
 ds_status_t ds_arena_create(ds_arena_t *arena, size_t capacity,
                             ds_context_t *context);
-void ds_arena_destroy(ds_arena_t *arena, ds_context_t *context);
+void ds_arena_destroy(ds_arena_t *arena);
 void ds_arena_reset(ds_arena_t *arena);
 size_t ds_arena_used(const ds_arena_t *arena);
 size_t ds_arena_remaining(const ds_arena_t *arena);
-void ds_context_use_arena(ds_context_t *context, ds_arena_t *arena);
+ds_status_t ds_context_use_arena(ds_context_t *context, ds_arena_t *arena);
 /* alignment: a power of two (DS_ERR_INVALID otherwise) */
 ds_status_t ds_arena_set_alignment(ds_arena_t *arena, size_t alignment);
 /* one allocation with its own alignment (NULL when out of space) */
@@ -86,17 +96,17 @@ ds_status_t ds_pool_storage_size(size_t block_size, size_t block_count,
                                  size_t alignment, size_t *out_bytes);
 /* direct forms: the buffer is block_size * block_count bytes; blocks that
  * do not fit at the aligned stride are dropped (see ds_pool_available).
- * The void initializer leaves the pool empty if sizing overflows. */
-void ds_pool_init(ds_pool_t *pool, void *buffer, size_t block_size,
-                  size_t block_count);
+ * Initialization reports DS_ERR_OVERFLOW when sizing fails. */
+ds_status_t ds_pool_init(ds_pool_t *pool, void *buffer, size_t block_size,
+                         size_t block_count);
 ds_status_t ds_pool_init_aligned(ds_pool_t *pool, void *buffer,
                                  size_t block_size, size_t block_count,
                                  size_t alignment);
 ds_status_t ds_pool_create(ds_pool_t *pool, size_t block_size,
                            size_t block_count, ds_context_t *context);
-void ds_pool_destroy(ds_pool_t *pool, ds_context_t *context);
+void ds_pool_destroy(ds_pool_t *pool);
 size_t ds_pool_available(const ds_pool_t *pool);
-void ds_context_use_pool(ds_context_t *context, ds_pool_t *pool);
+ds_status_t ds_context_use_pool(ds_context_t *context, ds_pool_t *pool);
 
 /*
  * A context over allocator functions: the malloc- and free-shaped pair
@@ -115,13 +125,15 @@ typedef struct ds_allocator_functions {
   void (*release)(void *block);
 } ds_allocator_functions_t;
 
-void ds_context_use_allocator_functions(ds_context_t *context,
-                                        ds_allocator_functions_t *functions);
+ds_status_t ds_context_use_allocator_functions(
+    ds_context_t *context, ds_allocator_functions_t *functions);
 
+/* A debug stack must end in a usable allocator. Cycles, including a
+ * context wrapping itself, are rejected with DS_ERR_INVALID. */
 void ds_debug_allocator_init(ds_debug_allocator_t *debug,
                              ds_context_t *backing);
-void ds_context_use_debug_allocator(ds_context_t *context,
-                                    ds_debug_allocator_t *debug);
+ds_status_t ds_context_use_debug_allocator(ds_context_t *context,
+                                           ds_debug_allocator_t *debug);
 void ds_debug_allocator_get_stats(const ds_debug_allocator_t *debug,
                                   ds_debug_allocator_stats_t *out_stats);
 

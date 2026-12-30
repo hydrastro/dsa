@@ -13,7 +13,8 @@ SOURCES = {p.relative_to("src").with_suffix("").as_posix()
            for group in ("core", "structures", "algorithms")
            for p in (Path("src") / group).glob("*.c")}
 # These two objects implement different functions declared in hash.h.
-HEADERS = {"algorithms/crc32c": "algorithms/hash"}
+HEADERS = {"algorithms/crc32c": "algorithms/hash",
+           "structures/unicode_runtime": "structures/str_unicode"}
 INCLUDE = re.compile(r'^#include <(dsa(?:/\w+/\w+|\w*)\.h)>\s*(?:/\*.*\*/)?\s*$')
 
 

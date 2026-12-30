@@ -15,20 +15,20 @@ extern "C" {
  * augmented with subtree sizes, giving O(log n) select(k) (k-th smallest) and
  * rank(x) (number of keys strictly less than x) in addition to the usual
  * ordered-set operations. Users embed ds_ost_node_t as the first member of
- * their struct and recover the container with CAST().
+ * their struct and recover the container with DS_CAST().
  */
 
-typedef struct ost_node {
-  struct ost_node *left;
-  struct ost_node *right;
-  struct ost_node *parent;
+typedef struct ds_ost_node {
+  struct ds_ost_node *left;
+  struct ds_ost_node *right;
+  struct ds_ost_node *parent;
   size_t size; /* number of nodes in this subtree (including self) */
   int height;  /* AVL height */
 } ds_ost_node_t;
 
 typedef int (*ds_ost_compare_fn)(ds_ost_node_t *, ds_ost_node_t *, void *);
 
-typedef struct ost {
+typedef struct ds_ost {
   ds_ost_node_t *root;
   ds_ost_node_t *nil;
   size_t size;
@@ -42,10 +42,7 @@ typedef struct ost {
 
 ds_ost_t *ds_ost_create(int (*compare)(ds_ost_node_t *, ds_ost_node_t *),
                         ds_context_t *context);
-bool ds_ost_insert(ds_ost_t *tree, ds_ost_node_t *node);
 ds_ost_node_t *ds_ost_search(ds_ost_t *tree, ds_ost_node_t *key);
-bool ds_ost_remove(ds_ost_t *tree, ds_ost_node_t *key,
-                   ds_ost_node_t **out_node);
 /* select(k): k-th smallest (0-based). Returns nil if k >= size. */
 ds_ost_node_t *ds_ost_select(ds_ost_t *tree, size_t k);
 /* rank(x): number of keys strictly less than x. */
@@ -59,8 +56,7 @@ void ds_ost_destroy(ds_ost_t *tree, void (*destroy)(ds_ost_node_t *));
 
 /* Context owns internal allocations and must outlive the container; NULL
  * selects the default. Comparison/user state must remain stable and alive.
- * Output is NULL on failure. Allocator-pair constructors use the supplied
- * allocation functions. */
+ * Output is NULL on failure. */
 ds_status_t ds_ost_create_context(ds_ost_compare_fn compare, void *user,
                                   ds_context_t *context, ds_ost_t **out);
 
@@ -72,11 +68,11 @@ typedef void (*ds_ost_destroy_fn)(ds_ost_node_t *, void *);
  * detached records.
  * Walk propagates the first non-DS_OK visitor status. Callbacks may not mutate
  * or destroy the container or retain borrowed views. */
-ds_status_t ds_ost_insert_ex(ds_ost_t *container, ds_ost_node_t *node);
+ds_status_t ds_ost_insert(ds_ost_t *container, ds_ost_node_t *node);
 ds_status_t ds_ost_find_ex(ds_ost_t *container, ds_ost_node_t *key,
                            ds_ost_node_t **out);
-ds_status_t ds_ost_remove_ex(ds_ost_t *container, ds_ost_node_t *key,
-                             ds_ost_node_t **out);
+ds_status_t ds_ost_remove(ds_ost_t *container, ds_ost_node_t *key,
+                          ds_ost_node_t **out);
 
 ds_status_t ds_ost_walk_with(const ds_ost_t *container, ds_ost_visit_fn visit,
                              void *user);

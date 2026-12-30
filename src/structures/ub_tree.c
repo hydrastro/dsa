@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/ub_tree.h>
 #include <stdlib.h>
@@ -844,6 +845,7 @@ typedef struct ubr_frame {
 ds_status_t ds_ubranch_tree_subsets(ds_ubranch_tree_t *t, const size_t *set,
                                     size_t n, ds_ubranch_visit_func_t visit,
                                     void *user) {
+  ds_status_t alloc_status;
   ubr_frame_t *stack;
   size_t top = 0;
   size_t i;
@@ -854,10 +856,10 @@ ds_status_t ds_ubranch_tree_subsets(ds_ubranch_tree_t *t, const size_t *set,
   if (n > 1 && !ubr_list_ok(set, n)) {
     return DS_ERR_INVALID;
   }
-  stack = (ubr_frame_t *)ds_context_alloc_array_extra(
-      t->context, t->nodes, 1, sizeof(ubr_frame_t));
-  if (stack == NULL) {
-    return DS_ERR_ALLOC;
+  stack = (ubr_frame_t *)ds_request_extra(
+      &alloc_status, t->context, t->nodes, 1, sizeof(ubr_frame_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   /* roots whose element is in the set */
   for (i = 0; i < t->root_count; i++) {
@@ -904,6 +906,7 @@ ds_status_t ds_ubranch_tree_subsets(ds_ubranch_tree_t *t, const size_t *set,
 ds_status_t ds_ubranch_tree_supersets(ds_ubranch_tree_t *t, const size_t *set,
                                       size_t n, ds_ubranch_visit_func_t visit,
                                       void *user) {
+  ds_status_t alloc_status;
   ubr_frame_t *stack;
   size_t top = 0;
   size_t i;
@@ -914,10 +917,10 @@ ds_status_t ds_ubranch_tree_supersets(ds_ubranch_tree_t *t, const size_t *set,
   if (n > 1 && !ubr_list_ok(set, n)) {
     return DS_ERR_INVALID;
   }
-  stack = (ubr_frame_t *)ds_context_alloc_array_extra(
-      t->context, t->nodes, 1, sizeof(ubr_frame_t));
-  if (stack == NULL) {
-    return DS_ERR_ALLOC;
+  stack = (ubr_frame_t *)ds_request_extra(
+      &alloc_status, t->context, t->nodes, 1, sizeof(ubr_frame_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (i = 0; i < t->root_count; i++) {
     size_t r = t->roots[i];

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/structures/indexed_heap.h>
 #include <string.h>
 
@@ -295,6 +296,7 @@ size_t ds_indexed_heap_max_ids(const ds_indexed_heap_t *heap) {
 
 ds_status_t ds_indexed_heap_set_max_ids(ds_indexed_heap_t *heap,
                                         size_t max_ids) {
+  ds_status_t alloc_status;
   size_t *ids;
   size_t *pos;
   unsigned char *keys;
@@ -321,20 +323,21 @@ ds_status_t ds_indexed_heap_set_max_ids(ds_indexed_heap_t *heap,
   }
   /* Stage all three arrays. A failed reserve must leave even borrowed
    * key pointers valid. Only keys belonging to live IDs need copying. */
-  ids = ds_context_alloc_array(heap->context, max_ids, sizeof(*ids));
-  if (ids == NULL) {
-    return DS_ERR_ALLOC;
+  ids = ds_request_array(&alloc_status, heap->context, max_ids, sizeof(*ids));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
-  pos = ds_context_alloc_array(heap->context, max_ids, sizeof(*pos));
-  if (pos == NULL) {
+  pos = ds_request_array(&alloc_status, heap->context, max_ids, sizeof(*pos));
+  if (alloc_status != DS_OK) {
     ds_context_free(heap->context, ids);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
-  keys = ds_context_alloc_array(heap->context, max_ids, heap->key_size);
-  if (keys == NULL) {
+  keys = ds_request_array(
+      &alloc_status, heap->context, max_ids, heap->key_size);
+  if (alloc_status != DS_OK) {
     ds_context_free(heap->context, ids);
     ds_context_free(heap->context, pos);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
   if (heap->max_ids != 0) {
     memcpy(pos, heap->pos, heap->max_ids * sizeof(*pos));

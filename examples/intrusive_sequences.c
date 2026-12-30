@@ -57,7 +57,7 @@ static int show_list(void) {
   }
   for (i = 0; i < 3; ++i) {
     records[i].id = (int)i + 1;
-    if (ds_list_append_ex(original, &records[i].node) != DS_OK) {
+    if (ds_list_append(original, &records[i].node) != DS_OK) {
       goto done;
     }
   }
@@ -122,7 +122,7 @@ static int show_dlist(void) {
   }
   for (i = 0; i < 3; ++i) {
     records[i].id = (int)i + 1;
-    if (ds_dlist_append_ex(original, &records[i].node) != DS_OK) {
+    if (ds_dlist_append(original, &records[i].node) != DS_OK) {
       goto done;
     }
   }
@@ -188,7 +188,7 @@ static int show_ring_list(void) {
   }
   for (i = 0; i < 3; ++i) {
     records[i].id = (int)i + 1;
-    if (ds_ring_list_push_back_ex(original, &records[i].node) != DS_OK) {
+    if (ds_ring_list_push_back(original, &records[i].node) != DS_OK) {
       goto done;
     }
   }
@@ -253,7 +253,7 @@ static int show_stack(void) {
   }
   for (i = 0; i < 3; ++i) {
     records[i].id = (int)i + 1;
-    if (ds_stack_push_ex(original, &records[i].node) != DS_OK) {
+    if (ds_stack_push(original, &records[i].node) != DS_OK) {
       goto done;
     }
   }
@@ -318,7 +318,7 @@ static int show_queue(void) {
   }
   for (i = 0; i < 3; ++i) {
     records[i].id = (int)i + 1;
-    if (ds_queue_enqueue_ex(original, &records[i].node) != DS_OK) {
+    if (ds_queue_enqueue(original, &records[i].node) != DS_OK) {
       goto done;
     }
   }
@@ -383,7 +383,7 @@ static int show_deque(void) {
   }
   for (i = 0; i < 3; ++i) {
     records[i].id = (int)i + 1;
-    if (ds_deque_push_back_ex(original, &records[i].node) != DS_OK) {
+    if (ds_deque_push_back(original, &records[i].node) != DS_OK) {
       goto done;
     }
   }
@@ -452,7 +452,7 @@ static int show_circular_buffer(void) {
   }
   for (i = 0; i < 3; ++i) {
     records[i].id = (int)i + 1;
-    if (ds_circular_buffer_push_ex(original, &records[i].node, NULL) !=
+    if (ds_circular_buffer_push(original, &records[i].node, NULL) !=
         DS_OK) {
       goto done;
     }

@@ -60,13 +60,9 @@ void ds_bit_writer_init(ds_bit_writer_t *w, unsigned char *data,
 ds_status_t ds_bit_writer_put(ds_bit_writer_t *w, unsigned long value,
                               unsigned count);
 size_t ds_bit_writer_bytes(const ds_bit_writer_t *w);
-/* Checked initialization leaves the reader unchanged on error. The void
- * form sets it to an empty reader if the bit count cannot be represented
- * or a nonempty buffer is missing. */
-ds_status_t ds_bit_reader_init_ex(ds_bit_reader_t *r,
-                                   const unsigned char *data, size_t bytes);
-void ds_bit_reader_init(ds_bit_reader_t *r, const unsigned char *data,
-                        size_t bytes);
+/* Checked initialization leaves the reader unchanged on error. */
+ds_status_t ds_bit_reader_init(ds_bit_reader_t *r, const unsigned char *data,
+                               size_t bytes);
 /* DS_NOT_FOUND past the end, DS_ERR_RANGE when a touched element exceeds
  * 255. Both position and output are unchanged on failure. */
 ds_status_t ds_bit_reader_get(ds_bit_reader_t *r, unsigned count,

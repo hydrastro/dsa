@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/aug_treap.h>
@@ -234,6 +235,7 @@ size_t ds_aug_treap_size(const ds_aug_treap_t *treap) {
 
 static ds_status_t aug_store(ds_aug_treap_t *t, const void *key,
                              const void *value, bool overwrite) {
+  ds_status_t alloc_status;
   ds_aug_node_t *n;
   ds_aug_node_t *left;
   ds_aug_node_t *right;
@@ -252,9 +254,10 @@ static ds_status_t aug_store(ds_aug_treap_t *t, const void *key,
   if (aug_count(t->root) == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
-  n = (ds_aug_node_t *)ds_context_alloc(t->config.context, t->node_bytes);
-  if (n == NULL) {
-    return DS_ERR_ALLOC;
+  n = (ds_aug_node_t *)ds_request_array(
+      &alloc_status, t->config.context, t->node_bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   n->left = NULL;
   n->right = NULL;
@@ -443,6 +446,7 @@ static void aug_range(const ds_aug_treap_t *t, const ds_aug_node_t *n,
 ds_status_t ds_aug_treap_range_summary(const ds_aug_treap_t *treap,
                                        const void *low, const void *high,
                                        void *out_summary) {
+  ds_status_t alloc_status;
   aug_acc_t acc;
   unsigned char *work;
   size_t ss = treap->config.summary_size;
@@ -452,9 +456,10 @@ ds_status_t ds_aug_treap_range_summary(const ds_aug_treap_t *treap,
   if (ss == 0) {
     return DS_ERR_UNSUPPORTED;
   }
-  work = (unsigned char *)ds_context_alloc_array(treap->config.context, 2, ss);
-  if (work == NULL) {
-    return DS_ERR_ALLOC;
+  work = (unsigned char *)ds_request_array(
+      &alloc_status, treap->config.context, 2, ss);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   acc.has = false;
   acc.out = (unsigned char *)out_summary;

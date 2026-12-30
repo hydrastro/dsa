@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/platform.h>
@@ -90,6 +91,7 @@ size_t ds_sparse_matrix_nnz(const ds_sparse_matrix_t *a) {
 }
 
 static ds_status_t sm_node(ds_sparse_matrix_t *a, size_t *out) {
+  ds_status_t alloc_status;
   size_t cap;
   void *p;
   if (a->free_list != SM_NONE) {
@@ -102,34 +104,34 @@ static ds_status_t sm_node(ds_sparse_matrix_t *a, size_t *out) {
     if (cap <= a->capacity || cap > ((size_t)-1) / sizeof(double)) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_resize_array(
-        a->context, a->row, a->capacity, cap, sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, a->context, a->row, a->capacity, cap, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     a->row = (size_t *)p;
-    p = ds_context_resize_array(
-        a->context, a->col, a->capacity, cap, sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, a->context, a->col, a->capacity, cap, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     a->col = (size_t *)p;
-    p = ds_context_resize_array(
-        a->context, a->value, a->capacity, cap, sizeof(double));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, a->context, a->value, a->capacity, cap, sizeof(double));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     a->value = (double *)p;
-    p = ds_context_resize_array(
-        a->context, a->right, a->capacity, cap, sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, a->context, a->right, a->capacity, cap, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     a->right = (size_t *)p;
-    p = ds_context_resize_array(
-        a->context, a->down, a->capacity, cap, sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, a->context, a->down, a->capacity, cap, sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     a->down = (size_t *)p;
     a->capacity = cap;
@@ -309,6 +311,7 @@ typedef struct sm_builder {
 
 static ds_status_t sm_begin(sm_builder_t *b, ds_sparse_matrix_t *out,
                             size_t rows, size_t cols) {
+  ds_status_t alloc_status;
   size_t j;
   ds_status_t st;
   b->m = out;
@@ -324,10 +327,10 @@ static ds_status_t sm_begin(sm_builder_t *b, ds_sparse_matrix_t *out,
   b->m = out;
   b->row_tail = SM_NONE;
   b->cur_row = SM_NONE;
-  b->col_tail = (size_t *)ds_context_alloc_array(
-      out->context, cols > 0 ? cols : 1, sizeof(size_t));
-  if (b->col_tail == NULL) {
-    return DS_ERR_ALLOC;
+  b->col_tail = (size_t *)ds_request_array(
+      &alloc_status, out->context, cols > 0 ? cols : 1, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (j = 0; j < cols; j++) {
     b->col_tail[j] = SM_NONE;
@@ -547,6 +550,7 @@ ds_status_t ds_sparse_matrix_to_csr(const ds_sparse_matrix_t *a,
 
 ds_status_t ds_ragged_matrix_init(ds_ragged_matrix_t *r, size_t elem_size,
                                   ds_context_t *context) {
+  ds_status_t alloc_status;
   if (r == NULL) {
     return DS_ERR_NULL;
   }
@@ -556,9 +560,10 @@ ds_status_t ds_ragged_matrix_init(ds_ragged_matrix_t *r, size_t elem_size,
   DS_RESET_OBJECT(ds_ragged_matrix_t, *r);
   r->elem_size = elem_size;
   r->context = context != NULL ? context : ds_default_context();
-  r->offset = (size_t *)ds_context_alloc(context, sizeof(size_t));
-  if (r->offset == NULL) {
-    return DS_ERR_ALLOC;
+  r->offset = (size_t *)ds_request_array(
+      &alloc_status, context, sizeof(size_t), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   r->offset[0] = 0;
   r->row_capacity = 0;
@@ -578,6 +583,7 @@ void ds_ragged_matrix_destroy(ds_ragged_matrix_t *r) {
 
 ds_status_t ds_ragged_matrix_append_row(ds_ragged_matrix_t *r,
                                         const void *elems, size_t len) {
+  ds_status_t alloc_status;
   size_t used;
   size_t bytes;
   size_t cap;
@@ -598,11 +604,11 @@ ds_status_t ds_ragged_matrix_append_row(ds_ragged_matrix_t *r,
     if (cap <= r->row_capacity || cap > ((size_t)-1) / sizeof(size_t) - 1) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_resize_array(
-        r->context, r->offset, (r->row_capacity + 1), (cap + 1),
+    p = ds_request_resize(
+        &alloc_status, r->context, r->offset, (r->row_capacity + 1), (cap + 1),
         sizeof(size_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     r->offset = (size_t *)p;
     r->row_capacity = cap;
@@ -615,9 +621,10 @@ ds_status_t ds_ragged_matrix_append_row(ds_ragged_matrix_t *r,
       }
       cap *= 2;
     }
-    p = ds_context_resize(r->context, r->data, r->bytes_capacity, cap);
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, r->context, r->data, r->bytes_capacity, cap, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     r->data = (unsigned char *)p;
     r->bytes_capacity = cap;
@@ -734,6 +741,7 @@ static ds_status_t ha_grow(ds_huge_array_t *h) {
 
 ds_status_t ds_huge_array_set(ds_huge_array_t *h, size_t index,
                               const void *elem) {
+  ds_status_t alloc_status;
   size_t key;
   size_t s;
   size_t off;
@@ -752,10 +760,10 @@ ds_status_t ds_huge_array_set(ds_huge_array_t *h, size_t index,
   }
   s = ha_slot(h, key);
   if (h->page_key[s] == 0) {
-    pg = (unsigned char *)ds_context_calloc(
-        h->context, HA_BITMAP + DS_HUGE_PAGE * h->elem_size, 1);
-    if (pg == NULL) {
-      return DS_ERR_ALLOC;
+    pg = (unsigned char *)ds_request_zeroed(
+        &alloc_status, h->context, HA_BITMAP + DS_HUGE_PAGE * h->elem_size, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     h->page_key[s] = key;
     h->page[s] = pg;

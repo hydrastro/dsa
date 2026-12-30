@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/spiral_storage.h>
 #include <math.h>
@@ -53,6 +54,7 @@ ds_status_t ds_spiral_map_init(ds_spiral_map_t *m, size_t key_size,
                                ds_spiral_equal_func_t equal, void *user,
                                double growth, double max_load,
                                ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t i;
   if (m == NULL || hash == NULL || equal == NULL) {
     return DS_ERR_NULL;
@@ -82,9 +84,10 @@ ds_status_t ds_spiral_map_init(ds_spiral_map_t *m, size_t key_size,
   while (m->cap < sp_end(m, m->first) - m->first) {
     m->cap *= 2;
   }
-  m->head = (size_t *)ds_context_alloc_array(context, m->cap, sizeof(size_t));
-  if (m->head == NULL) {
-    return DS_ERR_ALLOC;
+  m->head = (size_t *)ds_request_array(
+      &alloc_status, context, m->cap, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (i = 0; i < m->cap; i++) {
     m->head[i] = SP_NONE;
@@ -128,6 +131,7 @@ unsigned long ds_spiral_map_slot_of(const ds_spiral_map_t *m,
 /* Ensure the physical array holds the window [first, end); remap if not. */
 static ds_status_t sp_reserve(ds_spiral_map_t *m, unsigned long first,
                               unsigned long end) {
+  ds_status_t alloc_status;
   size_t ncap = m->cap;
   size_t *nh;
   size_t i;
@@ -141,9 +145,10 @@ static ds_status_t sp_reserve(ds_spiral_map_t *m, unsigned long first,
     }
     ncap *= 2;
   }
-  nh = (size_t *)ds_context_alloc_array(m->context, ncap, sizeof(size_t));
-  if (nh == NULL) {
-    return DS_ERR_ALLOC;
+  nh = (size_t *)ds_request_array(
+      &alloc_status, m->context, ncap, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (i = 0; i < ncap; i++) {
     nh[i] = SP_NONE;
@@ -248,6 +253,7 @@ static size_t sp_find(const ds_spiral_map_t *m, const void *key,
 
 ds_status_t ds_spiral_map_put(ds_spiral_map_t *m, const void *key,
                               const void *value) {
+  ds_status_t alloc_status;
   size_t e;
   size_t p;
   unsigned long s;
@@ -274,17 +280,19 @@ ds_status_t ds_spiral_map_put(ds_spiral_map_t *m, const void *key,
       }
       m->keys = (unsigned char *)q;
       if (m->value_size > 0) {
-        q = ds_context_resize_array(
-            m->context, m->values, m->entry_capacity, nc, m->value_size);
-        if (q == NULL) {
-          return DS_ERR_ALLOC;
+        q = ds_request_resize(
+            &alloc_status, m->context, m->values, m->entry_capacity, nc,
+            m->value_size);
+        if (alloc_status != DS_OK) {
+          return alloc_status;
         }
         m->values = (unsigned char *)q;
       }
-      q = ds_context_resize_array(
-          m->context, m->next, m->entry_capacity, nc, sizeof(size_t));
-      if (q == NULL) {
-        return DS_ERR_ALLOC;
+      q = ds_request_resize(
+          &alloc_status, m->context, m->next, m->entry_capacity, nc,
+          sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       m->next = (size_t *)q;
       m->entry_capacity = nc;

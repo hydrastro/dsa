@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/callback.h"
 #include <dsa/core/checked.h>
@@ -434,6 +435,7 @@ static void ii_open_place(ii_entry_t *slot, size_t slots,
 
 static ds_status_t ii_open_insert(void *d, const void *text, size_t length,
                                   size_t term) {
+  ds_status_t alloc_status;
   ii_open_t *o = (ii_open_t *)d;
   ii_entry_t e;
   if (o->count >= o->slots / 2) {
@@ -444,9 +446,10 @@ static ds_status_t ii_open_insert(void *d, const void *text, size_t length,
       return DS_ERR_OVERFLOW;
     }
     slots = o->slots < 16 ? 32 : o->slots * 2;
-    s = (ii_entry_t *)ds_context_alloc_array(o->context, slots, sizeof(*s));
-    if (s == NULL) {
-      return DS_ERR_ALLOC;
+    s = (ii_entry_t *)ds_request_array(
+        &alloc_status, o->context, slots, sizeof(*s));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     for (i = 0; i < slots; i++) {
       s[i].term = II_NONE;
@@ -794,6 +797,7 @@ static void ii_chunk_rewind(ds_inverted_index_t *idx,
 
 static ds_status_t ii_store_text(ds_inverted_index_t *idx, const void *text,
                                  size_t length, const unsigned char **out) {
+  ds_status_t alloc_status;
   unsigned char *p;
   if (length == 0) {
     *out = ii_empty;
@@ -821,9 +825,10 @@ static ds_status_t ii_store_text(ds_inverted_index_t *idx, const void *text,
     if (st != DS_OK) {
       return st;
     }
-    chunk = (unsigned char *)ds_context_alloc(idx->context, size);
-    if (chunk == NULL) {
-      return DS_ERR_ALLOC;
+    chunk = (unsigned char *)ds_request_array(
+        &alloc_status, idx->context, size, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     idx->chunks[idx->chunk_count++] = chunk;
     idx->chunk_size = size;
@@ -850,6 +855,7 @@ ds_status_t ds_invidx_init(ds_inverted_index_t *idx, ds_invidx_mode_t mode,
 ds_status_t ds_invidx_init_opts(ds_inverted_index_t *idx,
                                 const ds_invidx_options_t *options,
                                 ds_context_t *context) {
+  ds_status_t alloc_status;
   ds_invidx_options_t def;
   const ds_invidx_dict_ops_t *dict;
   ds_invidx_mode_t mode;
@@ -886,10 +892,11 @@ ds_status_t ds_invidx_init_opts(ds_inverted_index_t *idx,
       (mode == DS_INVIDX_BLOCK && block_size == 0)) {
     return DS_ERR_INVALID;
   }
-  idx->dict = ds_context_alloc(
-      context, dict->instance_size > 0 ? dict->instance_size : 1);
-  if (idx->dict == NULL) {
-    return DS_ERR_ALLOC;
+  idx->dict = ds_request_array(
+      &alloc_status, context,
+      dict->instance_size > 0 ? dict->instance_size : 1, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   st = ds_callback_status(
       dict->init(idx->dict, options->dictionary_param, context));
@@ -1223,6 +1230,7 @@ ds_status_t ds_invidx_add_text(ds_inverted_index_t *idx, size_t doc_id,
                                const char *text, size_t length,
                                ds_invidx_tokenizer_fn tokenizer, void *user,
                                bool fold_case) {
+  ds_status_t alloc_status;
   char *folded = NULL;
   const char *src = text;
   ds_invidx_term_t *tokens = NULL;
@@ -1240,9 +1248,9 @@ ds_status_t ds_invidx_add_text(ds_inverted_index_t *idx, size_t doc_id,
   }
   if (fold_case && length > 0) {
     size_t i;
-    folded = (char *)ds_context_alloc(idx->context, length);
-    if (folded == NULL) {
-      return DS_ERR_ALLOC;
+    folded = (char *)ds_request_array(&alloc_status, idx->context, length, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     for (i = 0; i < length; i++) {
       char c = text[i];
@@ -1733,13 +1741,15 @@ static size_t ii_subtract(size_t *a, size_t na, const size_t *b, size_t nb) {
 static ds_status_t ii_union(const ds_inverted_index_t *idx,
                             const ds_invidx_term_t *terms, size_t count,
                             size_t **out, size_t *n) {
+  ds_status_t alloc_status;
   size_t *acc = NULL;
   size_t na = 0;
   size_t i;
   ds_status_t st = DS_OK;
-  acc = (size_t *)ds_context_alloc(idx->context, sizeof(size_t));
-  if (acc == NULL) {
-    return DS_ERR_ALLOC;
+  acc = (size_t *)ds_request_array(
+      &alloc_status, idx->context, sizeof(size_t), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (i = 0; i < count && st == DS_OK; i++) {
     size_t *l;

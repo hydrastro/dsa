@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/callback.h"
 #include "core/reset.h"
 #include <dsa/core/checked.h>
@@ -21,6 +22,7 @@ typedef struct oa {
 
 static ds_status_t oa_grow(ds_context_t *ctx, void **p, size_t *cap,
                            size_t count, size_t need, size_t elem) {
+  ds_status_t alloc_status;
   size_t nc, bytes;
   void *q;
   if (need <= *cap || elem == 0) {
@@ -36,9 +38,9 @@ static ds_status_t oa_grow(ds_context_t *ctx, void **p, size_t *cap,
   if (!ds_size_mul(nc, elem, &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  q = ds_context_resize(ctx, *p, count * elem, bytes);
-  if (q == NULL) {
-    return DS_ERR_ALLOC;
+  q = ds_request_resize(&alloc_status, ctx, *p, count * elem, bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   *p = q;
   *cap = nc;
@@ -421,6 +423,7 @@ static void ot_destroy(void *s) {
 }
 
 static ds_status_t ot_insert(void *s, unsigned long key, const void *value) {
+  ds_status_t alloc_status;
   ot_t *t = (ot_t *)s;
   ot_node_t *n = ot_find_node(t, key), *l, *r;
   unsigned long x;
@@ -437,9 +440,9 @@ static ds_status_t ot_insert(void *s, unsigned long key, const void *value) {
   if (ot_sz(t->root) == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
-  n = (ot_node_t *)ds_context_alloc(t->context, t->node_size);
-  if (n == NULL) {
-    return DS_ERR_ALLOC;
+  n = (ot_node_t *)ds_request_array(&alloc_status, t->context, t->node_size, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   x = t->rng;
   x ^= (x << 13) & 0xFFFFFFFFUL;
@@ -1115,10 +1118,11 @@ ds_status_t ds_ordered_init(ds_ordered_t *s, const ds_ordered_ops_t *ops,
   if (st != DS_OK) {
     return st;
   }
-  s->impl = ds_context_alloc(context, ops->instance_size != 0
-                                         ? ops->instance_size : 1);
-  if (s->impl == NULL) {
-    return DS_ERR_ALLOC;
+  st = ds_context_try_alloc(context, 1,
+                            ops->instance_size != 0 ? ops->instance_size : 1,
+                            &s->impl);
+  if (st != DS_OK) {
+    return st;
   }
   st = ds_callback_status(ops->init(s->impl, value_size, context));
   if (st != DS_OK) {

@@ -10,7 +10,7 @@
 extern "C" {
 #endif
 
-typedef struct bloom_filter {
+typedef struct ds_bloom_filter {
   unsigned long *words;
   size_t num_bits;
   size_t num_words;
@@ -28,15 +28,11 @@ ds_bloom_filter_t *ds_bloom_filter_create(size_t expected_items,
 ds_bloom_filter_t *ds_bloom_filter_create_with_params(size_t num_bits,
                                                       size_t num_hashes,
                                                       ds_context_t *context);
-void ds_bloom_filter_add(ds_bloom_filter_t *filter, const void *key,
-                         size_t length);
 bool ds_bloom_filter_maybe_contains(ds_bloom_filter_t *filter, const void *key,
                                     size_t length);
 void ds_bloom_filter_clear(ds_bloom_filter_t *filter);
 size_t ds_bloom_filter_count(ds_bloom_filter_t *filter);
 double ds_bloom_filter_estimated_fpr(ds_bloom_filter_t *filter);
-bool ds_bloom_filter_union(ds_bloom_filter_t *filter,
-                           ds_bloom_filter_t *other);
 ds_bloom_filter_t *ds_bloom_filter_clone(ds_bloom_filter_t *filter);
 void ds_bloom_filter_destroy(ds_bloom_filter_t *filter);
 
@@ -55,13 +51,13 @@ ds_status_t ds_bloom_filter_clone_with(const ds_bloom_filter_t *filter,
 /* Keys may be NULL only for length zero. Count overflow/shape mismatch leave
  * the filter unchanged. Contains preserves out on error. A true result remains
  * probabilistic; count counts additions, not distinct keys. */
-ds_status_t ds_bloom_filter_add_ex(ds_bloom_filter_t *filter, const void *key,
-                                   size_t length);
+ds_status_t ds_bloom_filter_add(ds_bloom_filter_t *filter, const void *key,
+                                size_t length);
 ds_status_t ds_bloom_filter_contains_ex(ds_bloom_filter_t *filter,
                                         const void *key, size_t length,
                                         bool *out);
-ds_status_t ds_bloom_filter_union_ex(ds_bloom_filter_t *filter,
-                                     ds_bloom_filter_t *other);
+ds_status_t ds_bloom_filter_union(ds_bloom_filter_t *filter,
+                                  ds_bloom_filter_t *other);
 
 #ifdef __cplusplus
 }

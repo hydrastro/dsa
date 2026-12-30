@@ -30,9 +30,13 @@ int main(void) {
   captcha_expired_values values = {"abc", 1234}, readback;
   ds_status_t st;
   int rc = 1;
-  ds_arena_init(&arena, bytes, sizeof(bytes));
+  if (ds_arena_init(&arena, bytes, sizeof(bytes)) != DS_OK) {
+    return EXIT_FAILURE;
+  }
   ds_context_init(&context);
-  ds_context_use_arena(&context, &arena);
+  if (ds_context_use_arena(&context, &arena) != DS_OK) {
+    return EXIT_FAILURE;
+  }
   ds_result_init(&result);
   ds_diagnostics_init(&filtered);
   st = ds_diagnostics_init_buffer(&log, records, slots, 2,

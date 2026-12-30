@@ -1,41 +1,15 @@
+#include "core/requests.h"
+#include "core/callback.h"
 #include "core/va_copy.h"
 #include <dsa/structures/hash_table.h>
 #include <dsa/structures/trie.h>
 #include <dsa/core/boolean.h>
 #include <stdlib.h>
 
-static ds_trie_t *trie_create_internal(
-    size_t num_splits, ds_trie_node_t *(*store_search)(void *, size_t),
-    void *(*store_create)(struct trie *, size_t),
-    void (*store_insert)(void *, ds_trie_node_t *),
-    void (*store_remove)(void *, ds_trie_node_t *),
-    void (*store_destroy_entry)(void *, ds_trie_node_t *),
-    void (*store_destroy)(void *), size_t (*store_get_size)(void *),
-    void (*store_apply)(struct trie *, void *,
-                        void (*)(struct trie *, ds_trie_node_t *, va_list *),
-                        va_list *),
-    void *(*store_clone)(struct trie *, void *, ds_trie_node_t *,
-                         void *(*clone_data)(void *)),
-    ds_trie_next_fn store_next, ds_context_t *context);
-
 static int trie_hash_table_compare_slice(void *a, void *b) {
-  size_t slice_a;
-  size_t slice_b;
-  slice_a = (size_t)a;
-  slice_b = (size_t)b;
-  if (slice_a < slice_b) {
-    return -1;
-  }
-  if (slice_a > slice_b) {
-    return 1;
-  }
-  return 0;
-}
-
-static size_t trie_hash_table_hash_slice(void *key) {
-  size_t slice;
-  slice = (size_t)key;
-  return ds_hash_func_size_t(&slice);
+  size_t x = *(const size_t *)a;
+  size_t y = *(const size_t *)b;
+  return (x > y) - (x < y);
 }
 
 /* ---- walks over stores with next: no recursion ---- */
@@ -115,59 +89,69 @@ void ds_trie_walk(ds_trie_t *trie, ds_trie_node_t *node, ds_trie_next_fn next,
 
 ds_trie_node_t *ds_trie_preorder_next(ds_trie_t *trie, ds_trie_node_t *top,
                                       ds_trie_node_t *node) {
-  if (trie == NULL || top == NULL || trie->store_next == NULL) {
+  if (trie == NULL || top == NULL || trie->store.next == NULL) {
     return NULL;
   }
-  return trie_pre_next(trie->store_next, top, node != NULL ? node : top);
+  return trie_pre_next(trie->store.next, top, node != NULL ? node : top);
 }
 
-/* Free the nodes below node with their stores, in post-order, without
- * memory: the stores are not detached from, each node's successor is
- * found while the node is still alive. node's own store keeps the freed
- * entries; its owner destroys or resets it. */
-static void trie_free_below(ds_trie_t *trie, ds_trie_next_fn next,
-                            ds_trie_node_t *node) {
-  ds_trie_node_t *current = trie_post_first(next, node);
-  ds_trie_node_t *following;
-  if (current == node) {
-    return;
+/* A hash bucket can refer to the slice in an earlier sibling. Keep
+ * all keys alive until their stores have gone. Reuse parent links after
+ * finding each successor to assemble an allocation-free release list. */
+static void trie_free_nodes(ds_trie_t *trie) {
+  ds_trie_node_t *root = trie->root;
+  ds_trie_node_t *node = trie_post_first(trie->store.next, root);
+  ds_trie_node_t *pending = NULL;
+  ds_trie_node_t *next;
+  while (node != root && node != NULL) {
+    next = trie_post_next(trie->store.next, root, node);
+    trie->store.destroy(node->children);
+    node->parent = pending;
+    pending = node;
+    node = next;
   }
-  for (;;) {
-    following = trie_post_next(next, node, current);
-    trie->store_destroy(current->children);
-    ds_trie_free(trie, current);
-    if (following == NULL) {
-      return;
-    }
-    current = following;
+  trie->store.destroy(root->children);
+  while (pending != NULL) {
+    next = pending->parent;
+    ds_trie_free(trie, pending);
+    pending = next;
   }
 }
 
-/* A childless copy of from under parent, inserted and checked (store
- * insertions cannot report failure). */
-static ds_trie_node_t *trie_copy_node(ds_trie_t *trie,
-                                      const ds_trie_node_t *from,
-                                      ds_trie_node_t *parent) {
-  ds_trie_node_t *node = ds_trie_create_node(trie);
+static ds_status_t trie_new_node(ds_trie_t *trie, ds_trie_node_t *parent,
+                                 size_t slice, ds_trie_node_t **out) {
+  ds_status_t st;
+  ds_trie_node_t *node = (ds_trie_node_t *)ds_trie_alloc(trie, sizeof(*node));
   if (node == NULL) {
-    return NULL;
+    return DS_ERR_ALLOC;
   }
-  node->data_slice = from->data_slice;
-  node->is_terminal = from->is_terminal;
-  node->terminal_data = from->terminal_data;
   node->parent = parent;
-  trie->store_insert(parent->children, node);
-  if (trie->store_search(parent->children, node->data_slice) != node) {
-    trie->store_destroy(node->children);
-    ds_trie_free(trie, node);
-    return NULL;
+  node->data_slice = slice;
+  node->is_terminal = false;
+  node->terminal_data = NULL;
+  node->children = NULL;
+  st = ds_callback_status(
+      trie->store.create(trie, trie->num_splits, &node->children));
+  if (st == DS_OK && node->children == NULL) {
+    st = DS_ERR_CALLBACK;
   }
-  return node;
+  if (st == DS_OK && parent != NULL) {
+    st = ds_callback_status(trie->store.insert(parent->children, node));
+    if (st != DS_OK) {
+      trie->store.destroy(node->children);
+    }
+  }
+  if (st != DS_OK) {
+    ds_trie_free(trie, node);
+    return st;
+  }
+  *out = node;
+  return DS_OK;
 }
 
 /* Copy the nodes below src under dst (whose store is empty), in pre-order
  * and without recursion, sharing their data. On failure the caller frees
- * what was added (trie_free_below on dst). */
+ * the partial copy. */
 static ds_status_t trie_copy_below(ds_trie_t *trie, ds_trie_next_fn next,
                                    const ds_trie_node_t *src,
                                    ds_trie_node_t *dst) {
@@ -176,10 +160,13 @@ static ds_status_t trie_copy_below(ds_trie_t *trie, ds_trie_next_fn next,
   ds_trie_node_t *child = next(from->children, NULL);
   for (;;) {
     if (child != NULL) {
-      ds_trie_node_t *copy = trie_copy_node(trie, child, to);
-      if (copy == NULL) {
-        return DS_ERR_ALLOC;
+      ds_trie_node_t *copy;
+      ds_status_t st = trie_new_node(trie, to, child->data_slice, &copy);
+      if (st != DS_OK) {
+        return st;
       }
+      copy->is_terminal = child->is_terminal;
+      copy->terminal_data = child->terminal_data;
       from = child;
       to = copy;
       child = next(from->children, NULL);
@@ -192,55 +179,6 @@ static ds_status_t trie_copy_below(ds_trie_t *trie, ds_trie_next_fn next,
       to = to->parent;
     }
   }
-}
-
-/* Replace the data below top by clone_data's copies (once the structure
- * is complete, so a failed copy never holds cloned data). */
-static void trie_clone_data_below(ds_trie_next_fn next, ds_trie_node_t *top,
-                                  void *(*clone_data)(void *)) {
-  ds_trie_node_t *node = trie_pre_next(next, top, top);
-  while (node != NULL) {
-    if (node->terminal_data != NULL) {
-      node->terminal_data = clone_data(node->terminal_data);
-    }
-    node = trie_pre_next(next, top, node);
-  }
-}
-
-void *ds_trie_clone_store(ds_trie_t *trie, void *store,
-                          ds_trie_node_t *parent_node,
-                          void *(*clone_data)(void *), ds_trie_next_fn next) {
-  ds_trie_node_t *first;
-  void *copy;
-  void *saved;
-  if (trie == NULL || store == NULL || parent_node == NULL || next == NULL) {
-    return NULL;
-  }
-  copy = trie->store_create(trie, trie->num_splits);
-  if (copy == NULL) {
-    return NULL;
-  }
-  first = next(store, NULL);
-  if (first == NULL) {
-    return copy;
-  }
-  if (first->parent == parent_node) { /* the copy needs its own owner */
-    trie->store_destroy(copy);
-    return NULL;
-  }
-  saved = parent_node->children;
-  parent_node->children = copy;
-  if (trie_copy_below(trie, next, first->parent, parent_node) != DS_OK) {
-    trie_free_below(trie, next, parent_node);
-    parent_node->children = saved;
-    trie->store_destroy(copy);
-    return NULL;
-  }
-  if (clone_data != NULL) {
-    trie_clone_data_below(next, parent_node, clone_data);
-  }
-  parent_node->children = saved;
-  return copy;
 }
 
 void *ds_trie_alloc(ds_trie_t *trie, size_t size) {
@@ -257,94 +195,62 @@ void ds_trie_free(ds_trie_t *trie, void *ptr) {
   ds_context_free(trie->context, ptr);
 }
 
-ds_trie_node_t *ds_trie_create_node(ds_trie_t *trie) {
-  ds_trie_node_t *node;
-  node = (ds_trie_node_t *)ds_trie_alloc(trie, sizeof(ds_trie_node_t));
-  if (node == NULL) {
-    return NULL;
-  }
-  node->children = trie->store_create(trie, trie->num_splits);
-  if (node->children == NULL) {
-    ds_trie_free(trie, node);
-    return NULL;
-  }
-  node->data_slice = 0;
-  node->is_terminal = false;
-  node->terminal_data = NULL;
-  node->parent = NULL;
-  return node;
-}
-
-ds_trie_node_t *ds_trie_hash_table_store_search(void *store, size_t slice) {
-  ds_hash_table_t *table;
-  ds_trie_node_t *result;
-  table = (ds_hash_table_t *)store;
-  result = (ds_trie_node_t *)ds_hash_table_lookup(
-      table, (void *)slice, trie_hash_table_hash_slice,
+static ds_trie_node_t *trie_hash_search(void *store, size_t slice) {
+  ds_hash_node_t *e = ds_hash_table_lookup_node(
+      (ds_hash_table_t *)store, &slice, ds_hash_func_size_t,
       trie_hash_table_compare_slice);
-  if (result == table->nil) {
-    return NULL;
-  }
-  return result;
+  return e != NULL ? (ds_trie_node_t *)e->value : NULL;
 }
 
-void *ds_trie_hash_table_store_create(ds_trie_t *trie, size_t size) {
+static size_t trie_slice_hash(void *key, void *user) {
+  (void)user;
+  return ds_hash_func_size_t(key);
+}
+
+static int trie_slice_compare(void *a, void *b, void *user) {
+  (void)user;
+  return trie_hash_table_compare_slice(a, b);
+}
+
+static ds_status_t trie_hash_create(ds_trie_t *trie, size_t size, void **out) {
   ds_hash_table_config_t config;
+  ds_hash_table_t *table;
+  ds_status_t st;
   ds_hash_table_config_init(&config);
+  config.hash = trie_slice_hash;
+  config.compare = trie_slice_compare;
   config.capacity = size;
   config.context = trie->context;
-  return (void *)ds_hash_table_create_config(&config);
+  st = ds_hash_table_create_config(&config, &table);
+  *out = table;
+  return st;
 }
 
-void ds_trie_hash_table_store_insert(void *store, ds_trie_node_t *node) {
-  ds_hash_table_t *table;
-  table = (ds_hash_table_t *)store;
-  ds_hash_table_insert_with(table, (void *)node->data_slice, (void *)node,
-                            trie_hash_table_hash_slice,
-                            trie_hash_table_compare_slice);
+static ds_status_t trie_hash_insert(void *store, ds_trie_node_t *node) {
+  return ds_hash_table_insert((ds_hash_table_t *)store, &node->data_slice, node);
 }
 
-void ds_trie_hash_table_store_remove(void *store, ds_trie_node_t *node) {
-  ds_trie_hash_table_store_destroy_entry(store, node);
+static void trie_hash_remove(void *store, ds_trie_node_t *node) {
+  /* The caller holds this exact live entry. Removal cannot allocate. */
+  (void)ds_hash_table_remove((ds_hash_table_t *)store, &node->data_slice);
 }
 
-void ds_trie_hash_table_store_destroy_entry(void *store,
-                                            ds_trie_node_t *node) {
-  ds_hash_table_t *table;
-  table = (ds_hash_table_t *)store;
-  ds_hash_table_remove_with(table, (void *)node->data_slice,
-                            trie_hash_table_hash_slice,
-                            trie_hash_table_compare_slice, NULL);
+static void trie_hash_destroy(void *store) {
+  ds_hash_table_destroy((ds_hash_table_t *)store);
 }
 
-void ds_trie_hash_table_store_destroy(void *store) {
-  ds_hash_table_t *table;
-  table = (ds_hash_table_t *)store;
-  ds_hash_table_destroy_with(table, NULL);
+static size_t trie_hash_size(void *store) {
+  return ((ds_hash_table_t *)store)->size;
 }
 
-size_t ds_trie_hash_table_store_get_size(void *store) {
-  ds_hash_table_t *table;
-  table = (ds_hash_table_t *)store;
-  return table->size;
-}
-
-/* Newest child first: the table's list, which removals and resizing keep
- * in order (and insertions extend at the end already passed). The lookup
- * compares slices, never other children. */
-ds_trie_node_t *ds_trie_hash_table_store_next(void *store,
-                                              const ds_trie_node_t *after) {
-  ds_hash_table_t *table;
+static ds_trie_node_t *trie_hash_next(void *store, const ds_trie_node_t *after) {
+  ds_hash_table_t *table = (ds_hash_table_t *)store;
   ds_hash_node_t *node;
-  table = (ds_hash_table_t *)store;
-  if (table == NULL) {
-    return NULL;
-  }
   if (after == NULL) {
     node = table->last_node;
   } else {
-    node = ds_hash_table_lookup_node(table, (void *)after->data_slice,
-                                     trie_hash_table_hash_slice,
+    size_t slice = after->data_slice;
+    node = ds_hash_table_lookup_node(table, &slice, ds_hash_func_size_t,
                                      trie_hash_table_compare_slice);
     if (node == NULL) {
       return NULL;
@@ -352,91 +258,6 @@ ds_trie_node_t *ds_trie_hash_table_store_next(void *store,
     node = node->list_prev;
   }
   return node != NULL ? (ds_trie_node_t *)node->value : NULL;
-}
-
-void ds_trie_hash_table_store_apply(ds_trie_t *trie, void *store,
-                                    void (*f)(ds_trie_t *, ds_trie_node_t *,
-                                              va_list *),
-                                    va_list *args) {
-  ds_trie_node_t *first;
-  first = ds_trie_hash_table_store_next(store, NULL);
-  if (first != NULL) {
-    ds_trie_walk(trie, first->parent, ds_trie_hash_table_store_next, f, args);
-  }
-}
-
-void *ds_trie_hash_table_store_clone(ds_trie_t *trie, void *store,
-                                     ds_trie_node_t *parent_node,
-                                     void *(*clone_data)(void *)) {
-  return ds_trie_clone_store(trie, store, parent_node, clone_data,
-                             ds_trie_hash_table_store_next);
-}
-
-ds_trie_t *ds_trie_create(
-    size_t num_splits, ds_trie_node_t *(*store_search)(void *, size_t),
-    void *(*store_create)(struct trie *, size_t),
-    void (*store_insert)(void *, ds_trie_node_t *),
-    void (*store_remove)(void *, ds_trie_node_t *),
-    void (*store_destroy_entry)(void *, ds_trie_node_t *),
-    void (*store_destroy)(void *), size_t (*store_get_size)(void *),
-    void (*store_apply)(struct trie *, void *,
-                        void (*)(struct trie *, ds_trie_node_t *, va_list *),
-                        va_list *),
-    void *(*store_clone)(struct trie *, void *, ds_trie_node_t *,
-                         void *(*clone_data)(void *)),
-    ds_context_t *context) {
-  /* the built-in hash store has a next operation */
-  ds_trie_next_fn next =
-      store_search == ds_trie_hash_table_store_search &&
-              store_insert == ds_trie_hash_table_store_insert &&
-              store_remove == ds_trie_hash_table_store_remove &&
-              store_apply == ds_trie_hash_table_store_apply
-          ? ds_trie_hash_table_store_next
-          : NULL;
-  return trie_create_internal(num_splits, store_search, store_create,
-                              store_insert, store_remove, store_destroy_entry,
-                              store_destroy, store_get_size, store_apply,
-                              store_clone, next, context);
-}
-
-static ds_trie_t *trie_create_internal(
-    size_t num_splits, ds_trie_node_t *(*store_search)(void *, size_t),
-    void *(*store_create)(struct trie *, size_t),
-    void (*store_insert)(void *, ds_trie_node_t *),
-    void (*store_remove)(void *, ds_trie_node_t *),
-    void (*store_destroy_entry)(void *, ds_trie_node_t *),
-    void (*store_destroy)(void *), size_t (*store_get_size)(void *),
-    void (*store_apply)(struct trie *, void *,
-                        void (*)(struct trie *, ds_trie_node_t *, va_list *),
-                        va_list *),
-    void *(*store_clone)(struct trie *, void *, ds_trie_node_t *,
-                         void *(*clone_data)(void *)),
-    ds_trie_next_fn store_next, ds_context_t *context) {
-  ds_trie_t *trie;
-  /* the context (if any) is in place before the root and its store */
-  trie = (ds_trie_t *)ds_context_alloc(context, sizeof(*trie));
-  if (trie == NULL) {
-    return NULL;
-  }
-
-  trie->context = context != NULL ? context : ds_default_context();
-  trie->num_splits = num_splits;
-  trie->store_search = store_search;
-  trie->store_create = store_create;
-  trie->store_insert = store_insert;
-  trie->store_remove = store_remove;
-  trie->store_destroy_entry = store_destroy_entry;
-  trie->store_destroy = store_destroy;
-  trie->store_get_size = store_get_size;
-  trie->store_apply = store_apply;
-  trie->store_clone = store_clone;
-  trie->store_next = store_next;
-  trie->root = ds_trie_create_node(trie);
-  if (trie->root == NULL) {
-    ds_trie_free(trie, trie);
-    return NULL;
-  }
-  return trie;
 }
 
 /* Release the nodes created by a failed insertion: first is the topmost
@@ -452,9 +273,9 @@ static void trie_unwind(ds_trie_t *trie, ds_trie_node_t *first,
     ds_trie_node_t *parent = cur->parent;
     bool is_first = cur == first;
     if (parent != NULL) {
-      trie->store_remove(parent->children, cur);
+      trie->store.remove(parent->children, cur);
     }
-    trie->store_destroy(cur->children);
+    trie->store.destroy(cur->children);
     ds_trie_free(trie, cur);
     if (is_first) {
       return;
@@ -490,26 +311,15 @@ ds_status_t ds_trie_insert_with(ds_trie_t *trie, void *data,
                  ? status
                  : (status == DS_OK ? DS_ERR_OVERFLOW : DS_ERR_CALLBACK);
     }
-    result = trie->store_search(current_node->children, current_slice);
+    result = trie->store.search(current_node->children, current_slice);
 
     if (result != NULL) {
       current_node = result;
     } else {
-      new_node = ds_trie_create_node(trie);
-      if (new_node == NULL) {
+      status = trie_new_node(trie, current_node, current_slice, &new_node);
+      if (status != DS_OK) {
         trie_unwind(trie, first, current_node);
-        return DS_ERR_ALLOC;
-      }
-      new_node->data_slice = current_slice;
-      new_node->parent = current_node;
-      trie->store_insert(current_node->children, new_node);
-      /* store insertions cannot report failure: confirm the commit */
-      if (trie->store_search(current_node->children, current_slice) !=
-          new_node) {
-        trie->store_destroy(new_node->children);
-        ds_trie_free(trie, new_node);
-        trie_unwind(trie, first, current_node);
-        return DS_ERR_ALLOC;
+        return status;
       }
       if (first == NULL) {
         first = new_node;
@@ -554,79 +364,56 @@ ds_trie_node_t *ds_trie_search(ds_trie_t *trie, void *data,
   return out;
 }
 
-void ds_trie_delete_node(ds_trie_t *trie, ds_trie_node_t *node) {
-  ds_trie_node_t *cur;
-  ds_trie_node_t *temp;
-  if (trie == NULL || node == NULL) {
-    return;
-  }
-  if (!node->is_terminal) {
-    return;
-  }
+/* A prefix may remain as a branch after its payload has been removed. */
+static void trie_prune(ds_trie_t *trie, ds_trie_node_t *node) {
   node->is_terminal = false;
-  cur = node;
-  while (cur != NULL && !cur->is_terminal) {
-    if (trie->store_get_size(cur->children) == 0 && cur->parent != NULL) {
-      trie->store_destroy_entry(cur->parent->children, cur);
-      if (cur != trie->root) {
-        temp = cur->parent;
-        trie->store_destroy(cur->children);
-        ds_trie_free(trie, cur);
-        cur = temp;
-        continue;
-      }
-    }
-    cur = cur->parent;
+  node->terminal_data = NULL;
+  while (node != trie->root && !node->is_terminal &&
+         trie->store.get_size(node->children) == 0) {
+    ds_trie_node_t *parent = node->parent;
+    trie->store.remove(parent->children, node);
+    trie->store.destroy(node->children);
+    ds_trie_free(trie, node);
+    node = parent;
   }
 }
 
-void ds_trie_destroy_node(ds_trie_t *trie, ds_trie_node_t *node,
-                          void (*destroy)(ds_trie_t *, ds_trie_node_t *,
-                                          va_list *)) {
-  if (!node->is_terminal) {
-    return;
+ds_status_t ds_trie_destroy_node(ds_trie_t *trie, ds_trie_node_t *node,
+                                 void (*destroy)(ds_trie_t *, ds_trie_node_t *,
+                                                 va_list *)) {
+  ds_trie_node_t *root;
+  if (trie == NULL || node == NULL) {
+    return DS_ERR_NULL;
   }
-  destroy(trie, node, NULL);
-  ds_trie_delete_node(trie, node);
+  root = node;
+  while (root->parent != NULL) {
+    root = root->parent;
+  }
+  if (root != trie->root || !node->is_terminal) {
+    return DS_NOT_FOUND;
+  }
+  if (destroy != NULL) {
+    destroy(trie, node, NULL);
+  }
+  trie_prune(trie, node);
+  return DS_OK;
 }
 
-void ds_trie_destroy_callback(ds_trie_t *trie, ds_trie_node_t *node,
-                              va_list *args) {
-  (void)args;
-  trie->store_destroy(node->children);
-  ds_trie_free(trie, node);
-}
-
-void ds_trie_delete_trie(ds_trie_t *trie) {
-  if (trie->store_next != NULL) {
-    trie_free_below(trie, trie->store_next, trie->root);
-  } else {
-    trie->store_apply(trie, trie->root->children, ds_trie_destroy_callback,
-                      NULL);
-  }
-  trie->store_destroy(trie->root->children);
+ds_status_t ds_trie_delete_node(ds_trie_t *trie, ds_trie_node_t *node) {
+  return ds_trie_destroy_node(trie, node, NULL);
 }
 
 void ds_trie_destroy_trie(ds_trie_t *trie,
                           void (*destroy)(ds_trie_t *, ds_trie_node_t *,
                                           va_list *)) {
-  if (trie->store_next != NULL) {
-    /* every callback sees the whole trie; then the nodes go */
-    if (destroy != NULL) {
-      ds_trie_walk(trie, trie->root, trie->store_next, destroy, NULL);
-    }
-    trie_free_below(trie, trie->store_next, trie->root);
-  } else {
-    if (destroy != NULL) {
-      trie->store_apply(trie, trie->root->children, destroy, NULL);
-    }
-    trie->store_apply(trie, trie->root->children, ds_trie_destroy_callback,
-                      NULL);
+  if (trie == NULL) {
+    return;
   }
-  trie->store_destroy(trie->root->children);
   if (destroy != NULL) {
+    ds_trie_walk(trie, trie->root, trie->store.next, destroy, NULL);
     destroy(trie, trie->root, NULL);
   }
+  trie_free_nodes(trie);
   ds_trie_free(trie, trie->root);
   ds_trie_free(trie, trie);
 }
@@ -634,89 +421,17 @@ void ds_trie_destroy_trie(ds_trie_t *trie,
 void ds_trie_apply(ds_trie_t *trie, ds_trie_node_t *node,
                    void (*f)(ds_trie_t *, ds_trie_node_t *, va_list *), ...) {
   va_list args;
-  va_start(args, f);
-  if (trie->store_next != NULL) {
-    ds_trie_walk(trie, node, trie->store_next, f, &args);
-  } else {
-    trie->store_apply(trie, node->children, f, &args);
+  if (trie == NULL) {
+    return;
   }
+  va_start(args, f);
+  ds_trie_walk(trie, node, trie->store.next, f, &args);
   va_end(args);
 }
 
-ds_trie_node_t *ds_trie_clone_node(ds_trie_t *trie, ds_trie_node_t *node,
-                                   ds_trie_node_t *parent_node,
-                                   void *(*clone_data)(void *)) {
-  ds_trie_node_t *new_node;
-  if (trie->store_next != NULL) {
-    /* the whole subtree or nothing, without recursion */
-    new_node = ds_trie_create_node(trie);
-    if (new_node == NULL) {
-      return NULL;
-    }
-    new_node->data_slice = node->data_slice;
-    new_node->is_terminal = node->is_terminal;
-    new_node->terminal_data = node->terminal_data;
-    new_node->parent = parent_node;
-    if (trie_copy_below(trie, trie->store_next, node, new_node) != DS_OK) {
-      trie_free_below(trie, trie->store_next, new_node);
-      trie->store_destroy(new_node->children);
-      ds_trie_free(trie, new_node);
-      return NULL;
-    }
-    if (clone_data != NULL) {
-      if (new_node->terminal_data != NULL) {
-        new_node->terminal_data = clone_data(new_node->terminal_data);
-      }
-      trie_clone_data_below(trie->store_next, new_node, clone_data);
-    }
-    return new_node;
-  }
-  /* a store without next copies itself, calling back here per child */
-  new_node = (ds_trie_node_t *)ds_trie_alloc(trie, sizeof(ds_trie_node_t));
-  if (new_node == NULL) {
-    return NULL;
-  }
-  new_node->data_slice = node->data_slice;
-  new_node->is_terminal = node->is_terminal;
-  new_node->terminal_data = node->terminal_data;
-  new_node->parent = parent_node;
-  new_node->children = NULL; /* store_clone may save and restore it */
-  new_node->children =
-      trie->store_clone(trie, node->children, new_node, clone_data);
-  if (new_node->children == NULL) {
-    ds_trie_free(trie, new_node);
-    return NULL;
-  }
-  if (clone_data != NULL && new_node->terminal_data != NULL) {
-    new_node->terminal_data = clone_data(new_node->terminal_data);
-  }
-  return new_node;
-}
-
-ds_trie_t *ds_trie_clone(ds_trie_t *trie, void *(*clone_data)(void *)) {
-  ds_trie_t *new_trie;
-  if (trie == NULL) {
-    return NULL;
-  }
-  new_trie = (ds_trie_t *)ds_trie_alloc(trie, sizeof(ds_trie_t));
-  if (new_trie == NULL) {
-    return NULL;
-  }
-  *new_trie = *trie;
-  new_trie->root = ds_trie_clone_node(trie, trie->root, NULL, clone_data);
-  if (new_trie->root == NULL) {
-    ds_trie_free(trie, new_trie);
-    return NULL;
-  }
-  return new_trie;
-}
-
 static const ds_trie_store_ops_t ds_trie_hash_ops = {
-    ds_trie_hash_table_store_search,        ds_trie_hash_table_store_create,
-    ds_trie_hash_table_store_insert,        ds_trie_hash_table_store_remove,
-    ds_trie_hash_table_store_destroy_entry, ds_trie_hash_table_store_destroy,
-    ds_trie_hash_table_store_get_size,      ds_trie_hash_table_store_apply,
-    ds_trie_hash_table_store_clone,         ds_trie_hash_table_store_next};
+    trie_hash_search, trie_hash_create, trie_hash_insert, trie_hash_remove,
+    trie_hash_destroy, trie_hash_size, trie_hash_next};
 
 const ds_trie_store_ops_t *ds_trie_hash_store_ops(void) {
   return &ds_trie_hash_ops;
@@ -731,33 +446,20 @@ void ds_trie_config_init(ds_trie_config_t *config) {
   config->context = NULL;
 }
 
-ds_trie_t *ds_trie_create_config(const ds_trie_config_t *config) {
-  const ds_trie_store_ops_t *ops;
-  if (config == NULL) {
-    return NULL;
-  }
-  ops =
-      config->store_ops != NULL ? config->store_ops : ds_trie_hash_store_ops();
-  return trie_create_internal(config->num_splits, ops->search, ops->create,
-                              ops->insert, ops->remove, ops->destroy_entry,
-                              ops->destroy, ops->get_size, ops->apply,
-                              ops->clone, ops->next, config->context);
-}
-
 ds_trie_t *ds_trie_create_hash(size_t num_splits, ds_context_t *context) {
   ds_trie_config_t config;
+  ds_trie_t *out;
   ds_trie_config_init(&config);
   config.num_splits = num_splits;
   config.context = context;
   config.store_ops = ds_trie_hash_store_ops();
-  return ds_trie_create_config(&config);
+  return ds_trie_create_config(&config, &out) == DS_OK ? out : NULL;
 }
 
 ds_status_t ds_trie_insert(ds_trie_t *trie, void *data,
                            size_t (*get_slice)(void *, size_t),
                            bool (*has_slice)(void *, size_t)) {
   trie_direct_slices_t policy;
-  ds_status_t status;
   if (trie == NULL || get_slice == NULL || has_slice == NULL) {
     return DS_CONTEXT_ERROR(trie != NULL ? trie->context : NULL, DS_ERR_NULL,
                             "ds.trie/null_argument", "trie",
@@ -765,15 +467,14 @@ ds_status_t ds_trie_insert(ds_trie_t *trie, void *data,
   }
   policy.get = get_slice;
   policy.has = has_slice;
-  status = ds_trie_insert_with(trie, data, trie_slice_direct, &policy, NULL);
-  return status == DS_EXISTS ? DS_OK : status;
+  return ds_trie_insert_with(trie, data, trie_slice_direct, &policy, NULL);
 }
 
 ds_status_t ds_trie_get(ds_trie_t *trie, void *data,
                         size_t (*get_slice)(void *, size_t),
                         bool (*has_slice)(void *, size_t),
                         ds_trie_node_t **out_node) {
-  ds_trie_node_t *node;
+  trie_direct_slices_t policy;
   if (out_node != NULL) {
     *out_node = NULL;
   }
@@ -783,12 +484,9 @@ ds_status_t ds_trie_get(ds_trie_t *trie, void *data,
                             "ds.trie/null_argument", "trie",
                             "trie get received NULL argument");
   }
-  node = ds_trie_search(trie, data, get_slice, has_slice);
-  if (node == NULL) {
-    return DS_NOT_FOUND;
-  }
-  *out_node = node;
-  return DS_OK;
+  policy.get = get_slice;
+  policy.has = has_slice;
+  return ds_trie_get_with(trie, data, trie_slice_direct, &policy, out_node);
 }
 
 ds_status_t ds_trie_remove(ds_trie_t *trie, void *data,
@@ -800,7 +498,7 @@ ds_status_t ds_trie_remove(ds_trie_t *trie, void *data,
   if (status != DS_OK) {
     return status;
   }
-  ds_trie_delete_node(trie, node);
+  trie_prune(trie, node);
   return DS_OK;
 }
 
@@ -811,9 +509,11 @@ void ds_trie_destroy(ds_trie_t *trie) {
   ds_trie_destroy_trie(trie, NULL);
 }
 
-ds_status_t ds_trie_create_config_ex(const ds_trie_config_t *config,
-                                     ds_trie_t **out) {
-  ds_trie_config_t normalized;
+ds_status_t ds_trie_create_config(const ds_trie_config_t *config,
+                                  ds_trie_t **out) {
+  ds_status_t alloc_status;
+  ds_trie_t *trie;
+  ds_status_t st;
   const ds_trie_store_ops_t *ops;
   if (out == NULL) {
     return DS_ERR_NULL;
@@ -822,21 +522,33 @@ ds_status_t ds_trie_create_config_ex(const ds_trie_config_t *config,
   if (config == NULL) {
     return DS_ERR_NULL;
   }
-  normalized = *config;
-  ops =
-      config->store_ops != NULL ? config->store_ops : ds_trie_hash_store_ops();
+  ops = config->store_ops != NULL ? config->store_ops : ds_trie_hash_store_ops();
   if (ops->search == NULL || ops->create == NULL || ops->insert == NULL ||
-      ops->remove == NULL || ops->destroy_entry == NULL ||
-      ops->destroy == NULL || ops->get_size == NULL ||
-      (ops->next == NULL && (ops->apply == NULL || ops->clone == NULL))) {
+      ops->remove == NULL || ops->destroy == NULL || ops->get_size == NULL ||
+      ops->next == NULL) {
     return DS_ERR_INVALID;
   }
-  if (normalized.context == NULL) {
-    normalized.context = ds_default_context();
+  if (ds_context_check_allocator(config->context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
   }
-  *out = ds_trie_create_config(&normalized);
-  return *out != NULL ? DS_OK : DS_ERR_ALLOC;
+  trie = (ds_trie_t *)ds_request_array(
+      &alloc_status, config->context, sizeof(*trie), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
+  }
+  trie->context = config->context != NULL ? config->context : ds_default_context();
+  trie->num_splits = config->num_splits;
+  trie->store = *ops;
+  trie->root = NULL;
+  st = trie_new_node(trie, NULL, 0, &trie->root);
+  if (st != DS_OK) {
+    ds_trie_free(trie, trie);
+    return st;
+  }
+  *out = trie;
+  return DS_OK;
 }
+
 ds_status_t ds_trie_get_with(ds_trie_t *trie, void *data,
                              ds_trie_slice_fn slice, void *user,
                              ds_trie_node_t **out) {
@@ -858,7 +570,7 @@ ds_status_t ds_trie_get_with(ds_trie_t *trie, void *data,
     if (index == (size_t)-1) {
       return DS_ERR_OVERFLOW;
     }
-    node = trie->store_search(node->children, part);
+    node = trie->store.search(node->children, part);
     if (node == NULL) {
       return DS_NOT_FOUND;
     }
@@ -880,7 +592,7 @@ ds_status_t ds_trie_remove_with(ds_trie_t *trie, void *data,
   if (out_data != NULL) {
     *out_data = node->terminal_data;
   }
-  ds_trie_delete_node(trie, node);
+  trie_prune(trie, node);
   return DS_OK;
 }
 ds_status_t ds_trie_walk_with(ds_trie_t *trie, ds_trie_node_t *top,
@@ -891,10 +603,7 @@ ds_status_t ds_trie_walk_with(ds_trie_t *trie, ds_trie_node_t *top,
   if (trie == NULL || top == NULL || visit == NULL) {
     return DS_ERR_NULL;
   }
-  if (trie->store_next == NULL) {
-    return DS_ERR_UNSUPPORTED;
-  }
-  node = postorder ? trie_post_first(trie->store_next, top) : top;
+  node = postorder ? trie_post_first(trie->store.next, top) : top;
   while (node != NULL) {
     status = visit(trie, node, user);
     if (status != DS_OK) {
@@ -904,12 +613,12 @@ ds_status_t ds_trie_walk_with(ds_trie_t *trie, ds_trie_node_t *top,
       if (node == top) {
         break;
       }
-      node = trie_post_next(trie->store_next, top, node);
+      node = trie_post_next(trie->store.next, top, node);
       if (node == NULL) {
         node = top;
       }
     } else {
-      node = trie_pre_next(trie->store_next, top, node);
+      node = trie_pre_next(trie->store.next, top, node);
     }
   }
   return DS_OK;
@@ -920,12 +629,9 @@ ds_status_t ds_trie_destroy_with(ds_trie_t *trie,
   if (trie == NULL) {
     return DS_OK;
   }
-  if (trie->store_next == NULL) {
-    return DS_ERR_UNSUPPORTED;
-  }
   if (destroy != NULL) {
     for (node = trie->root; node != NULL;
-         node = trie_pre_next(trie->store_next, trie->root, node)) {
+         node = trie_pre_next(trie->store.next, trie->root, node)) {
       if (node->is_terminal) {
         destroy(node->terminal_data, user);
       }
@@ -939,7 +645,6 @@ ds_status_t ds_trie_clone_with(ds_trie_t *trie, ds_trie_clone_fn clone,
                                const ds_trie_config_t *config,
                                ds_trie_t **out) {
   ds_trie_config_t inherited;
-  ds_trie_store_ops_t ops;
   ds_trie_t *copy;
   ds_trie_node_t *node, *done;
   void *data;
@@ -954,44 +659,28 @@ ds_status_t ds_trie_clone_with(ds_trie_t *trie, ds_trie_clone_fn clone,
   if ((clone == NULL) != (destroy == NULL)) {
     return DS_ERR_INVALID;
   }
-  if (trie->store_next == NULL) {
-    return DS_ERR_UNSUPPORTED;
-  }
   if (config == NULL) {
     ds_trie_config_init(&inherited);
     inherited.num_splits = trie->num_splits;
     inherited.context = trie->context;
-    ops.search = trie->store_search;
-    ops.create = trie->store_create;
-    ops.insert = trie->store_insert;
-    ops.remove = trie->store_remove;
-    ops.destroy_entry = trie->store_destroy_entry;
-    ops.destroy = trie->store_destroy;
-    ops.get_size = trie->store_get_size;
-    ops.apply = trie->store_apply;
-    ops.clone = trie->store_clone;
-    ops.next = trie->store_next;
-    inherited.store_ops = &ops;
+    inherited.store_ops = &trie->store;
     config = &inherited;
   }
-  if (config->store_ops != NULL && config->store_ops->next == NULL) {
-    return DS_ERR_UNSUPPORTED;
-  }
-  status = ds_trie_create_config_ex(config, &copy);
+  status = ds_trie_create_config(config, &copy);
   if (status != DS_OK) {
     return status;
   }
   copy->root->data_slice = trie->root->data_slice;
   copy->root->is_terminal = trie->root->is_terminal;
   copy->root->terminal_data = trie->root->terminal_data;
-  status = trie_copy_below(copy, trie->store_next, trie->root, copy->root);
+  status = trie_copy_below(copy, trie->store.next, trie->root, copy->root);
   if (status != DS_OK) {
     ds_trie_destroy(copy);
     return status;
   }
   if (clone != NULL) {
     for (node = copy->root; node != NULL;
-         node = trie_pre_next(copy->store_next, copy->root, node)) {
+         node = trie_pre_next(copy->store.next, copy->root, node)) {
       if (!node->is_terminal) {
         continue;
       }
@@ -999,7 +688,7 @@ ds_status_t ds_trie_clone_with(ds_trie_t *trie, ds_trie_clone_fn clone,
       status = clone(node->terminal_data, &data, user);
       if (status != DS_OK) {
         for (done = copy->root; done != node;
-             done = trie_pre_next(copy->store_next, copy->root, done)) {
+             done = trie_pre_next(copy->store.next, copy->root, done)) {
           if (done->is_terminal) {
             destroy(done->terminal_data, user);
           }
@@ -1012,4 +701,11 @@ ds_status_t ds_trie_clone_with(ds_trie_t *trie, ds_trie_clone_fn clone,
   }
   *out = copy;
   return DS_OK;
+}
+
+
+ds_status_t ds_trie_clone(ds_trie_t *trie, ds_trie_clone_fn clone,
+                          ds_trie_data_destroy_fn destroy, void *user,
+                          ds_trie_t **out) {
+  return ds_trie_clone_with(trie, clone, destroy, user, NULL, out);
 }

@@ -40,7 +40,7 @@ iterator state; invoke its destroy operation.
 |---|---|
 | `open_map` | Before insertion exceeds 7/8 used slots, compact if tombstones exist and storage is fixed or the new live count is at most half capacity; otherwise grow. Explicit reserve may compact. |
 | `swiss_map` | When inserting into an empty slot with no growth budget, compact if tombstones exist and storage is fixed or live size is at most `25 * floor(capacity / 32)`; otherwise grow. Reusing a tombstone consumes no empty-slot budget. Reserve may compact. |
-| `hash_table` probing mode | Above `HASH_TABLE_RESIZE_FACTOR` used load (default 0.75), rebuild at the same capacity if the new live load is at most half that threshold; otherwise choose a larger prime capacity. Rebuild allocates and can fail without losing entries. |
+| `hash_table` probing mode | Above `DS_HASH_TABLE_RESIZE_FACTOR` used load (default 0.75), rebuild at the same capacity if the new live load is at most half that threshold; otherwise choose a larger prime capacity. Rebuild allocates and can fail without losing entries. |
 | `rh_map` | Backward-shift deletion leaves no tombstones, so there is no compaction phase. |
 
 Open-map compaction retains stored hashes; Swiss compaction calls the configured

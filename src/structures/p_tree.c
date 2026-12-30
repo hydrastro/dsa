@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/coordinates.h"
 #include <dsa/structures/p_tree.h>
@@ -125,6 +126,7 @@ static void pt_free(ds_p_tree_t *t, size_t v) {
 ds_status_t ds_p_tree_init(ds_p_tree_t *t, size_t dim, const double *dirs,
                            size_t k, size_t max_entries,
                            ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t a;
   size_t b;
   size_t j;
@@ -149,9 +151,10 @@ ds_status_t ds_p_tree_init(ds_p_tree_t *t, size_t dim, const double *dirs,
   t->min_entries = max_entries * 2 / 5 > 2 ? max_entries * 2 / 5 : 2;
   t->free_list = PT_NONE;
   t->context = context != NULL ? context : ds_default_context();
-  t->dirs = (double *)ds_context_alloc_matrix(context, k, dim, sizeof(double));
-  if (t->dirs == NULL) {
-    return DS_ERR_ALLOC;
+  t->dirs = (double *)ds_request_matrix(
+      &alloc_status, context, k, dim, sizeof(double));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   if (dirs != NULL) {
     for (j = 0; j < k * dim; j++) {
@@ -438,6 +441,7 @@ ds_status_t ds_p_tree_insert(ds_p_tree_t *t, const double *box, size_t value) {
 }
 
 ds_status_t ds_p_tree_remove(ds_p_tree_t *t, const double *box, size_t value) {
+  ds_status_t alloc_status;
   double s[2 * DS_P_TREE_MAX_DIRS];
   size_t *stack;
   size_t top = 0;
@@ -454,11 +458,10 @@ ds_status_t ds_p_tree_remove(ds_p_tree_t *t, const double *box, size_t value) {
     return DS_ERR_NULL;
   }
   pt_box_slab(t, box, s);
-  stack =
-      (size_t *)ds_context_alloc_array_extra(
-          t->context, t->nodes, 1, sizeof(size_t));
-  if (stack == NULL) {
-    return DS_ERR_ALLOC;
+  stack = (size_t *)ds_request_extra(
+      &alloc_status, t->context, t->nodes, 1, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   stack[top++] = t->root;
   while (top > 0 && leaf == PT_NONE) {
@@ -557,6 +560,7 @@ ds_status_t ds_p_tree_remove(ds_p_tree_t *t, const double *box, size_t value) {
 
 ds_status_t ds_p_tree_query(const ds_p_tree_t *t, const double *box,
                             ds_p_tree_visit_func_t visit, void *user) {
+  ds_status_t alloc_status;
   double s[2 * DS_P_TREE_MAX_DIRS];
   size_t *stack;
   size_t top = 0;
@@ -567,11 +571,10 @@ ds_status_t ds_p_tree_query(const ds_p_tree_t *t, const double *box,
   }
   d = t->dim;
   pt_box_slab(t, box, s);
-  stack =
-      (size_t *)ds_context_alloc_array_extra(
-          t->context, t->nodes, 1, sizeof(size_t));
-  if (stack == NULL) {
-    return DS_ERR_ALLOC;
+  stack = (size_t *)ds_request_extra(
+      &alloc_status, t->context, t->nodes, 1, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   stack[top++] = t->root;
   while (top > 0 && st == DS_OK) {

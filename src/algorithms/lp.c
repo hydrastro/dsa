@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/algorithms/lp.h>
 #include <dsa/core/checked.h>
@@ -63,6 +64,7 @@ static void lw_destroy(lp_work_t *w) {
 
 static ds_status_t lw_add(lp_work_t *w, const double *row, ds_lp_sense_t s,
                           double rhs) {
+  ds_status_t alloc_status;
   void *p;
   size_t cap;
   size_t cells, bytes;
@@ -73,22 +75,24 @@ static ds_status_t lw_add(lp_work_t *w, const double *row, ds_lp_sense_t s,
         cap > (size_t)-1 / sizeof(double)) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_resize(
-        w->context, w->a, w->cap * w->cols * sizeof(double), bytes);
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, w->context, w->a, w->cap * w->cols * sizeof(double),
+        bytes, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     w->a = (double *)p;
-    p = ds_context_resize_array(
-        w->context, w->sense, w->cap, cap, sizeof(ds_lp_sense_t));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, w->context, w->sense, w->cap, cap,
+        sizeof(ds_lp_sense_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     w->sense = (ds_lp_sense_t *)p;
-    p = ds_context_resize_array(
-        w->context, w->b, w->cap, cap, sizeof(double));
-    if (p == NULL) {
-      return DS_ERR_ALLOC;
+    p = ds_request_resize(
+        &alloc_status, w->context, w->b, w->cap, cap, sizeof(double));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     w->b = (double *)p;
     w->cap = cap;
@@ -380,15 +384,16 @@ static ds_status_t lp_solve_rows(const double *a, const ds_lp_sense_t *sense,
                                  double *x, double *dual, double *obj,
                                  ds_lp_result_t *res, lp_tab_t *keep,
                                  ds_context_t *context) {
+  ds_status_t alloc_status;
   lp_tab_t t;
   double *c;
   size_t i;
   size_t j;
   ds_status_t st;
-  c = (double *)ds_context_alloc_array_extra(
-      context, lp->cols, 1, sizeof(double));
-  if (c == NULL) {
-    return DS_ERR_ALLOC;
+  c = (double *)ds_request_extra(
+      &alloc_status, context, lp->cols, 1, sizeof(double));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (j = 0; j < lp->cols; j++) {
     c[j] = lp->maximize ? lp->c[j] : -lp->c[j];

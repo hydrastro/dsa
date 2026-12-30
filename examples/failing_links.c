@@ -47,7 +47,10 @@ int main(void) {
          (unsigned long)ds_dmsf_forest_edges(&g), ds_dmsf_weight(&g));
   for (i = 0; i < m; i += 7) { /* every seventh link fails */
     bool was = ds_dmsf_in_forest(&g, i);
-    (void)ds_dmsf_delete(&g, i, &rep);
+    if (ds_dmsf_delete(&g, i, &rep) != DS_OK) {
+      ds_dmsf_destroy(&g);
+      return EXIT_FAILURE;
+    }
     if (was && rep != DS_DMSF_NONE) {
       printf("  backbone link %lu-%lu (%.0f) failed: %lu-%lu (%.0f) "
              "replaces it\n",
@@ -75,13 +78,28 @@ int main(void) {
     return EXIT_FAILURE;
   }
   for (i = 1; i < 16; i++) {
-    (void)ds_topology_tree_link(&t, i, (i - 1) / 2);
+    if (ds_topology_tree_link(&t, i, (i - 1) / 2) != DS_OK) {
+      ds_topology_tree_destroy(&t);
+      return EXIT_FAILURE;
+    }
   }
-  (void)ds_topology_tree_path_value(&t, 15, 8, &sum);
+  if (ds_topology_tree_path_value(&t, 15, 8, &sum) != DS_OK) {
+    ds_topology_tree_destroy(&t);
+    return EXIT_FAILURE;
+  }
   printf("relay path 15 -> 7 -> 3 -> 8: total delay %ld\n", sum);
-  (void)ds_topology_tree_cut(&t, 7, 3); /* relay 7 rehomed under 12 */
-  (void)ds_topology_tree_link(&t, 7, 12);
-  (void)ds_topology_tree_path_value(&t, 15, 8, &sum);
+  {
+    static const ds_edge_edit_t move[] = {{7, 3, DS_EDGE_DELETE},
+                                          {7, 12, DS_EDGE_INSERT}};
+    if (ds_topology_tree_apply_atomic(&t, move, 2, NULL) != DS_OK) {
+      ds_topology_tree_destroy(&t);
+      return EXIT_FAILURE;
+    }
+  }
+  if (ds_topology_tree_path_value(&t, 15, 8, &sum) != DS_OK) {
+    ds_topology_tree_destroy(&t);
+    return EXIT_FAILURE;
+  }
   printf("relay 7 rehomed under relay 12: path 15 -> 7 -> 12 -> 5 -> 2 -> 0 "
          "-> 1 -> 3 -> 8 delays %ld; the update rebuilt %lu clusters\n",
          sum, (unsigned long)ds_topology_tree_work(&t));

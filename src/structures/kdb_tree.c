@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/coordinates.h"
 #include <dsa/structures/kdb_tree.h>
@@ -170,6 +171,7 @@ static void kd_push_sorted(size_t *stack, double *key, size_t base,
 
 static ds_status_t kd_grow(ds_context_t *ctx, void **p, size_t *cap,
                            size_t need, size_t elem) {
+  ds_status_t alloc_status;
   size_t nc;
   void *q;
   if (need <= *cap) {
@@ -182,9 +184,9 @@ static ds_status_t kd_grow(ds_context_t *ctx, void **p, size_t *cap,
     }
     nc *= 2;
   }
-  q = ds_context_resize_array(ctx, *p, *cap, nc, elem);
-  if (q == NULL) {
-    return DS_ERR_ALLOC;
+  q = ds_request_resize(&alloc_status, ctx, *p, *cap, nc, elem);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   *p = q;
   *cap = nc;
@@ -201,6 +203,7 @@ static size_t kdb_stride(const ds_kdb_tree_t *t, size_t v) {
 }
 
 static ds_status_t kdb_reserve(ds_kdb_tree_t *t, size_t v, size_t need) {
+  ds_status_t alloc_status;
   size_t cap = KP(t, v).capacity;
   size_t nc;
   void *p;
@@ -211,16 +214,17 @@ static ds_status_t kdb_reserve(ds_kdb_tree_t *t, size_t v, size_t need) {
   while (nc < need) {
     nc *= 2;
   }
-  p = ds_context_resize_array(
-      t->context, KP(t, v).data, cap, nc, kdb_stride(t, v) * sizeof(double));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, KP(t, v).data, cap, nc, kdb_stride(t,
+      v) * sizeof(double));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   KP(t, v).data = (double *)p;
-  p = ds_context_resize_array(
-      t->context, KP(t, v).ref, cap, nc, sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, KP(t, v).ref, cap, nc, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   KP(t, v).ref = (size_t *)p;
   KP(t, v).capacity = nc;
@@ -690,6 +694,7 @@ bool ds_kdb_tree_contains(const ds_kdb_tree_t *t, const double *point) {
 
 ds_status_t ds_kdb_tree_query(const ds_kdb_tree_t *t, const double *box,
                               ds_kdb_visit_func_t visit, void *user) {
+  ds_status_t alloc_status;
   size_t *stack;
   size_t top = 0;
   size_t d;
@@ -699,10 +704,10 @@ ds_status_t ds_kdb_tree_query(const ds_kdb_tree_t *t, const double *box,
     return DS_ERR_NULL;
   }
   d = t->dim;
-  stack = (size_t *)ds_context_alloc_array_extra(
-      t->context, t->page_count, 1, sizeof(size_t));
-  if (stack == NULL) {
-    return DS_ERR_ALLOC;
+  stack = (size_t *)ds_request_extra(
+      &alloc_status, t->context, t->page_count, 1, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   stack[top++] = t->root;
   while (top > 0 && st == DS_OK) {
@@ -1143,6 +1148,7 @@ size_t ds_akd_tree_depth(const ds_akd_tree_t *t) {
 
 ds_status_t ds_akd_tree_query(const ds_akd_tree_t *t, const double *box,
                               ds_kdb_visit_func_t visit, void *user) {
+  ds_status_t alloc_status;
   size_t *stack;
   size_t top = 0;
   size_t d;
@@ -1155,10 +1161,10 @@ ds_status_t ds_akd_tree_query(const ds_akd_tree_t *t, const double *box,
     return DS_OK;
   }
   d = t->dim;
-  stack = (size_t *)ds_context_alloc_array(
-      t->context, t->nodes, sizeof(size_t));
-  if (stack == NULL) {
-    return DS_ERR_ALLOC;
+  stack = (size_t *)ds_request_array(
+      &alloc_status, t->context, t->nodes, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   stack[top++] = 0;
   while (top > 0 && st == DS_OK) {
@@ -1256,6 +1262,7 @@ ds_status_t ds_akd_tree_nearest(const ds_akd_tree_t *t, const double *point,
 
 static ds_status_t obj_add(ds_kdb_objects_t *o, ds_context_t *ctx, size_t d,
                            const double *box, size_t value, size_t *out) {
+  ds_status_t alloc_status;
   size_t id;
   if (o->free_list != KD_NONE) {
     id = o->free_list;
@@ -1269,15 +1276,15 @@ static ds_status_t obj_add(ds_kdb_objects_t *o, ds_context_t *ctx, size_t d,
         return DS_ERR_ALLOC;
       }
       o->box = (double *)p;
-      p = ds_context_resize_array(
-          ctx, o->value, o->capacity, nc, sizeof(size_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, ctx, o->value, o->capacity, nc, sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       o->value = (size_t *)p;
-      p = ds_context_resize(ctx, o->alive, o->capacity, nc);
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(&alloc_status, ctx, o->alive, o->capacity, nc, 1);
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       o->alive = (unsigned char *)p;
       o->capacity = nc;
@@ -1459,6 +1466,7 @@ size_t ds_ekd_tree_entries(const ds_ekd_tree_t *t) {
 
 /* traversal stack: (node, depth) pairs plus a cell per entry */
 static ds_status_t ekd_stack_need(ds_ekd_tree_t *t, size_t need) {
+  ds_status_t alloc_status;
   size_t cap = t->stack_capacity;
   void *p;
   if (need <= cap) {
@@ -1468,18 +1476,18 @@ static ds_status_t ekd_stack_need(ds_ekd_tree_t *t, size_t need) {
   while (cap < need) {
     cap *= 2;
   }
-  p = ds_context_resize(
-      t->context, t->stack, 2 * t->stack_capacity * sizeof(size_t),
-      2 * cap * sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, t->context, t->stack,
+      2 * t->stack_capacity * sizeof(size_t), 2 * cap * sizeof(size_t), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->stack = (size_t *)p;
-  p = ds_context_resize_array(
-      t->context, t->cells, t->stack_capacity, cap,
+  p = ds_request_resize(
+      &alloc_status, t->context, t->cells, t->stack_capacity, cap,
       2 * t->dim * sizeof(double));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   t->cells = (double *)p;
   t->stack_capacity = cap;
@@ -1489,6 +1497,7 @@ static ds_status_t ekd_stack_need(ds_ekd_tree_t *t, size_t need) {
 /* Split an overfull leaf on the depth's axis if both halves shrink. */
 static ds_status_t ekd_try_split(ds_ekd_tree_t *t, size_t v, size_t depth,
                                  const double *cell) {
+  ds_status_t alloc_status;
   size_t d = t->dim;
   size_t axis = depth % d;
   size_t n = t->item_count[v];
@@ -1503,9 +1512,9 @@ static ds_status_t ekd_try_split(ds_ekd_tree_t *t, size_t v, size_t depth,
   double x = 0.0;
   bool ok = false;
   ds_status_t st;
-  c = (double *)ds_context_alloc_array(t->context, n, sizeof(double));
-  if (c == NULL) {
-    return DS_ERR_ALLOC;
+  c = (double *)ds_request_array(&alloc_status, t->context, n, sizeof(double));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (i = 0; i < n; i++) {
     const double *b = t->objects.box + t->items[v][i] * 2 * d;
@@ -1770,6 +1779,7 @@ static void skd_nodes(kd_nodes_t *n, ds_skd_tree_t *t) {
 }
 
 static ds_status_t skd_new_leaf(ds_skd_tree_t *t, size_t *out) {
+  ds_status_t alloc_status;
   size_t v;
   if (t->free_list != KD_NONE) {
     v = t->free_list;
@@ -1785,17 +1795,18 @@ static ds_status_t skd_new_leaf(ds_skd_tree_t *t, size_t *out) {
       return st;
     }
     if (cap != t->node_capacity) {
-      p = ds_context_resize_array(
-          t->context, t->parent, t->node_capacity, cap, sizeof(size_t));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      p = ds_request_resize(
+          &alloc_status, t->context, t->parent, t->node_capacity, cap,
+          sizeof(size_t));
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->parent = (size_t *)p;
-      p = ds_context_resize_array(
-          t->context, t->bounds, t->node_capacity, cap,
+      p = ds_request_resize(
+          &alloc_status, t->context, t->bounds, t->node_capacity, cap,
           2 * t->dim * sizeof(double));
-      if (p == NULL) {
-        return DS_ERR_ALLOC;
+      if (alloc_status != DS_OK) {
+        return alloc_status;
       }
       t->bounds = (double *)p;
       t->node_capacity = cap;
@@ -1900,6 +1911,7 @@ static void skd_node_bounds(ds_skd_tree_t *t, size_t v) {
 
 /* Split an overfull leaf at the median centroid on the widest axis. */
 static ds_status_t skd_split(ds_skd_tree_t *t, size_t v) {
+  ds_status_t alloc_status;
   size_t d = t->dim;
   size_t n = t->item_count[v];
   size_t a;
@@ -1927,9 +1939,9 @@ static ds_status_t skd_split(ds_skd_tree_t *t, size_t v) {
   if (axis == d) {
     return DS_OK; /* coinciding centroids */
   }
-  c = (double *)ds_context_alloc_array(t->context, n, sizeof(double));
-  if (c == NULL) {
-    return DS_ERR_ALLOC;
+  c = (double *)ds_request_array(&alloc_status, t->context, n, sizeof(double));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (i = 0; i < n; i++) {
     c[i] = skd_centre(t, t->items[v][i], axis);

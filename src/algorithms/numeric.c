@@ -69,8 +69,8 @@ ds_status_t ds_lcm(unsigned long a, unsigned long b, unsigned long *out) {
  * alternating signs, so each new magnitude is a sum. Stop at the last
  * nonzero remainder: only the discarded row could need |LONG_MIN| as
  * a coefficient. No signed division or signed negation of LONG_MIN. */
-ds_status_t ds_ext_gcd_ex(long a, long b, unsigned long *out_gcd,
-                          long *out_x, long *out_y) {
+ds_status_t ds_ext_gcd(long a, long b, unsigned long *out_gcd, long *out_x,
+                       long *out_y) {
   unsigned long u = a < 0 ? 0UL - (unsigned long)a : (unsigned long)a;
   unsigned long v = b < 0 ? 0UL - (unsigned long)b : (unsigned long)b;
   unsigned long x = 1, y = 0, nx = 0, ny = 1;
@@ -101,23 +101,6 @@ ds_status_t ds_ext_gcd_ex(long a, long b, unsigned long *out_gcd,
   }
   *out_gcd = u;
   return DS_OK;
-}
-
-long ds_ext_gcd(long a, long b, long *out_x, long *out_y) {
-  unsigned long g;
-  long x;
-  long y;
-  (void)ds_ext_gcd_ex(a, b, &g, &x, &y);
-  if (g > (unsigned long)LONG_MAX) {
-    return -1;
-  }
-  if (out_x != NULL) {
-    *out_x = x;
-  }
-  if (out_y != NULL) {
-    *out_y = y;
-  }
-  return (long)g;
 }
 
 unsigned long ds_mulmod(unsigned long a, unsigned long b, unsigned long m) {
@@ -333,7 +316,7 @@ void ds_welford_init(ds_welford_t *w) {
   w->m2 = 0.0;
 }
 
-ds_status_t ds_welford_add_ex(ds_welford_t *w, double x) {
+ds_status_t ds_welford_add(ds_welford_t *w, double x) {
   double delta;
   if (w == NULL) {
     return DS_ERR_NULL;
@@ -346,10 +329,6 @@ ds_status_t ds_welford_add_ex(ds_welford_t *w, double x) {
   w->mean += delta / (double)w->count;
   w->m2 += delta * (x - w->mean);
   return DS_OK;
-}
-
-void ds_welford_add(ds_welford_t *w, double x) {
-  (void)ds_welford_add_ex(w, x);
 }
 
 double ds_welford_mean(const ds_welford_t *w) { return w->mean; }

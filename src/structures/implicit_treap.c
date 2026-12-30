@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/implicit_treap.h>
@@ -308,6 +309,7 @@ size_t ds_itreap_size(const ds_itreap_t *treap) {
 
 ds_status_t ds_itreap_insert(ds_itreap_t *treap, size_t index,
                              const void *elem) {
+  ds_status_t alloc_status;
   ds_itreap_node_t *n;
   ds_itreap_node_t *left;
   ds_itreap_node_t *right;
@@ -320,10 +322,10 @@ ds_status_t ds_itreap_insert(ds_itreap_t *treap, size_t index,
   if (index > ds_itreap_size(treap)) {
     return DS_ERR_RANGE;
   }
-  n = (ds_itreap_node_t *)ds_context_alloc(treap->config.context,
-                                           treap->node_bytes);
-  if (n == NULL) {
-    return DS_ERR_ALLOC;
+  n = (ds_itreap_node_t *)ds_request_array(
+      &alloc_status, treap->config.context, treap->node_bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   n->left = NULL;
   n->right = NULL;

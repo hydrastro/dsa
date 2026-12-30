@@ -40,7 +40,7 @@ LIB_SRC := $(sort $(wildcard src/core/*.c src/structures/*.c src/algorithms/*.c)
 else
 # A partial archive never replaces the system shared library.
 BUILD_DIR ?= build/selected
-ifneq ($(filter install uninstall check-headers examples check-modules,$(MAKECMDGOALS)),)
+ifneq ($(filter install uninstall check-headers examples check-modules check-exports,$(MAKECMDGOALS)),)
 $(error installation, all examples and full-library checks require the complete build)
 endif
 SELECTED := $(shell $(PYTHON) tools/modules.py select $(call quote_arg,$(MODULES)))
@@ -54,7 +54,7 @@ SINGLE_HEADER := $(BUILD_DIR)/dsa_single.h
 LIB_OBJ := $(patsubst src/%.c,$(BUILD_DIR)/obj/%.o,$(LIB_SRC))
 PUBLIC_HEADERS := $(sort $(wildcard include/*.h include/dsa/core/*.h \
                     include/dsa/structures/*.h include/dsa/algorithms/*.h))
-FORMAT_SRC := $(LIB_SRC) $(PUBLIC_HEADERS) $(wildcard src/core/*.h tools/*.c examples/*.c)
+FORMAT_SRC := $(LIB_SRC) $(PUBLIC_HEADERS) $(wildcard src/core/*.h src/structures/*.h tools/*.c examples/*.c)
 GEN_DIR := $(BUILD_DIR)/generated
 GEN_C := $(GEN_DIR)/unicode_tables.c
 GEN_H := $(GEN_DIR)/unicode_tables.h
@@ -74,6 +74,8 @@ endif
 LIB_SHARED := $(BUILD_DIR)/libdsa.so
 LIB_SONAME := libdsa.so.$(DSA_ABI)
 SONAME_FLAGS ?= -Wl,-soname,$(LIB_SONAME)
+EXPORT_MAP := $(BUILD_DIR)/exports.map
+EXPORT_FLAGS ?= -Wl,--version-script,$(EXPORT_MAP)
 # This standalone subset has no Unicode generator or on-disk formats.
 LIB_SUCCINCT := $(BUILD_DIR)/libdsa-succinct.a
 SUCCINCT_CORE := allocators buddy_allocator checked context diagnostic error platform status version
@@ -121,7 +123,7 @@ UCD_FILES := data/UnicodeData.txt data/CaseFolding.txt \
 .PHONY: all static examples succinct succinct-examples embedded embedded-examples \
         unicode-data install uninstall clean check-headers \
         check-noinline check-o3 format format-check lint \
-        modules single-header check-modules
+        modules single-header check-modules check-exports
 ifeq ($(strip $(MODULES)),)
 all: $(LIB_STATIC) $(LIB_SHARED)
 else
@@ -151,7 +153,7 @@ $(FLAGS_DIR)/hosted: private settings := $(CC) $(CPPFLAGS) $(CFLAGS) $(FP_STRICT
 $(FLAGS_DIR)/embedded: private settings := $(CC) $(CPPFLAGS) $(EMBEDDED_CPPFLAGS) $(EMBEDDED_CFLAGS)
 $(FLAGS_DIR)/archive: private settings := $(AR) $(ARFLAGS)
 $(FLAGS_DIR)/sources: private settings := $(LIB_SRC)
-$(FLAGS_DIR)/link: private settings := $(LDFLAGS) $(SONAME_FLAGS) $(LDLIBS)
+$(FLAGS_DIR)/link: private settings := $(LDFLAGS) $(SONAME_FLAGS) $(EXPORT_FLAGS) $(LDLIBS)
 $(FLAGS_DIR)/examples: private settings := $(EXAMPLE_CFLAGS) $(LDFLAGS) $(LDLIBS)
 .PHONY: FORCE
 FORCE:
@@ -223,9 +225,16 @@ $(BUILD_DIR)/succinct/%: examples/%.c $(LIB_SUCCINCT) Makefile $(FLAGS_DIR)/exam
 	$(CC) $(CPPFLAGS) $(EXAMPLE_CFLAGS) -Iinclude $(LDFLAGS) -o $@ $< $(LIB_SUCCINCT) $(LDLIBS)
 
 ifeq ($(strip $(MODULES)),)
-$(BUILD_DIR)/$(LIB_SONAME): $(LIB_OBJ) $(GEN_OBJ) Makefile $(VERSION_HEADER) \
+$(EXPORT_MAP): tools/exports.txt Makefile
+	@mkdir -p $(@D)
+	@awk 'BEGIN {print "{ global:"} {print "  " $$1 ";"} END {print "local: *; };"}' $< > $@
+
+check-exports: $(LIB_SHARED)
+	$(PYTHON) tools/exports.py check "$(LIB_SHARED)"
+
+$(BUILD_DIR)/$(LIB_SONAME): $(LIB_OBJ) $(GEN_OBJ) Makefile $(EXPORT_MAP) $(VERSION_HEADER) \
                          $(FLAGS_DIR)/link $(FLAGS_DIR)/sources
-	$(CC) $(CFLAGS) $(LDFLAGS) -shared $(SONAME_FLAGS) -o $@ $(LIB_OBJ) $(GEN_OBJ) $(LDLIBS)
+	$(CC) $(CFLAGS) $(LDFLAGS) -shared $(SONAME_FLAGS) $(EXPORT_FLAGS) -o $@ $(LIB_OBJ) $(GEN_OBJ) $(LDLIBS)
 
 $(LIB_SHARED): $(BUILD_DIR)/$(LIB_SONAME)
 	ln -sfn $(LIB_SONAME) $@

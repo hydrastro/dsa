@@ -31,12 +31,17 @@ ds_status_t ds_deque_create_context(ds_context_t *context, ds_deque_t **out) {
   if (out == NULL) {
     return DS_ERR_NULL;
   }
+  *out = NULL;
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out =
       deque_create_internal(context != NULL ? context : ds_default_context());
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
 }
 
-void ds_deque_push_front(ds_deque_t *deque, ds_deque_node_t *node) {
+static void deque_push_front_unchecked(ds_deque_t *deque,
+                                       ds_deque_node_t *node) {
   node->next = deque->head;
   node->prev = deque->nil;
   if (deque->head != deque->nil) {
@@ -49,7 +54,8 @@ void ds_deque_push_front(ds_deque_t *deque, ds_deque_node_t *node) {
   deque->size += 1;
 }
 
-void ds_deque_push_back(ds_deque_t *deque, ds_deque_node_t *node) {
+static void deque_push_back_unchecked(ds_deque_t *deque,
+                                      ds_deque_node_t *node) {
   node->next = deque->nil;
   node->prev = deque->tail;
   if (deque->tail != deque->nil) {
@@ -252,30 +258,15 @@ deque_clone_nodes(const ds_deque_t *deque, ds_deque_t *copy,
     if (node == NULL) {
       return false;
     }
-    ds_deque_push_back(copy, node);
+    deque_push_back_unchecked(copy, node);
   }
   return true;
 }
 
-ds_deque_t *ds_deque_clone(ds_deque_t *deque,
-                           ds_deque_node_t *(*clone_node)(ds_deque_node_t *)) {
-  ds_deque_t *copy;
-  if (deque == NULL || clone_node == NULL) {
-    return NULL;
-  }
-  copy = deque_create_internal(deque->context);
-  if (copy != NULL && !deque_clone_nodes(deque, copy, clone_node)) {
-    /* the clones made so far are not released */
-    ds_deque_destroy(copy, NULL);
-    copy = NULL;
-  }
-  return copy;
-}
-
-ds_status_t
-ds_deque_clone_ex(const ds_deque_t *deque,
-                  ds_deque_node_t *(*clone_node)(ds_deque_node_t *),
-                  void (*destroy_clone)(ds_deque_node_t *), ds_deque_t **out) {
+ds_status_t ds_deque_clone(const ds_deque_t *deque,
+                           ds_deque_node_t *(*clone_node)(ds_deque_node_t *),
+                           void (*destroy_clone)(ds_deque_node_t *),
+                           ds_deque_t **out) {
   ds_deque_t *copy;
   if (out == NULL) {
     return DS_ERR_NULL;
@@ -363,15 +354,14 @@ ds_status_t ds_deque_clone_with(const ds_deque_t *container,
       ds_deque_destroy_with(copy, destroy, user);
       return st < 0 ? st : DS_ERR_CALLBACK;
     }
-    ds_deque_push_back(copy, new_node);
+    deque_push_back_unchecked(copy, new_node);
     node = node->next;
   }
   *out = copy;
   return DS_OK;
 }
 
-ds_status_t ds_deque_push_front_ex(ds_deque_t *container,
-                                   ds_deque_node_t *node) {
+ds_status_t ds_deque_push_front(ds_deque_t *container, ds_deque_node_t *node) {
   if (container == NULL || node == NULL) {
     return DS_ERR_NULL;
   }
@@ -381,12 +371,11 @@ ds_status_t ds_deque_push_front_ex(ds_deque_t *container,
   if (container->size == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
-  ds_deque_push_front(container, node);
+  deque_push_front_unchecked(container, node);
   return DS_OK;
 }
 
-ds_status_t ds_deque_push_back_ex(ds_deque_t *container,
-                                  ds_deque_node_t *node) {
+ds_status_t ds_deque_push_back(ds_deque_t *container, ds_deque_node_t *node) {
   if (container == NULL || node == NULL) {
     return DS_ERR_NULL;
   }
@@ -396,7 +385,7 @@ ds_status_t ds_deque_push_back_ex(ds_deque_t *container,
   if (container->size == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
-  ds_deque_push_back(container, node);
+  deque_push_back_unchecked(container, node);
   return DS_OK;
 }
 

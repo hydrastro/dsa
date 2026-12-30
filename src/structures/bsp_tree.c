@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "core/grow.h"
 #include "core/coordinates.h"
@@ -446,6 +447,7 @@ static void bsp_box_range(const double *n, const double *box, size_t d,
 
 ds_status_t ds_bsp_tree_query(const ds_bsp_tree_t *t, const double *box,
                               ds_bsp_visit_func_t visit, void *user) {
+  ds_status_t alloc_status;
   size_t d;
   size_t *stack;
   size_t top = 0;
@@ -454,11 +456,10 @@ ds_status_t ds_bsp_tree_query(const ds_bsp_tree_t *t, const double *box,
     return DS_ERR_NULL;
   }
   d = t->dim;
-  stack =
-      (size_t *)ds_context_alloc_array_extra(
-          t->context, t->nodes, 1, sizeof(size_t));
-  if (stack == NULL) {
-    return DS_ERR_ALLOC;
+  stack = (size_t *)ds_request_extra(
+      &alloc_status, t->context, t->nodes, 1, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   stack[top++] = t->root;
   while (top > 0 && st == DS_OK) {
@@ -629,6 +630,7 @@ static bool ct_in_tri(const double *p, const double *a, const double *b,
 
 ds_status_t ds_cell_tree_triangulate(const double *xy, size_t n, size_t *out,
                                      ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t *v;
   size_t m = n;
   size_t k = 0;
@@ -648,9 +650,9 @@ ds_status_t ds_cell_tree_triangulate(const double *xy, size_t n, size_t *out,
   if (!(area > 0.0) && !(area < 0.0)) {
     return DS_ERR_INVALID;
   }
-  v = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
-  if (v == NULL) {
-    return DS_ERR_ALLOC;
+  v = (size_t *)ds_request_array(&alloc_status, context, n, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (i = 0; i < n; i++) {
     v[i] = area > 0.0 ? i : n - 1 - i; /* counter-clockwise */
@@ -938,6 +940,7 @@ static ds_status_t ct_place(ds_cell_tree_t *t, size_t piece) {
 
 ds_status_t ds_cell_tree_insert(ds_cell_tree_t *t, const double *xy, size_t n,
                                 size_t value, size_t *out_handle) {
+  ds_status_t alloc_status;
   size_t *tri;
   size_t h;
   size_t i;
@@ -957,9 +960,10 @@ ds_status_t ds_cell_tree_insert(ds_cell_tree_t *t, const double *xy, size_t n,
       n - 2 > (size_t)-1 / 2 - t->pieces) {
     return DS_ERR_OVERFLOW;
   }
-  tri = (size_t *)ds_context_alloc(t->context, 3 * (n - 2) * sizeof(size_t));
-  if (tri == NULL) {
-    return DS_ERR_ALLOC;
+  tri = (size_t *)ds_request_array(
+      &alloc_status, t->context, 3 * (n - 2) * sizeof(size_t), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   st = ds_cell_tree_triangulate(xy, n, tri, t->context);
   if (st != DS_OK) {
@@ -1181,17 +1185,17 @@ static bool ct_tri_box(const double *tri, const double *box) {
 
 ds_status_t ds_cell_tree_query_box(ds_cell_tree_t *t, const double *box,
                                    ds_cell_visit_func_t visit, void *user) {
+  ds_status_t alloc_status;
   size_t *stack;
   size_t top = 0;
   ds_status_t st = DS_OK;
   if (t == NULL || box == NULL || visit == NULL) {
     return DS_ERR_NULL;
   }
-  stack =
-      (size_t *)ds_context_alloc_array_extra(
-          t->context, t->nodes, 1, sizeof(size_t));
-  if (stack == NULL) {
-    return DS_ERR_ALLOC;
+  stack = (size_t *)ds_request_extra(
+      &alloc_status, t->context, t->nodes, 1, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   ct_epoch(t);
   stack[top++] = t->root;

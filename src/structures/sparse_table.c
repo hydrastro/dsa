@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/structures/sparse_table.h>
 #include <string.h>
 
@@ -137,6 +138,7 @@ size_t ds_sparse_table_buffer_size(ds_sparse_table_kind_t kind, size_t count,
 ds_status_t ds_sparse_table_init(ds_sparse_table_t *table,
                                  const ds_sparse_table_config_t *config,
                                  const void *elems, size_t count) {
+  ds_status_t alloc_status;
   ds_status_t status = st_setup(table, config, elems, count);
   size_t bytes;
   if (status != DS_OK) {
@@ -147,9 +149,10 @@ ds_status_t ds_sparse_table_init(ds_sparse_table_t *table,
   table->fixed = false;
   if (count > 0) {
     bytes = ds_sparse_table_buffer_size(table->kind, count, table->elem_size);
-    table->table = (unsigned char *)ds_context_alloc(table->context, bytes);
-    if (table->table == NULL) {
-      return DS_ERR_ALLOC;
+    table->table = (unsigned char *)ds_request_array(
+        &alloc_status, table->context, bytes, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
   }
   st_build(table, elems);

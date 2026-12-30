@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/structures/string_map.h>
 #include <string.h>
 
@@ -49,28 +50,42 @@ static char *string_map_strdup(ds_context_t *context, const char *str) {
   return copy;
 }
 
-ds_string_map_t *ds_string_map_create(ds_context_t *context) {
+ds_status_t ds_string_map_create_context(ds_context_t *context,
+                                         ds_string_map_t **out) {
   ds_string_map_t *map;
+  ds_status_t st;
   ds_hash_table_config_t config;
-
+  if (out == NULL) {
+    return DS_ERR_NULL;
+  }
+  *out = NULL;
   if (context == NULL) {
     context = ds_default_context();
   }
-  map = (ds_string_map_t *)ds_context_alloc(context, sizeof(*map));
-  if (map == NULL) {
-    return NULL;
+  map = (ds_string_map_t *)ds_request_array(&st, context, 1, sizeof(*map));
+  if (st != DS_OK) {
+    return st;
   }
   ds_hash_table_config_init(&config);
   config.capacity = 97U;
-  config.mode = HASH_CHAINING;
+  config.mode = DS_HASH_CHAINING;
   config.hash = string_map_hash;
   config.compare = string_map_compare;
   config.destroy_key = string_map_destroy_key;
   config.user = context;
   config.context = context;
-  map->table = ds_hash_table_create_config(&config);
-  if (map->table == NULL) {
+  st = ds_hash_table_create_config(&config, &map->table);
+  if (st != DS_OK) {
     ds_context_free(context, map);
+    return st;
+  }
+  *out = map;
+  return DS_OK;
+}
+
+ds_string_map_t *ds_string_map_create(ds_context_t *context) {
+  ds_string_map_t *map;
+  if (ds_string_map_create_context(context, &map) != DS_OK) {
     return NULL;
   }
   return map;
@@ -127,18 +142,33 @@ void ds_string_map_destroy(ds_string_map_t *map) {
   ds_context_free(context, map);
 }
 
-ds_string_set_t *ds_string_set_create(ds_context_t *context) {
+ds_status_t ds_string_set_create_context(ds_context_t *context,
+                                         ds_string_set_t **out) {
   ds_string_set_t *set;
+  ds_status_t st;
+  if (out == NULL) {
+    return DS_ERR_NULL;
+  }
+  *out = NULL;
   if (context == NULL) {
     context = ds_default_context();
   }
-  set = (ds_string_set_t *)ds_context_alloc(context, sizeof(*set));
-  if (set == NULL) {
-    return NULL;
+  set = (ds_string_set_t *)ds_request_array(&st, context, 1, sizeof(*set));
+  if (st != DS_OK) {
+    return st;
   }
-  set->map = ds_string_map_create(context);
-  if (set->map == NULL) {
+  st = ds_string_map_create_context(context, &set->map);
+  if (st != DS_OK) {
     ds_context_free(context, set);
+    return st;
+  }
+  *out = set;
+  return DS_OK;
+}
+
+ds_string_set_t *ds_string_set_create(ds_context_t *context) {
+  ds_string_set_t *set;
+  if (ds_string_set_create_context(context, &set) != DS_OK) {
     return NULL;
   }
   return set;

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/algorithms/phonetic.h>
 #include <string.h>
 
@@ -987,6 +988,7 @@ ds_status_t ds_double_metaphone(const unsigned char *name, size_t n,
                                 size_t *out_primary_length,
                                 size_t *out_secondary_length,
                                 ds_context_t *context) {
+  ds_status_t alloc_status;
   dm_t d;
   unsigned char *buf;
   unsigned char *w;
@@ -1001,9 +1003,10 @@ ds_status_t ds_double_metaphone(const unsigned char *name, size_t n,
   if (n > ((size_t)-1) / 8 - 64) {
     return DS_ERR_OVERFLOW;
   }
-  buf = (unsigned char *)ds_context_alloc(context, 8 * n + 64);
-  if (buf == NULL) {
-    return DS_ERR_ALLOC;
+  buf = (unsigned char *)ds_request_array(
+      &alloc_status, context, 8 * n + 64, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   w = buf;
   for (i = 0; i < n; i++) {
@@ -1203,6 +1206,7 @@ ds_status_t ds_phonetic_code(ds_phonetic_algorithm_t algorithm,
                              const unsigned char *name, size_t n,
                              unsigned char *out, size_t capacity,
                              size_t *out_length, ds_context_t *context) {
+  ds_status_t alloc_status;
   size_t sl;
   unsigned char *sec;
   ds_status_t st;
@@ -1214,10 +1218,10 @@ ds_status_t ds_phonetic_code(ds_phonetic_algorithm_t algorithm,
   case DS_PHONETIC_METAPHONE:
     return ds_metaphone(name, n, 0, out, capacity, out_length, context);
   case DS_PHONETIC_DOUBLE_METAPHONE:
-    sec = (unsigned char *)ds_context_alloc_array_extra(
-        context, capacity, 1, 1);
-    if (sec == NULL) {
-      return DS_ERR_ALLOC;
+    sec = (unsigned char *)ds_request_extra(
+        &alloc_status, context, capacity, 1, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     st = ds_double_metaphone(name, n, 0, out, sec, capacity, out_length, &sl,
                              context);

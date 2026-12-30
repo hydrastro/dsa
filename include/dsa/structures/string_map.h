@@ -18,6 +18,9 @@ typedef struct ds_string_set {
   ds_string_map_t *map;
 } ds_string_set_t;
 
+/* On failure *out is NULL. NULL context selects the default. */
+ds_status_t ds_string_map_create_context(ds_context_t *context,
+                                         ds_string_map_t **out);
 ds_string_map_t *ds_string_map_create(ds_context_t *context);
 ds_status_t ds_string_map_put(ds_string_map_t *map, const char *key,
                               void *value);
@@ -27,6 +30,9 @@ ds_status_t ds_string_map_remove(ds_string_map_t *map, const char *key);
 ds_status_t ds_string_map_contains(ds_string_map_t *map, const char *key);
 void ds_string_map_destroy(ds_string_map_t *map);
 
+/* On failure *out is NULL. NULL context selects the default. */
+ds_status_t ds_string_set_create_context(ds_context_t *context,
+                                         ds_string_set_t **out);
 ds_string_set_t *ds_string_set_create(ds_context_t *context);
 ds_status_t ds_string_set_add(ds_string_set_t *set, const char *key);
 ds_status_t ds_string_set_contains(ds_string_set_t *set, const char *key);

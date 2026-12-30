@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include <dsa/algorithms/tsp.h>
 #include <dsa/core/platform.h>
 #include <dsa/algorithms/weighted_matching.h>
@@ -359,6 +360,7 @@ out:
 
 ds_status_t ds_tsp(const double *dist, size_t n, ds_tsp_method_t method,
                    size_t *tour, double *out_length, ds_context_t *context) {
+  ds_status_t alloc_status;
   unsigned char *used;
   ds_status_t st = DS_OK;
   if ((n > 0 && (dist == NULL || tour == NULL)) || out_length == NULL) {
@@ -386,9 +388,9 @@ ds_status_t ds_tsp(const double *dist, size_t n, ds_tsp_method_t method,
     break;
   case DS_TSP_NEAREST_NEIGHBOR:
   case DS_TSP_TWO_OPT:
-    used = (unsigned char *)ds_context_alloc(context, n);
-    if (used == NULL) {
-      return DS_ERR_ALLOC;
+    used = (unsigned char *)ds_request_array(&alloc_status, context, n, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     ts_nearest(dist, n, tour, used);
     ds_context_free(context, used);
@@ -415,6 +417,7 @@ ds_status_t ds_tsp(const double *dist, size_t n, ds_tsp_method_t method,
 ds_status_t ds_tsp_euclidean(const double *xy, size_t n,
                              ds_tsp_method_t method, size_t *tour,
                              double *out_length, ds_context_t *context) {
+  ds_status_t alloc_status;
   double *d;
   size_t i;
   size_t j;
@@ -425,10 +428,10 @@ ds_status_t ds_tsp_euclidean(const double *xy, size_t n,
   if (n > 0 && n > ((size_t)-1) / n / sizeof(double)) {
     return DS_ERR_OVERFLOW;
   }
-  d = (double *)ds_context_alloc(context,
-                                 (n > 0 ? n * n : 1) * sizeof(double));
-  if (d == NULL) {
-    return DS_ERR_ALLOC;
+  d = (double *)ds_request_array(
+      &alloc_status, context, (n > 0 ? n * n : 1) * sizeof(double), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (i = 0; i < n; i++) {
     for (j = 0; j < n; j++) {

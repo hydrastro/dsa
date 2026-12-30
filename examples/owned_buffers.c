@@ -52,21 +52,21 @@ int main(void) {
       ds_str_create_context(&b, &right) != DS_OK) {
     goto done;
   }
-  if (ds_str_assign_ex(left, "alpha", 5) != DS_OK ||
-      ds_str_assign_ex(right, "beta", 4) != DS_OK ||
-      ds_str_swap_ex(left, right) != DS_OK) {
+  if (ds_str_assign(left, "alpha", 5) != DS_OK ||
+      ds_str_assign(right, "beta", 4) != DS_OK ||
+      ds_str_swap(left, right) != DS_OK) {
     goto done;
   }
-  printf("Swapped text: %s / %s\n", FUNC_str_cstr(left), FUNC_str_cstr(right));
+  printf("Swapped text: %s / %s\n", ds_str_cstr(left), ds_str_cstr(right));
   if (ds_str_clone_with(right, true, NULL, &copy) != DS_OK ||
       ds_str_replace_all_builder(copy, "a", 1, "A", 1) != 0) {
     goto done;
   }
-  printf("Cloned replacement: %s\n", FUNC_str_cstr(copy));
+  printf("Cloned replacement: %s\n", ds_str_cstr(copy));
   detached = ds_str_detach(copy, NULL, NULL);
   ds_str_free_external(copy, detached);
   if (ds_bloom_filter_create_context(100, 0.01, &a, &filter) != DS_OK ||
-      ds_bloom_filter_add_ex(filter, "alpha", 5) != DS_OK ||
+      ds_bloom_filter_add(filter, "alpha", 5) != DS_OK ||
       ds_bloom_filter_clone_with(filter, &b, &filter_copy) != DS_OK ||
       ds_bloom_filter_contains_ex(filter_copy, "alpha", 5, &maybe) != DS_OK) {
     goto done;
@@ -77,14 +77,14 @@ int main(void) {
   }
   if (ds_segment_tree_create_context(readings, 128, DS_SEGMENT_TREE_SUM, &a,
                                      &ranges) != DS_OK ||
-      ds_segment_tree_update_add_ex(ranges, 17, 110, 3) != DS_OK ||
-      ds_segment_tree_query_ex(ranges, 23, 79, &total) != DS_OK) {
+      ds_segment_tree_update_add(ranges, 17, 110, 3) != DS_OK ||
+      ds_segment_tree_query(ranges, 23, 79, &total) != DS_OK) {
     goto done;
   }
   printf("Readings over [23,79]: %ld\n", total);
-  status = ds_segment_tree_update_add_ex(ranges, 19, 104, LONG_MAX);
+  status = ds_segment_tree_update_add(ranges, 19, 104, LONG_MAX);
   printf("Unrepresentable adjustment: %s\n", ds_status_name(status));
-  if (ds_segment_tree_query_ex(ranges, 23, 79, &total) != DS_OK) {
+  if (ds_segment_tree_query(ranges, 23, 79, &total) != DS_OK) {
     goto done;
   }
   printf("Readings after rejected adjustment: %ld\n", total);
@@ -92,8 +92,8 @@ int main(void) {
   cancelling[1] = 0;
   if (ds_segment_tree_create_context(cancelling, 2, DS_SEGMENT_TREE_SUM, &b,
                                      &cancellation) != DS_OK ||
-      ds_segment_tree_update_add_ex(cancellation, 0, 1, LONG_MAX) != DS_OK ||
-      ds_segment_tree_query_ex(cancellation, 0, 1, &total) != DS_OK) {
+      ds_segment_tree_update_add(cancellation, 0, 1, LONG_MAX) != DS_OK ||
+      ds_segment_tree_query(cancellation, 0, 1, &total) != DS_OK) {
     goto done;
   }
   printf("Scaled adjustment with cancellation: %ld\n", total);

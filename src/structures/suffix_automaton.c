@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/structures/suffix_automaton.h>
 #include <string.h>
@@ -19,39 +20,44 @@ static size_t sam_key_hash(size_t state, unsigned char c, size_t mask) {
 static ds_status_t sam_new_state(ds_suffix_automaton_t *sa, size_t len,
                                  size_t firstpos, unsigned char cloned,
                                  size_t *out) {
+  ds_status_t alloc_status;
   size_t cap;
   if (sa->states == sa->state_capacity) {
     size_t *g;
     unsigned char *u;
     cap = sa->state_capacity < 16 ? 16 : sa->state_capacity * 2;
-    g = (size_t *)ds_context_resize_array(
-        sa->context, sa->len, sa->state_capacity, cap, sizeof(size_t));
-    if (g == NULL) {
-      return DS_ERR_ALLOC;
+    g = (size_t *)ds_request_resize(
+        &alloc_status, sa->context, sa->len, sa->state_capacity, cap,
+        sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     sa->len = g;
-    g = (size_t *)ds_context_resize_array(
-        sa->context, sa->link, sa->state_capacity, cap, sizeof(size_t));
-    if (g == NULL) {
-      return DS_ERR_ALLOC;
+    g = (size_t *)ds_request_resize(
+        &alloc_status, sa->context, sa->link, sa->state_capacity, cap,
+        sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     sa->link = g;
-    g = (size_t *)ds_context_resize_array(
-        sa->context, sa->firstpos, sa->state_capacity, cap, sizeof(size_t));
-    if (g == NULL) {
-      return DS_ERR_ALLOC;
+    g = (size_t *)ds_request_resize(
+        &alloc_status, sa->context, sa->firstpos, sa->state_capacity, cap,
+        sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     sa->firstpos = g;
-    g = (size_t *)ds_context_resize_array(
-        sa->context, sa->edge_head, sa->state_capacity, cap, sizeof(size_t));
-    if (g == NULL) {
-      return DS_ERR_ALLOC;
+    g = (size_t *)ds_request_resize(
+        &alloc_status, sa->context, sa->edge_head, sa->state_capacity, cap,
+        sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     sa->edge_head = g;
-    u = (unsigned char *)ds_context_resize_array(
-        sa->context, sa->cloned, sa->state_capacity, cap, 1);
-    if (u == NULL) {
-      return DS_ERR_ALLOC;
+    u = (unsigned char *)ds_request_resize(
+        &alloc_status, sa->context, sa->cloned, sa->state_capacity, cap, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     sa->cloned = u;
     sa->state_capacity = cap;
@@ -126,6 +132,7 @@ static size_t sam_find(const ds_suffix_automaton_t *sa, size_t state,
 
 static ds_status_t sam_add_edge(ds_suffix_automaton_t *sa, size_t from,
                                 unsigned char c, size_t to) {
+  ds_status_t alloc_status;
   size_t cap;
   size_t slot;
   ds_status_t st;
@@ -144,16 +151,17 @@ static ds_status_t sam_add_edge(ds_suffix_automaton_t *sa, size_t from,
     }
     ds_context_free(sa->context, sa->edge_to);
     sa->edge_to = g;
-    g = (size_t *)ds_context_resize_array(
-        sa->context, sa->edge_next, sa->edge_capacity, cap, sizeof(size_t));
-    if (g == NULL) {
-      return DS_ERR_ALLOC;
+    g = (size_t *)ds_request_resize(
+        &alloc_status, sa->context, sa->edge_next, sa->edge_capacity, cap,
+        sizeof(size_t));
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     sa->edge_next = g;
-    u = (unsigned char *)ds_context_resize_array(
-        sa->context, sa->edge_symbol, sa->edge_capacity, cap, 1);
-    if (u == NULL) {
-      return DS_ERR_ALLOC;
+    u = (unsigned char *)ds_request_resize(
+        &alloc_status, sa->context, sa->edge_symbol, sa->edge_capacity, cap, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     sa->edge_symbol = u;
     sa->edge_capacity = cap;

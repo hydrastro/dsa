@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include "format.h"
 #include <dsa/core/context.h>
@@ -129,6 +130,7 @@ ds_status_t ds_error_snapshot_create(const ds_error_t *error,
                                      ds_error_snapshot_t *cause,
                                      ds_context_t *context,
                                      ds_error_snapshot_t **out) {
+  ds_status_t alloc_status;
   ds_error_snapshot_t *s;
   ds_diagnostic_t d;
   ds_error_t saved;
@@ -148,9 +150,10 @@ ds_status_t ds_error_snapshot_create(const ds_error_t *error,
   if (cause != NULL && cause->refs == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
-  s = (ds_error_snapshot_t *)ds_context_alloc(context, sizeof(*s));
-  if (s == NULL) {
-    return DS_ERR_ALLOC;
+  s = (ds_error_snapshot_t *)ds_request_array(
+      &alloc_status, context, sizeof(*s), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   DS_RESET_OBJECT(ds_diagnostic_t, d);
   d.id = error->id;

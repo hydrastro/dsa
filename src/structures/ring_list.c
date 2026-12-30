@@ -29,12 +29,17 @@ ds_status_t ds_ring_list_create_context(ds_context_t *context,
   if (out == NULL) {
     return DS_ERR_NULL;
   }
+  *out = NULL;
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = ring_list_create_internal(context != NULL ? context
                                                    : ds_default_context());
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
 }
 
-void ds_ring_list_push_front(ds_ring_list_t *list, ds_ring_list_node_t *node) {
+static void ring_list_push_front_unchecked(ds_ring_list_t *list,
+                                           ds_ring_list_node_t *node) {
   if (node == list->nil) {
     return;
   }
@@ -48,7 +53,8 @@ void ds_ring_list_push_front(ds_ring_list_t *list, ds_ring_list_node_t *node) {
   list->size += 1;
 }
 
-void ds_ring_list_push_back(ds_ring_list_t *list, ds_ring_list_node_t *node) {
+static void ring_list_push_back_unchecked(ds_ring_list_t *list,
+                                          ds_ring_list_node_t *node) {
   if (node == list->nil) {
     return;
   }
@@ -225,29 +231,13 @@ static bool ring_list_clone_nodes(
     if (node == NULL) {
       return false;
     }
-    ds_ring_list_push_back(copy, node);
+    ring_list_push_back_unchecked(copy, node);
     current = current->next;
   }
   return true;
 }
 
-ds_ring_list_t *
-ds_ring_list_clone(ds_ring_list_t *list,
-                   ds_ring_list_node_t *(*clone_node)(ds_ring_list_node_t *)) {
-  ds_ring_list_t *copy;
-  if (list == NULL || clone_node == NULL) {
-    return NULL;
-  }
-  copy = ring_list_create_internal(list->context);
-  if (copy != NULL && !ring_list_clone_nodes(list, copy, clone_node)) {
-    /* the clones made so far are not released */
-    ds_ring_list_destroy(copy, NULL);
-    copy = NULL;
-  }
-  return copy;
-}
-
-ds_status_t ds_ring_list_clone_ex(
+ds_status_t ds_ring_list_clone(
     const ds_ring_list_t *list,
     ds_ring_list_node_t *(*clone_node)(ds_ring_list_node_t *),
     void (*destroy_clone)(ds_ring_list_node_t *), ds_ring_list_t **out) {
@@ -341,15 +331,15 @@ ds_status_t ds_ring_list_clone_with(const ds_ring_list_t *container,
       ds_ring_list_destroy_with(copy, destroy, user);
       return st < 0 ? st : DS_ERR_CALLBACK;
     }
-    ds_ring_list_push_back(copy, new_node);
+    ring_list_push_back_unchecked(copy, new_node);
     node = node->next;
   }
   *out = copy;
   return DS_OK;
 }
 
-ds_status_t ds_ring_list_push_front_ex(ds_ring_list_t *container,
-                                       ds_ring_list_node_t *node) {
+ds_status_t ds_ring_list_push_front(ds_ring_list_t *container,
+                                    ds_ring_list_node_t *node) {
   if (container == NULL || node == NULL) {
     return DS_ERR_NULL;
   }
@@ -359,12 +349,12 @@ ds_status_t ds_ring_list_push_front_ex(ds_ring_list_t *container,
   if (container->size == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
-  ds_ring_list_push_front(container, node);
+  ring_list_push_front_unchecked(container, node);
   return DS_OK;
 }
 
-ds_status_t ds_ring_list_push_back_ex(ds_ring_list_t *container,
-                                      ds_ring_list_node_t *node) {
+ds_status_t ds_ring_list_push_back(ds_ring_list_t *container,
+                                   ds_ring_list_node_t *node) {
   if (container == NULL || node == NULL) {
     return DS_ERR_NULL;
   }
@@ -374,7 +364,7 @@ ds_status_t ds_ring_list_push_back_ex(ds_ring_list_t *container,
   if (container->size == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
-  ds_ring_list_push_back(container, node);
+  ring_list_push_back_unchecked(container, node);
   return DS_OK;
 }
 

@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/i18n_catalog.h>
 #include <string.h>
@@ -336,6 +337,7 @@ ds_status_t ds_i18n_catalog_load_memory(ds_i18n_t *t,
                                         const void *data, size_t size,
                                         const ds_i18n_catalog_limits_t *limits,
                                         size_t *out_count) {
+  ds_status_t alloc_status;
   ds_i18n_catalog_limits_t defaults;
   ic_parser_t p;
   char *buffer;
@@ -366,9 +368,9 @@ ds_status_t ds_i18n_catalog_load_memory(ds_i18n_t *t,
   if (size != 0 && memchr(data, 0, size) != NULL) {
     return DS_ERR_INVALID;
   }
-  buffer = (char *)ds_context_alloc_array_extra(t->context, size, 1, 1);
-  if (buffer == NULL) {
-    return DS_ERR_ALLOC;
+  buffer = (char *)ds_request_extra(&alloc_status, t->context, size, 1, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   if (size != 0) {
     memcpy(buffer, data, size);

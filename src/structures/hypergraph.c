@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/hypergraph.h>
@@ -164,6 +165,7 @@ void ds_hypergraph_destroy(ds_hypergraph_t *g) {
   DS_RESET_OBJECT(ds_hypergraph_t, *g);
 }
 ds_status_t ds_hypergraph_resize_vertices(ds_hypergraph_t *g, size_t count) {
+  ds_status_t alloc_status;
   size_t i, bytes;
   ds_vec_t *array;
   if (g == NULL) {
@@ -187,9 +189,9 @@ ds_status_t ds_hypergraph_resize_vertices(ds_hypergraph_t *g, size_t count) {
   if (!ds_size_mul(count, sizeof(ds_vec_t), &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  array = (ds_vec_t *)ds_context_alloc(g->context, bytes);
-  if (array == NULL) {
-    return DS_ERR_ALLOC;
+  array = (ds_vec_t *)ds_request_array(&alloc_status, g->context, bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   if (g->vertex_count > 0) {
     memcpy(array, g->incident, g->vertex_count * sizeof(*array));
@@ -219,6 +221,7 @@ size_t ds_hypergraph_edge_count(const ds_hypergraph_t *g) {
 ds_status_t ds_hypergraph_insert(ds_hypergraph_t *g, const size_t *vertices,
                                  size_t count, const void *value,
                                  ds_hyperedge_handle_t *out) {
+  ds_status_t alloc_status;
   hg_edge_t *edge;
   ds_status_t st;
   ds_hyperedge_handle_t id;
@@ -228,10 +231,10 @@ ds_status_t ds_hypergraph_insert(ds_hypergraph_t *g, const size_t *vertices,
   if (g->next_id == 0 || g->edge_ids.size == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
-  edge = (hg_edge_t *)ds_context_alloc(g->context,
-                                       g->value_offset + g->value_size);
-  if (edge == NULL) {
-    return DS_ERR_ALLOC;
+  edge = (hg_edge_t *)ds_request_array(
+      &alloc_status, g->context, g->value_offset + g->value_size, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   if (g->value_size > 0) {
     void *dst = (unsigned char *)edge + g->value_offset;

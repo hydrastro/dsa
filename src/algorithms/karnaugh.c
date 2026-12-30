@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/algorithms/karnaugh.h>
 #include <limits.h>
@@ -237,6 +238,7 @@ static void km_search(km_search_t *s, const unsigned long *covered,
 ds_status_t ds_kmap_minimize(const ds_kmap_t *m, bool target,
                              const ds_kmap_policy_t *policy,
                              ds_kmap_cover_t *out, ds_context_t *context) {
+  ds_status_t alloc_status;
   ds_kmap_policy_t defaults;
   ds_kmap_cover_t result;
   const ds_kmap_policy_t *p = policy;
@@ -262,11 +264,11 @@ ds_status_t ds_kmap_minimize(const ds_kmap_t *m, bool target,
   if (s == NULL) {
     return DS_ERR_ALLOC;
   }
-  s->candidates = (km_candidate_t *)ds_context_alloc_array(
-      context, capacity, sizeof(km_candidate_t));
-  if (s->candidates == NULL) {
+  s->candidates = (km_candidate_t *)ds_request_array(
+      &alloc_status, context, capacity, sizeof(km_candidate_t));
+  if (alloc_status != DS_OK) {
     ds_context_free(context, s);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
   s->cells = km_cells(m);
   s->budget = p->node_budget;

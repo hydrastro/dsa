@@ -101,6 +101,9 @@ ds_status_t ds_skip_list_create_context(size_t max_level, unsigned long seed,
   if (max_level > DS_SKIP_LIST_MAX_LEVEL) {
     return DS_ERR_RANGE;
   }
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = skip_list_create_internal(
       NULL, max_level, seed, context != NULL ? context : ds_default_context(),
       compare, user);
@@ -112,8 +115,8 @@ void ds_skip_list_node_init(ds_skip_list_node_t *node) {
   node->level = 0;
 }
 
-ds_status_t ds_skip_list_insert_ex(ds_skip_list_t *list,
-                                   ds_skip_list_node_t *node) {
+ds_status_t ds_skip_list_insert(ds_skip_list_t *list,
+                                ds_skip_list_node_t *node) {
   ds_skip_list_node_t *update[DS_SKIP_LIST_MAX_LEVEL];
   ds_skip_list_node_t **forward;
   ds_skip_list_node_t *current;
@@ -161,10 +164,6 @@ ds_status_t ds_skip_list_insert_ex(ds_skip_list_t *list,
   }
   list->size += 1;
   return DS_OK;
-}
-
-void ds_skip_list_insert(ds_skip_list_t *list, ds_skip_list_node_t *node) {
-  (void)ds_skip_list_insert_ex(list, node);
 }
 
 ds_skip_list_node_t *ds_skip_list_search(ds_skip_list_t *list,
@@ -323,7 +322,7 @@ static ds_status_t skip_list_clone_nodes(
     if (node == NULL) {
       return DS_ERR_CALLBACK;
     }
-    st = ds_skip_list_insert_ex(copy, node);
+    st = ds_skip_list_insert(copy, node);
     if (st != DS_OK) {
       if (destroy_clone != NULL) {
         destroy_clone(node);
@@ -334,25 +333,7 @@ static ds_status_t skip_list_clone_nodes(
   return DS_OK;
 }
 
-ds_skip_list_t *
-ds_skip_list_clone(ds_skip_list_t *list,
-                   ds_skip_list_node_t *(*clone_node)(ds_skip_list_node_t *)) {
-  ds_skip_list_t *new_list;
-  if (list == NULL || clone_node == NULL) {
-    return NULL;
-  }
-  new_list = skip_list_create_internal(list->compare, list->max_level,
-                                       list->seed, list->context,
-                                       list->compare_with, list->compare_user);
-  if (new_list != NULL &&
-      skip_list_clone_nodes(list, new_list, clone_node, NULL) != DS_OK) {
-    ds_skip_list_destroy(new_list, NULL); /* the clones are not released */
-    new_list = NULL;
-  }
-  return new_list;
-}
-
-ds_status_t ds_skip_list_clone_ex(
+ds_status_t ds_skip_list_clone(
     const ds_skip_list_t *list,
     ds_skip_list_node_t *(*clone_node)(ds_skip_list_node_t *),
     void (*destroy_clone)(ds_skip_list_node_t *), ds_skip_list_t **out) {
@@ -447,7 +428,7 @@ static ds_status_t skip_list_clone_visit(ds_skip_list_node_t *source,
   if (st != DS_OK || node == NULL) {
     return st < 0 ? st : DS_ERR_CALLBACK;
   }
-  st = ds_skip_list_insert_ex(policy->copy, node);
+  st = ds_skip_list_insert(policy->copy, node);
   if (st != DS_OK) {
     policy->destroy(node, policy->user);
     return st < 0 ? st : DS_ERR_CALLBACK;

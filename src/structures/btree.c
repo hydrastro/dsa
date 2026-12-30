@@ -133,6 +133,9 @@ ds_status_t ds_btree_create_context(int degree, ds_context_t *context,
       (size_t)degree > ((size_t)-1 / sizeof(void *) - 1) / 2) {
     return DS_ERR_RANGE;
   }
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   tree = btree_shell(degree, context);
   if (tree == NULL) {
     return DS_ERR_ALLOC;
@@ -147,9 +150,8 @@ ds_status_t ds_btree_create_context(int degree, ds_context_t *context,
   return DS_OK;
 }
 
-ds_status_t ds_btree_split_child_ex(ds_btree_t *tree,
-                                    ds_btree_internal_node_t *parent,
-                                    int index) {
+ds_status_t ds_btree_split_child(ds_btree_t *tree,
+                                 ds_btree_internal_node_t *parent, int index) {
   ds_btree_internal_node_t *sibling;
   if (tree == NULL || parent == NULL) {
     return DS_ERR_NULL;
@@ -166,11 +168,6 @@ ds_status_t ds_btree_split_child_ex(ds_btree_t *tree,
   }
   bt_split(tree, parent, index, sibling);
   return DS_OK;
-}
-
-void ds_btree_split_child(ds_btree_t *tree, ds_btree_internal_node_t *parent,
-                          int index) {
-  (void)ds_btree_split_child_ex(tree, parent, index);
 }
 
 /* Count exactly the splits on the hypothetical top-down descent, including
@@ -294,9 +291,9 @@ ds_status_t ds_btree_insert_with(ds_btree_t *tree, ds_btree_node_t *node,
                       : bt_insert(tree, tree->root, node, compare, user, true);
 }
 
-ds_status_t ds_btree_insert_ex(ds_btree_t *tree, ds_btree_node_t *data,
-                               int (*compare)(ds_btree_node_t *,
-                                              ds_btree_node_t *)) {
+ds_status_t ds_btree_insert(
+    ds_btree_t *tree, ds_btree_node_t *data,
+    int (*compare)(ds_btree_node_t *, ds_btree_node_t *)) {
   bt_direct_compare_t c;
   if (compare == NULL) {
     return DS_ERR_NULL;
@@ -305,21 +302,15 @@ ds_status_t ds_btree_insert_ex(ds_btree_t *tree, ds_btree_node_t *data,
   return ds_btree_insert_with(tree, data, bt_compare_direct, &c);
 }
 
-void ds_btree_insert_non_full(ds_btree_t *tree, ds_btree_internal_node_t *node,
-                              ds_btree_node_t *data,
-                              int (*compare)(ds_btree_node_t *,
-                                             ds_btree_node_t *)) {
+ds_status_t ds_btree_insert_non_full(
+    ds_btree_t *tree, ds_btree_internal_node_t *node, ds_btree_node_t *data,
+    int (*compare)(ds_btree_node_t *, ds_btree_node_t *)) {
   bt_direct_compare_t c;
   if (compare == NULL) {
-    return;
+    return DS_ERR_NULL;
   }
   c.compare = compare;
-  (void)bt_insert(tree, node, data, bt_compare_direct, &c, false);
-}
-
-void ds_btree_insert(ds_btree_t *tree, ds_btree_node_t *data,
-                     int (*compare)(ds_btree_node_t *, ds_btree_node_t *)) {
-  (void)ds_btree_insert_ex(tree, data, compare);
+  return bt_insert(tree, node, data, bt_compare_direct, &c, false);
 }
 
 ds_status_t ds_btree_find_with(ds_btree_t *tree, ds_btree_node_t *key,
@@ -806,40 +797,10 @@ btree_clone_subtree(const ds_btree_t *tree, ds_btree_t *new_tree,
   return DS_OK;
 }
 
-ds_btree_internal_node_t *
-ds_btree_clone_recursive(ds_btree_t *tree, ds_btree_t *new_tree,
-                         ds_btree_internal_node_t *node,
-                         ds_btree_node_t *(*clone_node)(ds_btree_node_t *)) {
-  ds_btree_internal_node_t *copy;
-  (void)btree_clone_subtree(tree, new_tree, node, clone_node, NULL, NULL,
-                            &copy);
-  return copy;
-}
-
-ds_btree_t *ds_btree_clone(ds_btree_t *tree,
-                           ds_btree_node_t *(*clone_node)(ds_btree_node_t *)) {
-  ds_btree_t *new_tree;
-  if (tree == NULL || clone_node == NULL) {
-    return NULL;
-  }
-  new_tree = btree_shell(tree->degree, tree->context);
-  if (new_tree == NULL) {
-    return NULL;
-  }
-  if (btree_clone_subtree(tree, new_tree, tree->root, clone_node, NULL, NULL,
-                          &new_tree->root) != DS_OK) {
-    ds_btree_destroy_tree(new_tree, NULL); /* the clones are not released */
-    return NULL;
-  }
-  new_tree->size = tree->size;
-
-  return new_tree;
-}
-
-ds_status_t
-ds_btree_clone_ex(const ds_btree_t *tree,
-                  ds_btree_node_t *(*clone_node)(ds_btree_node_t *),
-                  void (*destroy_clone)(ds_btree_node_t *), ds_btree_t **out) {
+ds_status_t ds_btree_clone(const ds_btree_t *tree,
+                           ds_btree_node_t *(*clone_node)(ds_btree_node_t *),
+                           void (*destroy_clone)(ds_btree_node_t *),
+                           ds_btree_t **out) {
   ds_btree_t *new_tree;
   ds_status_t st;
   if (out == NULL) {

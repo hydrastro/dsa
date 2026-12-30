@@ -61,7 +61,7 @@ static int show_splay_tree(void) {
   for (i = 0; i < 5; ++i) {
     records[i].key = (int)i + 1;
 
-    if (ds_splay_tree_insert_ex(original, &records[i].node) != DS_OK) {
+    if (ds_splay_tree_insert(original, &records[i].node) != DS_OK) {
       goto done;
     }
   }
@@ -131,7 +131,7 @@ static int show_skip_list(void) {
   for (i = 0; i < 5; ++i) {
     records[i].key = (int)i + 1;
     ds_skip_list_node_init(&records[i].node);
-    if (ds_skip_list_insert_ex(original, &records[i].node) != DS_OK) {
+    if (ds_skip_list_insert(original, &records[i].node) != DS_OK) {
       goto done;
     }
   }
@@ -201,7 +201,7 @@ static int show_bplus_tree(void) {
   for (i = 0; i < 5; ++i) {
     records[i].key = (int)i + 1;
 
-    if (ds_bplus_tree_insert_ex(original, &records[i].node) != DS_OK) {
+    if (ds_bplus_tree_insert(original, &records[i].node) != DS_OK) {
       goto done;
     }
   }
@@ -268,7 +268,7 @@ static int show_ost(void) {
   for (i = 0; i < 5; ++i) {
     records[i].key = (int)i + 1;
 
-    if (ds_ost_insert_ex(original, &records[i].node) != DS_OK) {
+    if (ds_ost_insert(original, &records[i].node) != DS_OK) {
       goto done;
     }
   }
@@ -340,7 +340,7 @@ static int show_pairing_heap(void) {
   for (i = 0; i < 5; ++i) {
     records[i].key = (int)i + 1;
 
-    if (ds_pairing_heap_insert_ex(original, &records[i].node) != DS_OK) {
+    if (ds_pairing_heap_insert(original, &records[i].node) != DS_OK) {
       goto done;
     }
   }

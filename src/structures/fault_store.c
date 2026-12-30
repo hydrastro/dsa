@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/fault_store.h>
@@ -55,6 +56,7 @@ static void fs_clear(fs_store_t *f) {
 
 /* room for one more operation (and its page, for a write) */
 static ds_status_t fs_reserve(fs_store_t *f, bool write) {
+  ds_status_t alloc_status;
   size_t bytes;
   if (f->nops == f->cap) {
     size_t cap = f->cap < 16 ? 16 : f->cap;
@@ -68,10 +70,10 @@ static ds_status_t fs_reserve(fs_store_t *f, bool write) {
     if (!ds_size_mul(cap, sizeof(fs_op_t), &bytes)) {
       return DS_ERR_OVERFLOW;
     }
-    ops = (fs_op_t *)ds_context_resize(
-        f->context, f->ops, f->nops * sizeof(*ops), bytes);
-    if (ops == NULL) {
-      return DS_ERR_ALLOC;
+    ops = (fs_op_t *)ds_request_resize(
+        &alloc_status, f->context, f->ops, f->nops * sizeof(*ops), bytes, 1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     f->ops = ops;
     f->cap = cap;
@@ -88,10 +90,11 @@ static ds_status_t fs_reserve(fs_store_t *f, bool write) {
     if (!ds_size_mul(cap, f->page_size, &bytes)) {
       return DS_ERR_OVERFLOW;
     }
-    data = (unsigned char *)ds_context_resize(
-        f->context, f->data, f->nwrites * f->page_size, bytes);
-    if (data == NULL) {
-      return DS_ERR_ALLOC;
+    data = (unsigned char *)ds_request_resize(
+        &alloc_status, f->context, f->data, f->nwrites * f->page_size, bytes,
+        1);
+    if (alloc_status != DS_OK) {
+      return alloc_status;
     }
     f->data = data;
     f->data_cap = cap;
@@ -238,6 +241,7 @@ static fs_store_t *fs_of(const ds_page_store_t *store) {
 ds_status_t ds_page_store_fault(ds_page_store_t *store, ds_page_store_t *base,
                                 ds_fault_fn fault, void *user,
                                 ds_context_t *context) {
+  ds_status_t alloc_status;
   fs_store_t *f;
   unsigned traits;
   if (store == NULL || base == NULL || base->ops == NULL) {
@@ -250,10 +254,11 @@ ds_status_t ds_page_store_fault(ds_page_store_t *store, ds_page_store_t *base,
   if (f == NULL) {
     return DS_ERR_ALLOC;
   }
-  f->scratch = (unsigned char *)ds_context_alloc(context, base->page_size);
-  if (f->scratch == NULL) {
+  f->scratch = (unsigned char *)ds_request_array(
+      &alloc_status, context, base->page_size, 1);
+  if (alloc_status != DS_OK) {
     ds_context_free(context, f);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
   f->base = base;
   f->page_size = base->page_size;

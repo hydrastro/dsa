@@ -17,8 +17,12 @@ int main(void) {
   size_t position;
 
   ds_context_init(&context);
-  ds_arena_init(&arena, storage, sizeof storage);
-  ds_context_use_arena(&context, &arena);
+  if (ds_arena_init(&arena, storage, sizeof storage) != DS_OK) {
+    return EXIT_FAILURE;
+  }
+  if (ds_context_use_arena(&context, &arena) != DS_OK) {
+    return EXIT_FAILURE;
+  }
 
   /* ID 65535 is reserved. The arena also holds construction scratch space. */
   status = ds_wavelet_tree_create_context(devices, count, 65535, &context, &tree);
@@ -37,6 +41,6 @@ int main(void) {
     fprintf(stderr, "Device lookup failed (%s)\n", ds_status_name(status));
   }
   ds_wavelet_tree_destroy(tree);
-  ds_arena_destroy(&arena, NULL);
+  ds_arena_destroy(&arena);
   return status == DS_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

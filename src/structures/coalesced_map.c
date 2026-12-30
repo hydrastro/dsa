@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/layout.h"
 #include "core/map_stage.h"
 #include <dsa/core/platform.h>
@@ -187,15 +188,16 @@ static size_t cm_find(const ds_coalesced_map_t *map, const void *key,
 }
 
 static ds_status_t cm_alloc(ds_coalesced_map_t *map, size_t capacity) {
+  ds_status_t alloc_status;
   cm_layout_t layout;
   size_t bytes = cm_layout(&map->config, capacity, false, &layout);
   void *block;
   if (bytes == 0) {
     return DS_ERR_OVERFLOW;
   }
-  block = ds_context_alloc(map->config.context, bytes);
-  if (block == NULL) {
-    return DS_ERR_ALLOC;
+  block = ds_request_array(&alloc_status, map->config.context, bytes, 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   cm_carve(map, block, capacity, &layout);
   return DS_OK;

@@ -12,27 +12,27 @@
 extern "C" {
 #endif
 
-typedef struct bplus_tree_node {
-  struct bplus_tree_internal_node *internal;
+typedef struct ds_bplus_tree_node {
+  struct ds_bplus_tree_internal_node *internal;
 } ds_bplus_tree_node_t;
 
-typedef struct bplus_tree_internal_node {
+typedef struct ds_bplus_tree_internal_node {
   int num_keys;
   bool is_leaf;
   /* routing keys (separators); for leaves these are the stored records */
   ds_bplus_tree_node_t **keys;
   /* children pointers (internal nodes only) */
-  struct bplus_tree_internal_node **children;
-  struct bplus_tree_internal_node *parent;
+  struct ds_bplus_tree_internal_node **children;
+  struct ds_bplus_tree_internal_node *parent;
   /* leaf chain links (leaves only) */
-  struct bplus_tree_internal_node *next;
-  struct bplus_tree_internal_node *prev;
+  struct ds_bplus_tree_internal_node *next;
+  struct ds_bplus_tree_internal_node *prev;
 } ds_bplus_tree_internal_node_t;
 
 typedef int (*ds_bplus_tree_compare_fn)(ds_bplus_tree_node_t *,
                                         ds_bplus_tree_node_t *, void *);
 
-typedef struct bplus_tree {
+typedef struct ds_bplus_tree {
   int order;
   /* the B* split policy: an overflowing node first hands a key to an
    * adjacent sibling with room, and two full siblings split into three
@@ -56,17 +56,13 @@ ds_bplus_tree_t *ds_bplus_tree_create(int order, bool bstar,
                                       int (*compare)(ds_bplus_tree_node_t *,
                                                      ds_bplus_tree_node_t *),
                                       ds_context_t *context);
-bool ds_bplus_tree_insert(ds_bplus_tree_t *tree, ds_bplus_tree_node_t *data);
 /* DS_OK/new or DS_EXISTS/unchanged duplicate. All split nodes and B* scratch
  * are reserved before modifying the tree, so allocation failure leaves
- * records, separators and leaf links unchanged. Direct insert returns false
- * on duplicates and failures. Intrusive records remain caller-owned. */
-ds_status_t ds_bplus_tree_insert_ex(ds_bplus_tree_t *tree,
-                                    ds_bplus_tree_node_t *data);
+ * records, separators and leaf links unchanged. Intrusive records remain caller-owned. */
+ds_status_t ds_bplus_tree_insert(ds_bplus_tree_t *tree,
+                                 ds_bplus_tree_node_t *data);
 ds_bplus_tree_node_t *ds_bplus_tree_search(ds_bplus_tree_t *tree,
                                            ds_bplus_tree_node_t *key);
-bool ds_bplus_tree_remove(ds_bplus_tree_t *tree, ds_bplus_tree_node_t *key,
-                          ds_bplus_tree_node_t **out_data);
 ds_bplus_tree_node_t *ds_bplus_tree_minimum(ds_bplus_tree_t *tree);
 ds_bplus_tree_node_t *ds_bplus_tree_maximum(ds_bplus_tree_t *tree);
 bool ds_bplus_tree_is_empty(ds_bplus_tree_t *tree);
@@ -78,26 +74,19 @@ void ds_bplus_tree_range_walk(ds_bplus_tree_t *tree, ds_bplus_tree_node_t *low,
                               void (*callback)(ds_bplus_tree_node_t *));
 void ds_bplus_tree_destroy(ds_bplus_tree_t *tree,
                            void (*destroy)(ds_bplus_tree_node_t *));
-/* Direct clone: NULL when the copy cannot be allocated, or when clone_node
- * returns NULL; the clones it made before are then not released (clone_ex
- * releases them). */
-ds_bplus_tree_t *ds_bplus_tree_clone(
-    ds_bplus_tree_t *tree,
-    ds_bplus_tree_node_t *(*clone_node)(ds_bplus_tree_node_t *));
 /* Strong failure guarantee: NULL from clone_node rolls back the clones
  * made so far through destroy_clone and returns DS_ERR_CALLBACK;
  * DS_ERR_ALLOC when the copy itself cannot be allocated. All callbacks
  * are required. On any error *out is NULL and the source is unchanged.
  * Insertion failures also roll back every clone and return their status. */
-ds_status_t ds_bplus_tree_clone_ex(
+ds_status_t ds_bplus_tree_clone(
     const ds_bplus_tree_t *tree,
     ds_bplus_tree_node_t *(*clone_node)(ds_bplus_tree_node_t *),
     void (*destroy_clone)(ds_bplus_tree_node_t *), ds_bplus_tree_t **out);
 
 /* Context owns internal allocations and must outlive the container; NULL
  * selects the default. Comparison/user state must remain stable and alive.
- * Output is NULL on failure. Allocator-pair constructors use the supplied
- * allocation functions. */
+ * Output is NULL on failure. */
 ds_status_t ds_bplus_tree_create_context(int order, bool bstar,
                                          ds_bplus_tree_compare_fn compare,
                                          void *user, ds_context_t *context,
@@ -114,9 +103,9 @@ typedef void (*ds_bplus_tree_destroy_fn)(ds_bplus_tree_node_t *, void *);
 ds_status_t ds_bplus_tree_find_ex(ds_bplus_tree_t *container,
                                   ds_bplus_tree_node_t *key,
                                   ds_bplus_tree_node_t **out);
-ds_status_t ds_bplus_tree_remove_ex(ds_bplus_tree_t *container,
-                                    ds_bplus_tree_node_t *key,
-                                    ds_bplus_tree_node_t **out);
+ds_status_t ds_bplus_tree_remove(ds_bplus_tree_t *container,
+                                 ds_bplus_tree_node_t *key,
+                                 ds_bplus_tree_node_t **out);
 
 ds_status_t ds_bplus_tree_walk_with(const ds_bplus_tree_t *container,
                                     ds_bplus_tree_visit_fn visit, void *user);

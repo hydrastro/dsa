@@ -1,3 +1,4 @@
+#include "core/requests.h"
 #include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/structures/dynamic_msf.h>
@@ -338,53 +339,61 @@ static ds_status_t dy_grow_slots(ds_dyn_msf_t *g, size_t want) {
   return DS_OK;
 }
 
-/* room for one more edge id */
-static ds_status_t dy_grow_edges(ds_dyn_msf_t *g) {
+static ds_status_t dy_reserve_edges(ds_dyn_msf_t *g, size_t need) {
+  ds_status_t alloc_status;
   size_t cap;
   size_t nodes;
   void *p;
   size_t x;
-  if (g->free_edge != DY_NONE || g->edge_slots < g->edge_capacity) {
+  if (need <= g->edge_capacity) {
     return DS_OK;
   }
   cap = g->edge_capacity < 8 ? 16 : 2 * g->edge_capacity;
+  if (cap < need) {
+    cap = need;
+  }
+  if (cap > (size_t)-1 - g->n) {
+    return DS_ERR_OVERFLOW;
+  }
   nodes = g->n + cap;
   if (cap > (size_t)-1 / sizeof(ds_dyn_msf_edge_t) ||
       nodes > (size_t)-1 / g->slot_capacity / sizeof(size_t) ||
       nodes > (size_t)-1 / sizeof(ds_dyn_msf_node_t)) {
     return DS_ERR_OVERFLOW;
   }
-  p = ds_context_resize_array(
-      g->context, g->edge, g->edge_capacity, cap, sizeof(ds_dyn_msf_edge_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, g->context, g->edge, g->edge_capacity, cap,
+      sizeof(ds_dyn_msf_edge_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   g->edge = (ds_dyn_msf_edge_t *)p;
-  p = ds_context_resize_array(
-      g->context, g->node, (g->n + g->edge_capacity), nodes,
+  p = ds_request_resize(
+      &alloc_status, g->context, g->node, (g->n + g->edge_capacity), nodes,
       sizeof(ds_dyn_msf_node_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   g->node = (ds_dyn_msf_node_t *)p;
-  p = ds_context_resize_array(
-      g->context, g->path, (g->n + g->edge_capacity), nodes, sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  p = ds_request_resize(
+      &alloc_status, g->context, g->path, (g->n + g->edge_capacity), nodes,
+      sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   g->path = (size_t *)p;
-  p = ds_context_resize_array(
-      g->context, g->tag, (g->n + g->edge_capacity), nodes,
+  p = ds_request_resize(
+      &alloc_status, g->context, g->tag, (g->n + g->edge_capacity), nodes,
       g->slot_capacity * sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   g->tag = (size_t *)p;
-  p = ds_context_resize_array(
-      g->context, g->lazy, (g->n + g->edge_capacity), nodes,
+  p = ds_request_resize(
+      &alloc_status, g->context, g->lazy, (g->n + g->edge_capacity), nodes,
       g->slot_capacity * sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   g->lazy = (size_t *)p;
   for (x = g->n + g->edge_capacity; x < nodes; x++) {
@@ -514,6 +523,12 @@ static ds_status_t dy_build_slot(ds_dyn_msf_t *g, size_t j, const size_t *e,
   DS_RESET_OBJECT(dy_build_t, b);
   if (count == 0) {
     return DS_OK;
+  }
+  if (count > ((size_t)-1 / sizeof(dy_super_t) - 2) / 6 ||
+      count > (size_t)-1 / 5 / sizeof(dy_local_t) ||
+      g->generation == (size_t)-1 ||
+      6 * count + 2 > (size_t)-1 - g->next_super) {
+    return DS_ERR_OVERFLOW;
   }
   b.slot = j;
   b.gen = ++g->generation;
@@ -672,6 +687,7 @@ static int dy_size_cmp(const void *a, const void *b) {
  * of A_0 .. A_j, into the smallest A_j that can take them all; the
  * structures below it are emptied */
 static ds_status_t dy_update(ds_dyn_msf_t *g, const size_t *d, size_t dn) {
+  ds_status_t alloc_status;
   size_t *c;
   size_t cap = dn + 1;
   size_t n = 0;
@@ -679,11 +695,18 @@ static ds_status_t dy_update(ds_dyn_msf_t *g, const size_t *d, size_t dn) {
   size_t i;
   ds_status_t st;
   for (j = 0; j < g->slots; j++) {
+    if (g->slot[j].edges > (size_t)-1 - cap) {
+      return DS_ERR_OVERFLOW;
+    }
     cap += g->slot[j].edges;
   }
-  c = (size_t *)ds_context_alloc_array(g->context, cap, sizeof(size_t));
-  if (c == NULL) {
-    return DS_ERR_ALLOC;
+  if (cap > (size_t)-1 / sizeof(size_t)) {
+    return DS_ERR_OVERFLOW;
+  }
+  c = (size_t *)ds_request_array(
+      &alloc_status, g->context, cap, sizeof(size_t));
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   for (i = 0; i < dn; i++) {
     if (g->edge[d[i]].live && !g->edge[d[i]].tree) {
@@ -742,6 +765,9 @@ ds_status_t ds_dyn_msf_init(ds_dyn_msf_t *g, size_t n, ds_context_t *context) {
   if (n > (size_t)-1 / 64 / sizeof(ds_dyn_msf_node_t)) {
     return DS_ERR_OVERFLOW;
   }
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   g->n = n;
   g->context = context != NULL ? context : ds_default_context();
   g->free_edge = DY_NONE;
@@ -787,10 +813,9 @@ void ds_dyn_msf_destroy(ds_dyn_msf_t *g) {
   DS_RESET_OBJECT(ds_dyn_msf_t, *g);
 }
 
-ds_status_t ds_dyn_msf_insert(ds_dyn_msf_t *g, size_t u, size_t v, double w,
+static ds_status_t dy_add_record(ds_dyn_msf_t *g, size_t u, size_t v, double w,
                               size_t *out_id) {
   size_t id;
-  size_t d = DY_NONE;
   ds_status_t st;
   if (g == NULL) {
     return DS_ERR_NULL;
@@ -804,14 +829,14 @@ ds_status_t ds_dyn_msf_insert(ds_dyn_msf_t *g, size_t u, size_t v, double w,
   if (g->broken) {
     return DS_ERR_STATE;
   }
-  st = dy_grow_edges(g);
-  if (st != DS_OK) {
-    return st;
-  }
   if (g->free_edge != DY_NONE) {
     id = g->free_edge;
     g->free_edge = g->edge[id].end[0];
   } else {
+    st = dy_reserve_edges(g, g->edge_slots + 1);
+    if (st != DS_OK) {
+      return st;
+    }
     id = g->edge_slots++;
   }
   g->edge[id].end[0] = u;
@@ -819,8 +844,23 @@ ds_status_t ds_dyn_msf_insert(ds_dyn_msf_t *g, size_t u, size_t v, double w,
   g->edge[id].weight = w;
   g->edge[id].live = 1;
   g->edge[id].tree = 0;
-  dy_node_reset(g, g->n + id);
+
   g->edges++;
+  if (out_id != NULL) {
+    *out_id = id;
+  }
+  return DS_OK;
+}
+
+ds_status_t ds_dyn_msf_insert(ds_dyn_msf_t *g, size_t u, size_t v, double w,
+                              size_t *out_id) {
+  size_t id;
+  size_t d = DY_NONE;
+  ds_status_t st = dy_add_record(g, u, v, w, &id);
+  if (st != DS_OK) {
+    return st;
+  }
+  dy_node_reset(g, g->n + id);
   if (out_id != NULL) {
     *out_id = id;
   }
@@ -858,6 +898,7 @@ ds_status_t ds_dyn_msf_insert(ds_dyn_msf_t *g, size_t u, size_t v, double w,
 }
 
 ds_status_t ds_dyn_msf_delete(ds_dyn_msf_t *g, size_t id) {
+  ds_status_t alloc_status;
   ds_dyn_msf_edge_t *e;
   size_t *r;
   size_t nr = 0;
@@ -876,10 +917,10 @@ ds_status_t ds_dyn_msf_delete(ds_dyn_msf_t *g, size_t id) {
   if (id >= g->edge_slots || !g->edge[id].live) {
     return DS_NOT_FOUND;
   }
-  r = (size_t *)ds_context_alloc(g->context,
-                                 2 * (g->slots + 1) * sizeof(size_t));
-  if (r == NULL) {
-    return DS_ERR_ALLOC;
+  r = (size_t *)ds_request_array(
+      &alloc_status, g->context, 2 * (g->slots + 1) * sizeof(size_t), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   e = &g->edge[id];
   t = g->n + id;
@@ -952,6 +993,21 @@ ds_status_t ds_dyn_msf_delete(ds_dyn_msf_t *g, size_t id) {
 
 /* ---- queries ---- */
 
+ds_status_t ds_dyn_msf_connected_checked(ds_dyn_msf_t *g, size_t u, size_t v,
+                                         bool *out) {
+  if (g == NULL || out == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (g->n == 0 || g->broken) {
+    return DS_ERR_STATE;
+  }
+  if (u >= g->n || v >= g->n) {
+    return DS_ERR_RANGE;
+  }
+  *out = dy_connected(g, u, v);
+  return DS_OK;
+}
+
 bool ds_dyn_msf_connected(ds_dyn_msf_t *g, size_t u, size_t v) {
   if (g == NULL || u >= g->n || v >= g->n || g->broken) {
     return false;
@@ -1004,16 +1060,18 @@ bool ds_dyn_msf_broken(const ds_dyn_msf_t *g) {
 
 /* Kruskal over the live edges into in_forest (one byte per id) */
 static ds_status_t dy_kruskal(ds_dyn_msf_t *g, unsigned char *in_forest) {
+  ds_status_t alloc_status;
   size_t *order;
   size_t *tmp;
   size_t *parent;
   size_t k = 0;
   size_t i;
   size_t width;
-  order = (size_t *)ds_context_alloc(
-      g->context, (2 * g->edge_slots + g->n + 1) * sizeof(size_t));
-  if (order == NULL) {
-    return DS_ERR_ALLOC;
+  order = (size_t *)ds_request_array(
+      &alloc_status, g->context,
+      (2 * g->edge_slots + g->n + 1) * sizeof(size_t), 1);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
   tmp = order + g->edge_slots;
   parent = tmp + g->edge_slots;
@@ -1064,16 +1122,12 @@ static ds_status_t dy_kruskal(ds_dyn_msf_t *g, unsigned char *in_forest) {
   return DS_OK;
 }
 
-ds_status_t ds_dyn_msf_rebuild(ds_dyn_msf_t *g) {
+static ds_status_t dy_build_forest(ds_dyn_msf_t *g) {
   unsigned char *in_forest;
   size_t *rest;
   size_t nrest = 0;
   size_t i;
   ds_status_t st;
-  if (g == NULL) {
-    return DS_ERR_NULL;
-  }
-  g->broken = true;
   in_forest = (unsigned char *)ds_context_alloc_array_extra(
       g->context, g->edge_slots, 1, 1);
   rest = (size_t *)ds_context_alloc_array_extra(
@@ -1085,14 +1139,6 @@ ds_status_t ds_dyn_msf_rebuild(ds_dyn_msf_t *g) {
   }
   st = dy_kruskal(g, in_forest);
   if (st == DS_OK) {
-    for (i = 0; i < g->slot_capacity; i++) {
-      dy_slot_clear(g, i);
-    }
-    g->slots = 0;
-    for (i = 0; i < g->n + g->edge_capacity; i++) {
-      dy_node_reset(g, i);
-    }
-    g->tree_edges = 0;
     ds_xsum_init(&g->weight);
     for (i = 0; i < g->edge_slots; i++) {
       g->edge[i].tree = 0;
@@ -1112,10 +1158,112 @@ ds_status_t ds_dyn_msf_rebuild(ds_dyn_msf_t *g) {
   }
   ds_context_free(g->context, in_forest);
   ds_context_free(g->context, rest);
-  if (st == DS_OK) {
-    g->broken = false;
-  }
   return st;
+}
+
+/* Copy only logical records. The free list lives in unused edge slots.
+ * Building from the final records avoids replaying transient forests. */
+static ds_status_t dy_stage(ds_dyn_msf_t *g, const ds_dyn_msf_edit_t *edits,
+                            size_t count, size_t *ids, size_t *failed) {
+  ds_dyn_msf_t stage;
+  ds_status_t st;
+  size_t i, id;
+  size_t *pending = NULL;
+  st = ds_dyn_msf_init(&stage, g->n, g->context);
+  if (st != DS_OK) {
+    return st;
+  }
+  st = dy_reserve_edges(&stage, g->edge_slots);
+  if (st != DS_OK) {
+    goto done;
+  }
+  if (g->edge_slots != 0) {
+    memcpy(stage.edge, g->edge, g->edge_slots * sizeof(*g->edge));
+  }
+  stage.edge_slots = g->edge_slots;
+  stage.edges = g->edges;
+  stage.free_edge = g->free_edge;
+  stage.rebuilds = g->rebuilds;
+  if (ids != NULL) {
+    pending = (size_t *)ds_context_alloc_array(g->context, count, sizeof(id));
+    if (pending == NULL) {
+      st = DS_ERR_ALLOC;
+      goto done;
+    }
+  }
+  for (i = 0; i < count; ++i) {
+    const ds_dyn_msf_edit_t *edit = &edits[i];
+    if (edit->action == DS_EDGE_INSERT) {
+      st = dy_add_record(&stage, edit->u, edit->v, edit->weight, &id);
+    } else if (edit->action == DS_EDGE_DELETE) {
+      id = edit->id;
+      if (!ds_dyn_msf_live(&stage, id)) {
+        st = DS_NOT_FOUND;
+      } else {
+        stage.edge[id].live = 0;
+        stage.edge[id].end[0] = stage.free_edge;
+        stage.free_edge = id;
+        stage.edges--;
+      }
+    } else {
+      st = DS_ERR_INVALID;
+    }
+    if (st != DS_OK) {
+      if (failed != NULL) {
+        *failed = i;
+      }
+      goto done;
+    }
+    if (pending != NULL) {
+      pending[i] = id;
+    }
+  }
+  st = dy_build_forest(&stage);
+  if (st == DS_OK) {
+    ds_dyn_msf_destroy(g);
+    *g = stage;
+    if (pending != NULL) {
+      memcpy(ids, pending, count * sizeof(*ids));
+    }
+  }
+done:
+  if (st != DS_OK) {
+    ds_dyn_msf_destroy(&stage);
+  }
+  ds_context_free(g->context, pending);
+  return st;
+}
+
+ds_status_t ds_dyn_msf_apply_atomic(ds_dyn_msf_t *g,
+                                    const ds_dyn_msf_edit_t *edits,
+                                    size_t count, size_t *ids,
+                                    size_t *failed_index) {
+  if (failed_index != NULL) {
+    *failed_index = count;
+  }
+  if (g == NULL || (count != 0 && edits == NULL)) {
+    return DS_ERR_NULL;
+  }
+  if (g->n == 0 || g->broken) {
+    return DS_ERR_STATE;
+  }
+  if (count > (size_t)-1 / sizeof(*edits)) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (count == 0) {
+    return DS_OK;
+  }
+  return dy_stage(g, edits, count, ids, failed_index);
+}
+
+ds_status_t ds_dyn_msf_rebuild(ds_dyn_msf_t *g) {
+  if (g == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (g->n == 0) {
+    return DS_ERR_STATE;
+  }
+  return dy_stage(g, NULL, 0, NULL, NULL);
 }
 
 bool ds_dyn_msf_check(ds_dyn_msf_t *g) {

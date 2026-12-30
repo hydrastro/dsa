@@ -36,6 +36,10 @@ ds_status_t ds_avl_create_context(ds_context_t *context, ds_avl_t **out) {
   if (out == NULL) {
     return DS_ERR_NULL;
   }
+  *out = NULL;
+  if (ds_context_check_allocator(context) != DS_OK) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out = avl_create_internal(context != NULL ? context : ds_default_context());
   return *out != NULL ? DS_OK : DS_ERR_ALLOC;
 }
@@ -293,9 +297,12 @@ ds_status_t ds_avl_insert_with(ds_avl_t *tree, ds_avl_node_t *node,
   }
   return avl_insert_core(tree, node, compare, user);
 }
-void ds_avl_insert(ds_avl_t *tree, ds_avl_node_t *data,
-                   int (*compare)(ds_avl_node_t *, ds_avl_node_t *)) {
-  (void)ds_avl_insert_with(tree, data, avl_compare_direct, &compare);
+ds_status_t ds_avl_insert(ds_avl_t *tree, ds_avl_node_t *data,
+                          int (*compare)(ds_avl_node_t *, ds_avl_node_t *)) {
+  if (compare == NULL) {
+    return DS_ERR_NULL;
+  }
+  return ds_avl_insert_with(tree, data, avl_compare_direct, &compare);
 }
 
 ds_avl_node_t *ds_avl_min_node(ds_avl_t *tree, ds_avl_node_t *node) {
@@ -414,48 +421,10 @@ static bool avl_clone_subtree(const ds_avl_t *tree, ds_avl_t *new_tree,
   return ok;
 }
 
-ds_avl_node_t *
-ds_avl_clone_recursive(ds_avl_t *tree, ds_avl_t *new_tree, ds_avl_node_t *node,
-                       ds_avl_node_t *(*clone_node)(ds_avl_node_t *)) {
-  ds_avl_node_t *copy;
-  avl_clone_policy_t policy;
-  policy.direct = clone_node;
-  policy.checked = NULL;
-  policy.user = NULL;
-  policy.status = DS_OK;
-  (void)avl_clone_subtree(tree, new_tree, node, &policy, &copy);
-  return copy;
-}
-
-ds_avl_t *ds_avl_clone(ds_avl_t *tree,
-                       ds_avl_node_t *(*clone_node)(ds_avl_node_t *)) {
-  ds_avl_t *new_tree;
-  avl_clone_policy_t policy;
-  policy.direct = clone_node;
-  policy.checked = NULL;
-  policy.user = NULL;
-  policy.status = DS_OK;
-  if (tree == NULL || clone_node == NULL) {
-    return NULL;
-  }
-  new_tree = avl_create_internal(tree->context);
-  if (new_tree == NULL) {
-    return NULL;
-  }
-  if (!avl_clone_subtree(tree, new_tree, tree->root, &policy,
-                         &new_tree->root)) {
-    ds_avl_destroy_tree(new_tree, NULL); /* the clones are not released */
-    return NULL;
-  }
-  new_tree->size = tree->size;
-
-  return new_tree;
-}
-
-ds_status_t ds_avl_clone_ex(const ds_avl_t *tree,
-                            ds_avl_node_t *(*clone_node)(ds_avl_node_t *),
-                            void (*destroy_clone)(ds_avl_node_t *),
-                            ds_avl_t **out) {
+ds_status_t ds_avl_clone(const ds_avl_t *tree,
+                         ds_avl_node_t *(*clone_node)(ds_avl_node_t *),
+                         void (*destroy_clone)(ds_avl_node_t *),
+                         ds_avl_t **out) {
   ds_avl_t *new_tree;
   avl_clone_policy_t policy;
   policy.direct = clone_node;

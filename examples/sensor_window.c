@@ -30,7 +30,7 @@ int main(void) {
   for (i = 0; status == DS_OK && i < ds_array_deque_size(&window); i++) {
     status = ds_array_deque_get(&window, i, &sample);
     if (status == DS_OK) {
-      status = ds_welford_add_ex(&stats, (double)sample);
+      status = ds_welford_add(&stats, (double)sample);
     }
   }
   ds_array_deque_destroy(&window);
