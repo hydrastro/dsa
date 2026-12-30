@@ -162,11 +162,18 @@ ds_status_t ds_meldable_heap_init(ds_meldable_heap_t *heap,
   return DS_OK;
 }
 
-void ds_meldable_heap_push(ds_meldable_heap_t *heap,
-                           ds_meldable_heap_node_t *node) {
+ds_status_t ds_meldable_heap_push(ds_meldable_heap_t *heap,
+                                  ds_meldable_heap_node_t *node) {
+  if (heap == NULL || node == NULL || heap->compare == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (heap->size == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
+  }
   mh_node_reset(heap, node);
   heap->root = mh_merge(heap, heap->root, node);
   heap->size++;
+  return DS_OK;
 }
 
 ds_meldable_heap_node_t *
@@ -185,15 +192,28 @@ ds_meldable_heap_node_t *ds_meldable_heap_pop(ds_meldable_heap_t *heap) {
   return top;
 }
 
-void ds_meldable_heap_meld(ds_meldable_heap_t *heap,
-                           ds_meldable_heap_t *other) {
-  if (heap == other) {
-    return;
+ds_status_t ds_meldable_heap_meld(ds_meldable_heap_t *heap,
+                                  ds_meldable_heap_t *other) {
+  if (heap == NULL || other == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (heap == other || heap->compare == NULL ||
+      heap->compare != other->compare || heap->user != other->user ||
+      heap->policy != other->policy ||
+      heap->policy_state != other->policy_state) {
+    return DS_ERR_INVALID;
+  }
+  if (other->size > (size_t)-1 - heap->size) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (other->size == 0) {
+    return DS_OK;
   }
   heap->root = mh_merge(heap, heap->root, other->root);
   heap->size += other->size;
   other->root = NULL;
   other->size = 0;
+  return DS_OK;
 }
 
 /* Replace `node` (not the root) by `sub` under its parent, then refresh the
@@ -247,7 +267,7 @@ void ds_meldable_heap_decrease(ds_meldable_heap_t *heap,
 void ds_meldable_heap_update(ds_meldable_heap_t *heap,
                              ds_meldable_heap_node_t *node) {
   ds_meldable_heap_remove(heap, node);
-  ds_meldable_heap_push(heap, node);
+  (void)ds_meldable_heap_push(heap, node); /* reinsert into the freed slot */
 }
 
 size_t ds_meldable_heap_size(const ds_meldable_heap_t *heap) {

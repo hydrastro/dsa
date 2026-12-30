@@ -78,14 +78,20 @@ EMBEDDED_STRUCTURES := $(SUCCINCT_STRUCTURES) aho_corasick array_deque \
                        ring_list rrb_vector segment_tree stack vec \
                        ab_tree coalesced_map cuckoo_map extendible_hash \
                        fusion_tree iblt linear_hash_map map_iface open_map \
-                       ordered_iface rh_map swiss_map xfast_trie yfast_trie
+                       ordered_iface rh_map swiss_map xfast_trie yfast_trie \
+                       finger_tree persistent_hamt persistent_rbt \
+                       persistent_trie persistent_vector binomial_heap \
+                       fibonacci_heap hollow_heap meldable_heap min_max_heap \
+                       pairing_heap pq_iface rank_pairing_heap shadow_heap \
+                       strict_fibonacci_heap
 EMBEDDED_OBJ := $(addprefix $(BUILD_DIR)/embedded/obj/core/,$(addsuffix .o,$(EMBEDDED_CORE))) \
                 $(addprefix $(BUILD_DIR)/embedded/obj/algorithms/,$(addsuffix .o,$(EMBEDDED_ALGO))) \
                 $(addprefix $(BUILD_DIR)/embedded/obj/structures/,$(addsuffix .o,$(EMBEDDED_STRUCTURES)))
 EMBEDDED_CFLAGS ?= $(filter-out -O% -fPIC,$(CFLAGS)) -Os -ffreestanding \
                    -ffunction-sections -fdata-sections
 EMBEDDED_CPPFLAGS ?= -DDS_BITS_PORTABLE -DDS_CRC32_SMALL -DDS_CRC32C_SMALL
-EMBEDDED_EXAMPLES := frame_checksum sparse_wavelet sensor_window signal_bands
+EMBEDDED_EXAMPLES := frame_checksum sparse_wavelet sensor_window signal_bands \
+                     meld_queues persistent_trie versioned_limits
 
 EXAMPLE_SRC := $(sort $(wildcard examples/*.c))
 EXAMPLE_BIN := $(patsubst examples/%.c,$(BUILD_DIR)/examples/%,$(EXAMPLE_SRC))

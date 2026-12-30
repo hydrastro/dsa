@@ -14,11 +14,11 @@ provides neither a snapshot nor automatic invalidation detection.
 | Open, Swiss and Robin Hood maps | Treat insert/remove/clear/reserve/compact/destroy, including failed mutations, as invalidating slot cursors and borrowed key/value pointers. Replacement keeps no general lifetime promise. |
 | Generic hash table | Iterators borrow linked node storage. Do not mutate during a walk; resizing can rebuild nodes. To resume across a completed mutation, retain an application-owned key and look up its node again. |
 | Dynamic vectors/deques/heaps | Growth moves backing storage; shifts and heap repair also change element positions without growth. Stable handles exist only in APIs that explicitly provide them. |
-| `pq_iface` addressable queues | A handle and its payload survive updates/movement; removal, pop, clear or destruction ends that lifetime. The underlying heap's slot index is not a stable handle. |
+| `pq_iface` addressable queues | Handles survive updates and native melds. Reacquire the payload address after changes. Copying meld expires transferred source handles. Removal, pop, clear and destruction end a handle's lifetime. |
 | Hypergraphs | Edge handles survive unrelated edits. Member/value pointers belong to the edge; member replacement invalidates member views. Incidence sequences and derived graph views must be reacquired after mutation attempts. |
 | Jelly-fish | Successful assignment, insertion or deletion rebuilds the shape and invalidates all views. Failed rebuilds preserve old views. Value replacement retains addresses but changes bytes. |
 | Mutable tries | Structural edits may replace compressed/adaptive nodes. Keep keys separately when resuming; use the generic trie's documented preorder pruning protocol where applicable. |
-| Persistent versions | Views remain valid while their owning immutable version is retained. Transient mutation has its own contract; a borrowed payload still depends on its external owner. |
+| Persistent versions | Keep the version alive and unchanged while using a borrowed view. Protect shared counts across versions. See [ownership](ownership.md#persistent-versions). |
 | SSTable callback reader | Each iterator owns its block. Advance/seek changes its views; point-get results last until that table's next get or close. Independent iterators do not share a block buffer. |
 | LSM iterator | Keep the iterator and tree alive. Do not mutate the tree while walking. Borrowed key/value views are replaced on advance. |
 | History branches | Operation/payload views require their operation and history alive. Merge/replay/projection callbacks must not edit either participating history. |

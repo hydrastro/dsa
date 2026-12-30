@@ -32,6 +32,7 @@ static long weight(size_t a, size_t b) { /* deterministic, 1..19 */
 /* shortest distances from vertex 0 with the given queue backend */
 static long dijkstra(const ds_pq_ops_t *ops, long *dist, size_t *peak) {
   ds_pq_t pq;
+  ds_status_t st;
   ds_pq_handle_t handle[N];
   unsigned char done[N];
   size_t v;
@@ -47,8 +48,12 @@ static long dijkstra(const ds_pq_ops_t *ops, long *dist, size_t *peak) {
   dist[0] = 0;
   e.dist = 0;
   e.vertex = 0;
-  (void)ds_pq_push(&pq, &e, &handle[0]);
-  while (ds_pq_pop(&pq, &e) == DS_OK) {
+  st = ds_pq_push(&pq, &e, &handle[0]);
+  if (st != DS_OK) {
+    ds_pq_destroy(&pq);
+    return -1;
+  }
+  while ((st = ds_pq_pop(&pq, &e)) == DS_OK) {
     size_t x = e.vertex % SIDE, y = e.vertex / SIDE, k;
     size_t nb[4];
     size_t count = 0;
@@ -75,9 +80,13 @@ static long dijkstra(const ds_pq_ops_t *ops, long *dist, size_t *peak) {
       f.dist = d;
       f.vertex = u;
       if (dist[u] < 0) {
-        (void)ds_pq_push(&pq, &f, &handle[u]);
+        st = ds_pq_push(&pq, &f, &handle[u]);
       } else {
-        (void)ds_pq_update(&pq, handle[u], &f); /* decrease-key */
+        st = ds_pq_update(&pq, handle[u], &f); /* decrease-key */
+      }
+      if (st != DS_OK) {
+        ds_pq_destroy(&pq);
+        return -1;
       }
       dist[u] = d;
     }
@@ -86,7 +95,7 @@ static long dijkstra(const ds_pq_ops_t *ops, long *dist, size_t *peak) {
     }
   }
   ds_pq_destroy(&pq);
-  return dist[N - 1];
+  return st == DS_EMPTY ? dist[N - 1] : -1;
 }
 
 static int by_long(const void *a, const void *b, void *user) {
@@ -101,8 +110,12 @@ int main(void) {
   long far1 = dijkstra(ds_pq_strict_fibonacci_ops(), d1, &peak1);
   long far2 = dijkstra(ds_pq_binary_ops(), d2, &peak2);
   ds_sf_heap_t a, b;
+  ds_status_t st;
   long job;
   size_t ar, loss, rootdeg, maxdeg;
+  if (far1 < 0 || far2 < 0) {
+    return EXIT_FAILURE;
+  }
   for (v = 0; v < N; v++) {
     mismatches += d1[v] != d2[v];
   }
@@ -112,13 +125,28 @@ int main(void) {
          (unsigned long)peak1);
 
   /* two job queues meld in O(1); handles stay valid */
-  (void)ds_sf_heap_init(&a, sizeof(long), by_long, NULL, NULL);
-  (void)ds_sf_heap_init(&b, sizeof(long), by_long, NULL, NULL);
-  for (job = 0; job < 1000; job++) {
-    long p = (job * 37) % 1000;
-    (void)ds_sf_heap_push(job % 2 ? &a : &b, &p, NULL);
+  st = ds_sf_heap_init(&a, sizeof(long), by_long, NULL, NULL);
+  if (st != DS_OK) {
+    return EXIT_FAILURE;
   }
-  ds_sf_heap_meld(&a, &b);
+  st = ds_sf_heap_init(&b, sizeof(long), by_long, NULL, NULL);
+  if (st != DS_OK) {
+    ds_sf_heap_destroy(&a);
+    return EXIT_FAILURE;
+  }
+  for (job = 0; st == DS_OK && job < 1000; job++) {
+    long p = (job * 37) % 1000;
+    st = ds_sf_heap_push(job % 2 ? &a : &b, &p, NULL);
+  }
+  if (st == DS_OK) {
+    st = ds_sf_heap_meld(&a, &b);
+  }
+  if (st != DS_OK) {
+    fprintf(stderr, "Job queue failed (%s)\n", ds_status_name(st));
+    ds_sf_heap_destroy(&b);
+    ds_sf_heap_destroy(&a);
+    return EXIT_FAILURE;
+  }
   ds_sf_heap_measures(&a, &ar, &loss, &rootdeg, &maxdeg);
   printf("melded queue: %lu jobs, first %ld; %lu active roots, total loss "
          "%lu, root degree %lu (all bounded by 2 lg n + 9), invariants %s\n",

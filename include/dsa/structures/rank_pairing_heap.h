@@ -101,10 +101,11 @@ const void *ds_rp_heap_item(const ds_rp_heap_t *h, const ds_rp_node_t *node);
 size_t ds_rp_heap_size(const ds_rp_heap_t *h);
 /* half trees in the root list (for inspection) */
 size_t ds_rp_heap_roots(const ds_rp_heap_t *h);
-/* move every item of other (same item size and order, memory releasable
- * through h's context) into h in O(1); handles stay valid; other is left
- * empty */
-void ds_rp_heap_meld(ds_rp_heap_t *h, ds_rp_heap_t *other);
+/* Move all items in O(1), retaining handles and leaving other reusable.
+ * Require matching item size, comparator, user pointer and compatible
+ * contexts. Rank rules must match. Failure leaves both heaps intact. */
+ds_status_t ds_rp_heap_meld(ds_rp_heap_t *h,
+                            ds_rp_heap_t *other);
 /* checks half ordering, the rank rule, parent links and the counts in
  * O(n) (for tests and debugging) */
 bool ds_rp_heap_check(const ds_rp_heap_t *h);

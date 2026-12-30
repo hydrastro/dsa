@@ -116,10 +116,11 @@ ds_status_t ds_sf_heap_remove(ds_sf_heap_t *h, ds_sf_cell_t *handle,
                               void *out_item);
 const void *ds_sf_heap_item(const ds_sf_heap_t *h, const ds_sf_cell_t *handle);
 size_t ds_sf_heap_size(const ds_sf_heap_t *h);
-/* move every item of other (same item size and order, memory releasable
- * through h's context) into h in O(1); handles stay valid, other is left
- * empty and reusable */
-void ds_sf_heap_meld(ds_sf_heap_t *h, ds_sf_heap_t *other);
+/* Move all items in O(1), retaining handles and leaving other reusable.
+ * Require matching item size, comparator, user pointer and compatible
+ * contexts. Failure leaves both heaps intact. */
+ds_status_t ds_sf_heap_meld(ds_sf_heap_t *h,
+                            ds_sf_heap_t *other);
 
 /* the structure and every invariant above (heap order, links, ranks,
  * losses, Q, the rank lists and the bounds) in O(n) */

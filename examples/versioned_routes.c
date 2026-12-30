@@ -66,7 +66,7 @@ static ds_status_t routes(ds_ptrie_storage_t storage) {
     return st;
   }
   current = ds_ptrie_root(trie);
-  st = ds_ptrie_version_retain_ex(current);
+  st = ds_ptrie_version_retain(current);
   if (st != DS_OK) {
     current = NULL;
     goto done;
@@ -88,7 +88,7 @@ static ds_status_t routes(ds_ptrie_storage_t storage) {
   }
   ds_ptrie_version_release(trie, current);
   current = next;
-  st = ds_ptrie_version_retain_ex(current);
+  st = ds_ptrie_version_retain(current);
   if (st != DS_OK) {
     goto done;
   }

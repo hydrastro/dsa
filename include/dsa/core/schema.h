@@ -99,8 +99,9 @@ bool ds_schema_same_layout(const ds_schema_t *a, const ds_schema_t *b);
 /* which service moves elements from a container of `from` to one of `to` */
 ds_schema_service_t ds_schema_transfer(const ds_schema_t *from,
                                        const ds_schema_t *to);
-/* clone src into uninitialized dst: DS_OK, or DS_ERR_CALLBACK when the
- * copy callback fails (dst is then uninitialized) */
+/* Clone into uninitialized storage. Plain bytes may overlap. A callback
+ * requires separate storage. Invalid schemas and callback self-copies
+ * return DS_ERR_INVALID. On DS_ERR_CALLBACK dst remains uninitialized. */
 ds_status_t ds_schema_copy(const ds_schema_t *schema, void *dst,
                            const void *src);
 /* release elem's resources (nothing for plain and copy-only schemas) */

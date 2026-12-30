@@ -1,5 +1,4 @@
 #include <dsa/structures/pairing_heap.h>
-#include <stdlib.h>
 
 static int pairing_heap_compare(ds_pairing_heap_t *owner,
                                 ds_pairing_heap_node_t *a,

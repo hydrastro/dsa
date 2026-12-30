@@ -91,11 +91,17 @@ ds_status_t ds_schema_copy(const ds_schema_t *schema, void *dst,
   if (schema == NULL || (schema->size > 0 && (dst == NULL || src == NULL))) {
     return DS_ERR_NULL;
   }
+  if (ds_schema_validate(schema) != DS_OK) {
+    return DS_ERR_INVALID;
+  }
   if (schema->copy != NULL) {
+    if (dst == src && dst != NULL) {
+      return DS_ERR_INVALID;
+    }
     return schema->copy(dst, src, schema->user) ? DS_OK : DS_ERR_CALLBACK;
   }
   if (schema->size > 0) {
-    memcpy(dst, src, schema->size);
+    memmove(dst, src, schema->size);
   }
   return DS_OK;
 }

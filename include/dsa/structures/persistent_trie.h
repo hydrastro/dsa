@@ -24,7 +24,7 @@ typedef bool (*ds_ptrie_visit_func_t)(const unsigned char *key, size_t len,
                                       void *value, void *user);
 
 typedef enum ds_ptrie_storage {
-  DS_PTRIE_BYTES = 0, /* one byte per edge, the original representation */
+  DS_PTRIE_BYTES = 0, /* one C byte per edge */
   DS_PTRIE_RADIX = 1  /* coalesce nonterminal unary paths into byte labels */
 } ds_ptrie_storage_t;
 
@@ -43,8 +43,8 @@ typedef struct ds_ptrie_config {
 /* Both backends share immutable subtrees across versions and copy only an
  * updated path. Radix labels may contain NUL and arbitrary bytes; empty keys
  * and prefixes ending inside a label are supported. Updates and destruction
- * are iterative, even for long keys. clone_value/destroy_value retain their
- * existing ownership policy: owned values require a clone callback. Versions
+ * are iterative, even for long keys. Owned values require a clone callback.
+ * The root is borrowed. Successful updates return owned versions. Versions
  * must be released through their creating trie, before destroying that trie.
  * Mutating/retaining/releasing shared versions requires external
  * synchronization. Initialize configs with ds_ptrie_config_init before
@@ -88,6 +88,10 @@ ds_status_t ds_ptrie_contains_prefix(ds_ptrie_version_t *version,
                                      size_t prefix_len);
 size_t ds_ptrie_count_prefix(ds_ptrie_version_t *version,
                              const unsigned char *prefix, size_t prefix_len);
+/* Copying across tries requires compatible value representations. If
+ * source values are owned, the destination needs a clone callback or the
+ * operation returns DS_ERR_INVALID. Borrowed values must outlive their
+ * destination versions. */
 ds_ptrie_version_t *ds_ptrie_copy_prefix(
     ds_ptrie_t *trie, ds_ptrie_version_t *destination_base,
     ds_ptrie_version_t *source_version, const unsigned char *source_prefix,
@@ -126,8 +130,7 @@ ds_status_t ds_ptrie_visit_range(ds_ptrie_version_t *version,
                                  const unsigned char *lower, size_t lower_len,
                                  const unsigned char *upper, size_t upper_len,
                                  ds_ptrie_visit_func_t visit, void *user);
-void ds_ptrie_version_retain(ds_ptrie_version_t *version);
-ds_status_t ds_ptrie_version_retain_ex(ds_ptrie_version_t *version);
+ds_status_t ds_ptrie_version_retain(ds_ptrie_version_t *version);
 void ds_ptrie_version_release(ds_ptrie_t *trie, ds_ptrie_version_t *version);
 
 #ifdef __cplusplus

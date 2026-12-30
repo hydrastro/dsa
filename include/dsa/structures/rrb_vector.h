@@ -23,7 +23,8 @@
  *                               redistributed only where needed to keep at
  *                               most E = 2 nodes more than the optimum per
  *                               level (the concatenation plan of Stucki
- *                               et al.), so untouched nodes are shared
+ *                               et al.), so untouched nodes are shared.
+ *                               Scratch is O(M), shared by all levels.
  *   slice, split, insert, remove, push_front
  *                               O(M log_M n), by cutting along paths
  *                               (relaxed nodes appear at the edges) and
@@ -33,7 +34,9 @@
  * a new version and leaves its inputs intact. An output handle may be an
  * input, which then moves to the new version (the old one is released);
  * any other output handle is overwritten, so it must not hold a version.
- * On failure nothing changes.
+ * On failure nothing changes. DS_ERR_CALLBACK reports a rejected clone,
+ * DS_ERR_ALLOC a storage failure, and DS_ERR_OVERFLOW a size or reference
+ * count limit. The configuration must remain unchanged.
  *
  * Element policies are those of dsa/structures/persistent_vector.h: plain
  * bytes, owned resources (copy_elem and destroy_elem: every leaf owns its
@@ -92,7 +95,7 @@ ds_status_t ds_rrb_config_from_schema(ds_rrb_config_t *config,
 /* an empty version; the config must outlive every version built from it */
 ds_status_t ds_rrb_init(ds_rrb_t *vec, const ds_rrb_config_t *config);
 /* another handle on the same version */
-void ds_rrb_copy(const ds_rrb_t *vec, ds_rrb_t *out);
+ds_status_t ds_rrb_copy(const ds_rrb_t *vec, ds_rrb_t *out);
 void ds_rrb_release(ds_rrb_t *vec);
 size_t ds_rrb_size(const ds_rrb_t *vec);
 /* pointer into the version's storage, valid while it lives */
@@ -112,7 +115,7 @@ ds_status_t ds_rrb_concat(const ds_rrb_t *a, const ds_rrb_t *b, ds_rrb_t *out);
 /* elements [from, to); DS_ERR_RANGE unless from <= to <= size */
 ds_status_t ds_rrb_slice(const ds_rrb_t *vec, size_t from, size_t to,
                          ds_rrb_t *out);
-/* [0, at) and [at, size) */
+/* [0, at) and [at, size). The two output handles must be distinct. */
 ds_status_t ds_rrb_split(const ds_rrb_t *vec, size_t at, ds_rrb_t *left,
                          ds_rrb_t *right);
 /* elem before position at (at == size appends) */

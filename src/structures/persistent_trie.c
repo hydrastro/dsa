@@ -1,7 +1,6 @@
 #include <dsa/structures/persistent_trie.h>
 #include <limits.h>
 #include <dsa/core/boolean.h>
-#include <stdlib.h>
 #include <string.h>
 
 typedef struct ds_ptrie_edge {
@@ -44,8 +43,8 @@ static ds_ptrie_edge_t *ptrie_edge_find(ds_ptrie_edge_t *edge,
 static ds_ptrie_edge_t *ptrie_edge_clone_list(ds_ptrie_t *trie,
                                               ds_ptrie_edge_t *edge);
 static bool ptrie_node_empty(ds_ptrie_node_t *node);
-static ds_ptrie_node_t *ptrie_node_clone_shallow(ds_ptrie_t *trie,
-                                                 ds_ptrie_node_t *node);
+static ds_ptrie_node_t *ptrie_copy_node(ds_ptrie_t *trie,
+                                        ds_ptrie_node_t *node, bool keep_value);
 static ds_ptrie_version_t *ptrie_version_create(ds_ptrie_t *trie,
                                                 ds_ptrie_node_t *root);
 static ds_ptrie_node_t *ptrie_find_node(ds_ptrie_node_t *node,
@@ -254,8 +253,8 @@ static bool ptrie_node_empty(ds_ptrie_node_t *node) {
   return node != NULL && !node->terminal && node->children == NULL;
 }
 
-static ds_ptrie_node_t *ptrie_node_clone_shallow(ds_ptrie_t *trie,
-                                                 ds_ptrie_node_t *node) {
+static ds_ptrie_node_t *ptrie_copy_node(ds_ptrie_t *trie,
+                                        ds_ptrie_node_t *node, bool keep_value) {
   ds_ptrie_node_t *copy;
   copy = ptrie_node_create(trie);
   if (copy == NULL) {
@@ -265,10 +264,10 @@ static ds_ptrie_node_t *ptrie_node_clone_shallow(ds_ptrie_t *trie,
     ptrie_node_release(trie, copy);
     return NULL;
   }
-  copy->terminal = node->terminal;
+  copy->terminal = keep_value && node->terminal;
   copy->value = NULL;
   copy->count = node->count;
-  if (node->terminal) {
+  if (copy->terminal) {
     if (ptrie_value_clone(trie, node->value, &copy->value) != DS_OK) {
       copy->terminal = false;
       ptrie_node_release(trie, copy);
@@ -296,6 +295,7 @@ static ds_ptrie_node_t **ptrie_path(ds_ptrie_t *trie, ds_ptrie_node_t *root,
   ds_ptrie_node_t **path;
   size_t d;
   if (len >= (size_t)-1 / sizeof(*path)) {
+    trie->error = DS_ERR_OVERFLOW;
     return NULL;
   }
   path = (ds_ptrie_node_t **)ds_context_alloc_array_extra(
@@ -374,15 +374,12 @@ static ds_ptrie_node_t *ptrie_insert_path(ds_ptrie_t *trie,
   added = path[len] == NULL || !path[len]->terminal;
   for (d = len + 1U; d-- > 0U;) {
     ds_ptrie_node_t *copy = path[d] != NULL
-                                ? ptrie_node_clone_shallow(trie, path[d])
+                                ? ptrie_copy_node(trie, path[d], d != len)
                                 : ptrie_node_create(trie);
     if (copy == NULL) {
       break;
     }
     if (d == len) {
-      if (copy->terminal) {
-        ptrie_value_destroy(trie, copy->value);
-      }
       copy->terminal = true;
       copy->value = value;
       leaf = copy;
@@ -433,18 +430,12 @@ static ds_ptrie_node_t *ptrie_remove_path(ds_ptrie_t *trie,
     if (d == len && from_prefix) {
       copy = ptrie_node_create(trie); /* the whole subtree goes */
     } else {
-      copy = ptrie_node_clone_shallow(trie, path[d]);
+      copy = ptrie_copy_node(trie, path[d], d != len);
     }
     if (copy == NULL) {
       break;
     }
-    if (d == len) {
-      if (copy->terminal) {
-        ptrie_value_destroy(trie, copy->value);
-        copy->terminal = false;
-        copy->value = NULL;
-      }
-    } else if (!ptrie_set_child(trie, copy, key[d], child)) {
+    if (d != len && !ptrie_set_child(trie, copy, key[d], child)) {
       ptrie_node_release(trie, copy);
       break;
     }
@@ -532,7 +523,7 @@ static ds_ptrie_node_t *ptrie_radix_insert(ds_ptrie_t *trie,
       if (result == NULL || !ptrie_label(trie, result, node->prefix, common)) {
         goto fail;
       }
-      old = ptrie_node_clone_shallow(trie, node);
+      old = ptrie_copy_node(trie, node, true);
       if (old == NULL) {
         goto fail;
       }
@@ -565,15 +556,10 @@ static ds_ptrie_node_t *ptrie_radix_insert(ds_ptrie_t *trie,
     pos += common;
     if (pos == len) {
       added = !node->terminal;
-      result = ptrie_node_clone_shallow(trie, node);
+      result = ptrie_copy_node(trie, node, false);
       if (result == NULL) {
         goto fail;
       }
-      if (result->terminal) {
-        ptrie_value_destroy(trie, result->value);
-      }
-      result->terminal = false;
-      result->value = NULL;
       leaf = result;
       if (added && node->count == (size_t)-1) {
         trie->error = DS_ERR_OVERFLOW;
@@ -584,7 +570,7 @@ static ds_ptrie_node_t *ptrie_radix_insert(ds_ptrie_t *trie,
     }
     edge = ptrie_edge_find(node->children, key[pos]);
     if (edge == NULL) {
-      result = ptrie_node_clone_shallow(trie, node);
+      result = ptrie_copy_node(trie, node, true);
       if (result == NULL) {
         goto fail;
       }
@@ -616,7 +602,7 @@ static ds_ptrie_node_t *ptrie_radix_insert(ds_ptrie_t *trie,
       trie->error = DS_ERR_OVERFLOW;
       goto fail;
     }
-    copy = ptrie_node_clone_shallow(trie, frame->node);
+    copy = ptrie_copy_node(trie, frame->node, true);
     if (copy == NULL) {
       goto fail;
     }
@@ -663,7 +649,7 @@ static bool ptrie_coalesce(ds_ptrie_t *trie, ds_ptrie_node_t **link) {
     if (child->prefix_len != 0) {
       memcpy(label + node->prefix_len + 1, child->prefix, child->prefix_len);
     }
-    copy = ptrie_node_clone_shallow(trie, child);
+    copy = ptrie_copy_node(trie, child, true);
     if (copy == NULL) {
       ds_context_free(trie->config.context, label);
       return false;
@@ -715,13 +701,10 @@ static ds_ptrie_node_t *ptrie_radix_remove(ds_ptrie_t *trie,
   }
   gone = prefix ? node->count : 1;
   if (!prefix) {
-    result = ptrie_node_clone_shallow(trie, node);
+    result = ptrie_copy_node(trie, node, false);
     if (result == NULL) {
       goto fail;
     }
-    ptrie_value_destroy(trie, result->value);
-    result->value = NULL;
-    result->terminal = false;
     result->count--;
     if (result->count == 0) {
       ptrie_node_release(trie, result);
@@ -732,7 +715,7 @@ static ds_ptrie_node_t *ptrie_radix_remove(ds_ptrie_t *trie,
   }
   while (used != 0) {
     ptrie_path_frame_t *frame = &path[--used];
-    ds_ptrie_node_t *copy = ptrie_node_clone_shallow(trie, frame->node);
+    ds_ptrie_node_t *copy = ptrie_copy_node(trie, frame->node, true);
     if (copy == NULL) {
       goto fail;
     }
@@ -1042,7 +1025,11 @@ void ds_ptrie_destroy(ds_ptrie_t *trie) {
   if (trie == NULL) {
     return;
   }
-  ds_ptrie_version_release(trie, trie->root);
+  {
+    ds_ptrie_version_t *root = trie->root;
+    trie->root = NULL;
+    ds_ptrie_version_release(trie, root);
+  }
   ds_context_free(trie->config.context, trie);
 }
 
@@ -1276,7 +1263,7 @@ static ds_ptrie_version_t *ptrie_copy_prefix_version(
   state.destination_prefix_len = destination_prefix_len;
   state.copied = 0U;
   state.failed = false;
-  if (ds_ptrie_version_retain_ex(state.current) != DS_OK) {
+  if (ds_ptrie_version_retain(state.current) != DS_OK) {
     trie->error = DS_ERR_OVERFLOW;
     return NULL;
   }
@@ -1324,7 +1311,7 @@ ptrie_move_prefix_version(ds_ptrie_t *trie, ds_ptrie_version_t *base,
     if (removed_count == 0U) {
       return NULL;
     }
-    if (ds_ptrie_version_retain_ex(base) != DS_OK) {
+    if (ds_ptrie_version_retain(base) != DS_OK) {
       trie->error = DS_ERR_OVERFLOW;
       return NULL;
     }
@@ -1490,7 +1477,7 @@ ds_status_t ds_ptrie_visit_range(ds_ptrie_version_t *version,
   return status;
 }
 
-ds_status_t ds_ptrie_version_retain_ex(ds_ptrie_version_t *version) {
+ds_status_t ds_ptrie_version_retain(ds_ptrie_version_t *version) {
   if (version == NULL) {
     return DS_ERR_NULL;
   }
@@ -1501,12 +1488,9 @@ ds_status_t ds_ptrie_version_retain_ex(ds_ptrie_version_t *version) {
   return DS_OK;
 }
 
-void ds_ptrie_version_retain(ds_ptrie_version_t *version) {
-  (void)ds_ptrie_version_retain_ex(version);
-}
-
 void ds_ptrie_version_release(ds_ptrie_t *trie, ds_ptrie_version_t *version) {
-  if (trie == NULL || version == NULL || version->owner != trie) {
+  if (trie == NULL || version == NULL || version->owner != trie ||
+      (version == trie->root && version->refs == 1UL)) {
     return;
   }
   version->refs--;
@@ -1567,14 +1551,15 @@ ds_status_t ds_ptrie_insert_ex(ds_ptrie_t *trie, ds_ptrie_version_t *base,
   if (st != DS_OK) {
     return st;
   }
-  existing = ptrie_find_match(base->root, key, len, false, NULL);
-  if (base->root->count == (size_t)-1 &&
-      (existing == NULL || !existing->terminal)) {
-    return DS_ERR_OVERFLOW;
-  }
   if (trie->config.storage == DS_PTRIE_BYTES &&
       len >= (size_t)-1 / sizeof(ds_ptrie_node_t *)) {
     return DS_ERR_OVERFLOW;
+  }
+  if (base->root->count == (size_t)-1) {
+    existing = ptrie_find_match(base->root, key, len, false, NULL);
+    if (existing == NULL || !existing->terminal) {
+      return DS_ERR_OVERFLOW;
+    }
   }
   *out = ptrie_insert_version(trie, base, key, len, value);
   return *out == NULL ? trie->error : DS_OK;
@@ -1654,6 +1639,12 @@ ds_status_t ds_ptrie_copy_prefix_ex(
   }
   if (source_version == NULL || (source_prefix == NULL && source_len != 0)) {
     return DS_ERR_NULL;
+  }
+  /* Borrowing from another trie's owned values would make the copied
+   * version depend on the lifetime of the source version. */
+  if (source_version->owner->config.destroy_value != NULL &&
+      trie->config.clone_value == NULL && trie->config.clone_value_ex == NULL) {
+    return DS_ERR_INVALID;
   }
   if (ds_ptrie_count_prefix(source_version, source_prefix, source_len) == 0) {
     return DS_NOT_FOUND;

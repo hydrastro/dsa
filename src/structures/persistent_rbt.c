@@ -1,12 +1,13 @@
+#include "core/callback.h"
+#include "core/retain.h"
 #include <dsa/structures/persistent_rbt.h>
 #include <dsa/core/boolean.h>
-#include <stdlib.h>
 
 #define PRBT_RED true
 #define PRBT_BLACK false
 
 typedef struct ds_prbt_node {
-  unsigned long refs;
+  size_t refs;
   bool red;
   struct ds_prbt_node *left;
   struct ds_prbt_node *right;
@@ -16,7 +17,8 @@ typedef struct ds_prbt_node {
 } ds_prbt_node_t;
 
 struct ds_prbt_version {
-  unsigned long refs;
+  size_t refs;
+  ds_prbt_t *owner;
   ds_prbt_node_t *root;
   size_t size;
 };
@@ -24,10 +26,9 @@ struct ds_prbt_version {
 struct ds_prbt {
   ds_prbt_config_t config;
   ds_prbt_version_t *root;
+  ds_status_t error; /* set only on a private copy during an edit */
 };
 
-static void *prbt_clone_key(ds_prbt_t *tree, void *key);
-static void *prbt_clone_value(ds_prbt_t *tree, void *value);
 static void prbt_destroy_key(ds_prbt_t *tree, void *key);
 static void prbt_destroy_value(ds_prbt_t *tree, void *value);
 static ds_prbt_node_t *prbt_node_create(ds_prbt_t *tree, void *key,
@@ -35,7 +36,6 @@ static ds_prbt_node_t *prbt_node_create(ds_prbt_t *tree, void *key,
 static size_t prbt_node_size(ds_prbt_node_t *node);
 static void prbt_update_size(ds_prbt_node_t *node);
 static ds_prbt_node_t *prbt_node_copy(ds_prbt_t *tree, ds_prbt_node_t *node);
-static void prbt_node_retain(ds_prbt_node_t *node);
 static void prbt_node_release(ds_prbt_t *tree, ds_prbt_node_t *node);
 static bool prbt_is_red(ds_prbt_node_t *node);
 static void prbt_set_left(ds_prbt_t *tree, ds_prbt_node_t *node,
@@ -75,24 +75,44 @@ void ds_prbt_config_init(ds_prbt_config_t *config) {
   config->compare = NULL;
   config->clone_key = NULL;
   config->clone_value = NULL;
+  config->clone_key_ex = NULL;
+  config->clone_value_ex = NULL;
   config->destroy_key = NULL;
   config->destroy_value = NULL;
   config->user = NULL;
   config->context = NULL;
 }
 
-static void *prbt_clone_key(ds_prbt_t *tree, void *key) {
-  if (tree->config.clone_key != NULL) {
-    return tree->config.clone_key(key, tree->config.user);
+static bool prbt_clone(ds_prbt_t *tree, void *src, void **out,
+                       ds_prbt_clone_func_t clone,
+                       ds_prbt_clone_ex_func_t checked) {
+  *out = NULL;
+  if (checked != NULL) {
+    ds_status_t st = ds_callback_status(checked(src, tree->config.user, out));
+    if (st != DS_OK) {
+      tree->error = st;
+      return false;
+    }
+  } else if (clone != NULL) {
+    *out = clone(src, tree->config.user);
+    if (*out == NULL && src != NULL) {
+      tree->error = DS_ERR_CALLBACK;
+      return false;
+    }
+  } else {
+    *out = src;
   }
-  return key;
+  return true;
 }
 
-static void *prbt_clone_value(ds_prbt_t *tree, void *value) {
-  if (tree->config.clone_value != NULL) {
-    return tree->config.clone_value(value, tree->config.user);
-  }
-  return value;
+static bool prbt_clone_key(ds_prbt_t *tree, void *key, void **out) {
+  return prbt_clone(tree, key, out, tree->config.clone_key,
+                    tree->config.clone_key_ex);
+}
+
+static bool prbt_clone_value(ds_prbt_t *tree, void *value, void **out) {
+  return prbt_clone(tree, value, out, tree->config.clone_value,
+                    tree->config.clone_value_ex);
 }
 
 static void prbt_destroy_key(ds_prbt_t *tree, void *key) {
@@ -132,15 +152,12 @@ static ds_prbt_node_t *prbt_node_create(ds_prbt_t *tree, void *key,
   node->red = red;
   node->left = NULL;
   node->right = NULL;
-  node->key = prbt_clone_key(tree, key);
-  if (node->key == NULL && key != NULL && tree->config.clone_key != NULL) {
+  if (!prbt_clone_key(tree, key, &node->key)) {
     ds_context_free(tree->config.context, node);
     return NULL;
   }
   node->subtree_size = 1U;
-  node->value = prbt_clone_value(tree, value);
-  if (node->value == NULL && value != NULL &&
-      tree->config.clone_value != NULL) {
+  if (!prbt_clone_value(tree, value, &node->value)) {
     prbt_destroy_key(tree, node->key);
     ds_context_free(tree->config.context, node);
     return NULL;
@@ -149,29 +166,31 @@ static ds_prbt_node_t *prbt_node_create(ds_prbt_t *tree, void *key,
   return node;
 }
 
-static ds_prbt_node_t *prbt_node_copy(ds_prbt_t *tree, ds_prbt_node_t *node) {
-  ds_prbt_node_t *copy;
-
-  if (node == NULL) {
-    return NULL;
-  }
-
-  copy = prbt_node_create(tree, node->key, node->value, node->red);
+static ds_prbt_node_t *prbt_copy_with_value(ds_prbt_t *tree,
+                                            ds_prbt_node_t *node,
+                                            void *value) {
+  ds_prbt_node_t *copy = prbt_node_create(tree, node->key, value, node->red);
   if (copy == NULL) {
     return NULL;
   }
+  if (node->left != NULL && !ds_ref_retain(&node->left->refs)) {
+    tree->error = DS_ERR_OVERFLOW;
+    prbt_node_release(tree, copy);
+    return NULL;
+  }
   copy->left = node->left;
+  if (node->right != NULL && !ds_ref_retain(&node->right->refs)) {
+    tree->error = DS_ERR_OVERFLOW;
+    prbt_node_release(tree, copy);
+    return NULL;
+  }
   copy->right = node->right;
   copy->subtree_size = node->subtree_size;
-  prbt_node_retain(copy->left);
-  prbt_node_retain(copy->right);
   return copy;
 }
 
-static void prbt_node_retain(ds_prbt_node_t *node) {
-  if (node != NULL) {
-    node->refs++;
-  }
+static ds_prbt_node_t *prbt_node_copy(ds_prbt_t *tree, ds_prbt_node_t *node) {
+  return node == NULL ? NULL : prbt_copy_with_value(tree, node, node->value);
 }
 
 static void prbt_node_release(ds_prbt_t *tree, ds_prbt_node_t *node) {
@@ -221,9 +240,8 @@ static ds_prbt_node_t *prbt_rotate_left(ds_prbt_t *tree,
     return NULL;
   }
   pivot_left = pivot->left;
-  prbt_node_retain(pivot_left);
+  /* Move the pivot child directly into the rotated node. */
   prbt_set_right(tree, node, pivot_left);
-  prbt_node_release(tree, pivot->left);
   pivot->left = node;
   pivot->red = node->red;
   node->red = PRBT_RED;
@@ -242,9 +260,8 @@ static ds_prbt_node_t *prbt_rotate_right(ds_prbt_t *tree,
     return NULL;
   }
   pivot_right = pivot->right;
-  prbt_node_retain(pivot_right);
+  /* Move the pivot child directly into the rotated node. */
   prbt_set_left(tree, node, pivot_right);
-  prbt_node_release(tree, pivot->right);
   pivot->right = node;
   pivot->red = node->red;
   node->red = PRBT_RED;
@@ -377,13 +394,15 @@ static ds_prbt_node_t *prbt_insert_rec(ds_prbt_t *tree, ds_prbt_node_t *node,
     return prbt_node_create(tree, key, value, PRBT_RED);
   }
 
-  copy = prbt_node_copy(tree, node);
+  cmp = tree->config.compare(key, node->key, tree->config.user);
+  copy = prbt_copy_with_value(tree, node, cmp == 0 ? value : node->value);
   if (copy == NULL) {
     *failed = true;
     return NULL;
   }
-
-  cmp = tree->config.compare(key, copy->key, tree->config.user);
+  if (cmp == 0) {
+    return copy;
+  }
   if (cmp < 0) {
     child = prbt_insert_rec(tree, copy->left, key, value, inserted, failed);
     if (*failed || child == NULL) {
@@ -392,7 +411,7 @@ static ds_prbt_node_t *prbt_insert_rec(ds_prbt_t *tree, ds_prbt_node_t *node,
       return NULL;
     }
     prbt_set_left(tree, copy, child);
-  } else if (cmp > 0) {
+  } else {
     child = prbt_insert_rec(tree, copy->right, key, value, inserted, failed);
     if (*failed || child == NULL) {
       prbt_node_release(tree, copy);
@@ -400,15 +419,6 @@ static ds_prbt_node_t *prbt_insert_rec(ds_prbt_t *tree, ds_prbt_node_t *node,
       return NULL;
     }
     prbt_set_right(tree, copy, child);
-  } else {
-    prbt_destroy_value(tree, copy->value);
-    copy->value = prbt_clone_value(tree, value);
-    if (copy->value == NULL && value != NULL &&
-        tree->config.clone_value != NULL) {
-      prbt_node_release(tree, copy);
-      *failed = true;
-      return NULL;
-    }
   }
 
   copy = prbt_fixup(tree, copy);
@@ -533,16 +543,12 @@ static ds_prbt_node_t *prbt_remove_rec(ds_prbt_t *tree, ds_prbt_node_t *node,
       cmp = tree->config.compare(key, copy->key, tree->config.user);
       if (cmp == 0) {
         min = prbt_min_node(copy->right);
-        new_key = prbt_clone_key(tree, min->key);
-        if (new_key == NULL && min->key != NULL &&
-            tree->config.clone_key != NULL) {
+        if (!prbt_clone_key(tree, min->key, &new_key)) {
           prbt_node_release(tree, copy);
           *failed = true;
           return NULL;
         }
-        new_value = prbt_clone_value(tree, min->value);
-        if (new_value == NULL && min->value != NULL &&
-            tree->config.clone_value != NULL) {
+        if (!prbt_clone_value(tree, min->value, &new_value)) {
           prbt_destroy_key(tree, new_key);
           prbt_node_release(tree, copy);
           *failed = true;
@@ -604,7 +610,8 @@ prbt_version_create(ds_prbt_t *tree, ds_prbt_node_t *root, size_t size) {
   if (version == NULL) {
     return NULL;
   }
-  version->refs = 1UL;
+  version->refs = 1;
+  version->owner = tree;
   version->root = root;
   version->size = size;
   return version;
@@ -827,76 +834,113 @@ static ds_prbt_node_t *prbt_select_node(ds_prbt_node_t *node, size_t rank) {
   return NULL;
 }
 
-ds_prbt_t *ds_prbt_create(const ds_prbt_config_t *config) {
+ds_status_t ds_prbt_create_ex(const ds_prbt_config_t *config, ds_prbt_t **out) {
   ds_prbt_t *tree;
-
+  if (out == NULL) {
+    return DS_ERR_NULL;
+  }
+  *out = NULL;
   if (config == NULL || config->compare == NULL) {
-    return NULL;
+    return DS_ERR_NULL;
   }
-  if ((config->destroy_key != NULL && config->clone_key == NULL) ||
-      (config->destroy_value != NULL && config->clone_value == NULL)) {
-    return NULL;
+  if ((config->destroy_key != NULL && config->clone_key == NULL &&
+       config->clone_key_ex == NULL) ||
+      (config->destroy_value != NULL && config->clone_value == NULL &&
+       config->clone_value_ex == NULL) ||
+      (config->clone_key != NULL && config->clone_key_ex != NULL) ||
+      (config->clone_value != NULL && config->clone_value_ex != NULL)) {
+    return DS_ERR_INVALID;
   }
-
-  tree = (ds_prbt_t *)ds_context_alloc(
-      config->context != NULL ? config->context : ds_default_context(),
-      sizeof(*tree));
+  tree = (ds_prbt_t *)ds_context_alloc(config->context, sizeof(*tree));
   if (tree == NULL) {
-    return NULL;
+    return DS_ERR_ALLOC;
   }
   tree->config = *config;
   if (tree->config.context == NULL) {
     tree->config.context = ds_default_context();
   }
+  tree->error = DS_ERR_ALLOC;
   tree->root = prbt_version_create(tree, NULL, 0U);
   if (tree->root == NULL) {
     ds_context_free(tree->config.context, tree);
-    return NULL;
+    return DS_ERR_ALLOC;
   }
+  *out = tree;
+  return DS_OK;
+}
+
+ds_prbt_t *ds_prbt_create(const ds_prbt_config_t *config) {
+  ds_prbt_t *tree = NULL;
+  (void)ds_prbt_create_ex(config, &tree);
   return tree;
 }
 
 void ds_prbt_destroy(ds_prbt_t *tree) {
-  if (tree == NULL) {
-    return;
+  if (tree != NULL) {
+    ds_prbt_version_t *root = tree->root;
+    tree->root = NULL;
+    ds_prbt_version_release(tree, root);
+    ds_context_free(tree->config.context, tree);
   }
-  ds_prbt_version_release(tree, tree->root);
-  ds_context_free(tree->config.context, tree);
 }
 
 ds_prbt_version_t *ds_prbt_root(ds_prbt_t *tree) {
-  if (tree == NULL) {
-    return NULL;
+  return tree == NULL ? NULL : tree->root;
+}
+
+static ds_status_t prbt_edit_args(ds_prbt_t *tree, ds_prbt_version_t *base,
+                                  ds_prbt_version_t **out) {
+  if (out == NULL) {
+    return DS_ERR_NULL;
   }
-  return tree->root;
+  *out = NULL;
+  if (tree == NULL || base == NULL) {
+    return DS_ERR_NULL;
+  }
+  return base->owner == tree ? DS_OK : DS_ERR_INVALID;
+}
+
+static ds_status_t prbt_publish(ds_prbt_t *tree, ds_prbt_node_t *root,
+                                size_t size, ds_prbt_version_t **out) {
+  if (root != NULL) {
+    root->red = PRBT_BLACK;
+  }
+  *out = prbt_version_create(tree, root, size);
+  if (*out == NULL) {
+    prbt_node_release(tree, root);
+    return DS_ERR_ALLOC;
+  }
+  return DS_OK;
+}
+
+ds_status_t ds_prbt_insert_ex(ds_prbt_t *tree, ds_prbt_version_t *base,
+                              void *key, void *value, ds_prbt_version_t **out) {
+  ds_prbt_t edit;
+  ds_prbt_node_t *root;
+  bool inserted = false, failed = false;
+  ds_status_t st = prbt_edit_args(tree, base, out);
+  if (st != DS_OK) {
+    return st;
+  }
+  if (base->size == (size_t)-1 &&
+      prbt_search_node(tree, base->root, key) == NULL) {
+    return DS_ERR_OVERFLOW;
+  }
+  edit = *tree;
+  root = prbt_insert_rec(&edit, base->root, key, value, &inserted, &failed);
+  if (failed || root == NULL) {
+    prbt_node_release(tree, root);
+    return edit.error;
+  }
+  st = prbt_publish(tree, root, base->size + (inserted ? 1U : 0U), out);
+  return st == DS_OK && !inserted ? DS_EXISTS : st;
 }
 
 ds_prbt_version_t *ds_prbt_insert(ds_prbt_t *tree, ds_prbt_version_t *base,
                                   void *key, void *value) {
-  ds_prbt_version_t *version;
-  ds_prbt_node_t *root;
-  bool inserted;
-  bool failed;
-
-  if (tree == NULL || base == NULL) {
-    return NULL;
-  }
-
-  inserted = false;
-  failed = false;
-  root = prbt_insert_rec(tree, base->root, key, value, &inserted, &failed);
-  if (failed || root == NULL) {
-    prbt_node_release(tree, root);
-    return NULL;
-  }
-  root->red = PRBT_BLACK;
-
-  version = prbt_version_create(tree, root, base->size + (inserted ? 1U : 0U));
-  if (version == NULL) {
-    prbt_node_release(tree, root);
-    return NULL;
-  }
-  return version;
+  ds_prbt_version_t *out = NULL;
+  (void)ds_prbt_insert_ex(tree, base, key, value, &out);
+  return out;
 }
 
 ds_status_t ds_prbt_get(ds_prbt_t *tree, ds_prbt_version_t *version, void *key,
@@ -909,6 +953,9 @@ ds_status_t ds_prbt_get(ds_prbt_t *tree, ds_prbt_version_t *version, void *key,
   if (tree == NULL || version == NULL || out_value == NULL) {
     return DS_ERR_NULL;
   }
+  if (version->owner != tree) {
+    return DS_ERR_INVALID;
+  }
 
   node = prbt_search_node(tree, version->root, key);
   if (node == NULL) {
@@ -918,65 +965,83 @@ ds_status_t ds_prbt_get(ds_prbt_t *tree, ds_prbt_version_t *version, void *key,
   return DS_OK;
 }
 
-ds_prbt_version_t *ds_prbt_remove(ds_prbt_t *tree, ds_prbt_version_t *base,
-                                  void *key) {
-  ds_prbt_version_t *version;
+static ds_status_t prbt_delete(ds_prbt_t *tree, ds_prbt_version_t *base,
+                               void *key, ds_prbt_version_t **out) {
+  ds_prbt_t edit = *tree;
   ds_prbt_node_t *root;
-  bool removed;
-  bool failed;
-
-  if (tree == NULL || base == NULL) {
-    return NULL;
-  }
-  if (prbt_search_node(tree, base->root, key) == NULL) {
-    return NULL;
-  }
-
-  removed = false;
-  failed = false;
-  root = prbt_remove_rec(tree, base->root, key, &removed, &failed);
+  bool removed = false, failed = false;
+  root = prbt_remove_rec(&edit, base->root, key, &removed, &failed);
   if (failed || !removed) {
     prbt_node_release(tree, root);
-    return NULL;
+    return failed ? edit.error : DS_NOT_FOUND;
   }
-  if (root != NULL) {
-    root->red = PRBT_BLACK;
-  }
+  return prbt_publish(tree, root, base->size - 1U, out);
+}
 
-  version = prbt_version_create(tree, root, base->size - 1U);
-  if (version == NULL) {
-    prbt_node_release(tree, root);
-    return NULL;
+ds_status_t ds_prbt_remove_ex(ds_prbt_t *tree, ds_prbt_version_t *base,
+                              void *key, ds_prbt_version_t **out) {
+  ds_status_t st = prbt_edit_args(tree, base, out);
+  if (st != DS_OK) {
+    return st;
   }
-  return version;
+  if (prbt_search_node(tree, base->root, key) == NULL) {
+    return DS_NOT_FOUND;
+  }
+  return prbt_delete(tree, base, key, out);
+}
+
+ds_prbt_version_t *ds_prbt_remove(ds_prbt_t *tree, ds_prbt_version_t *base,
+                                  void *key) {
+  ds_prbt_version_t *out = NULL;
+  (void)ds_prbt_remove_ex(tree, base, key, &out);
+  return out;
+}
+
+ds_status_t ds_prbt_delete_min_ex(ds_prbt_t *tree, ds_prbt_version_t *base,
+                                  ds_prbt_version_t **out) {
+  ds_status_t st = prbt_edit_args(tree, base, out);
+  if (st != DS_OK) {
+    return st;
+  }
+  if (base->root == NULL) {
+    return DS_EMPTY;
+  }
+  return prbt_delete(tree, base, prbt_min_node(base->root)->key, out);
 }
 
 ds_prbt_version_t *ds_prbt_delete_min(ds_prbt_t *tree,
                                       ds_prbt_version_t *base) {
-  ds_prbt_node_t *node;
+  ds_prbt_version_t *out = NULL;
+  (void)ds_prbt_delete_min_ex(tree, base, &out);
+  return out;
+}
 
-  if (tree == NULL || base == NULL || base->root == NULL) {
-    return NULL;
+ds_status_t ds_prbt_delete_max_ex(ds_prbt_t *tree, ds_prbt_version_t *base,
+                                  ds_prbt_version_t **out) {
+  ds_status_t st = prbt_edit_args(tree, base, out);
+  if (st != DS_OK) {
+    return st;
   }
-  node = prbt_min_node(base->root);
-  return ds_prbt_remove(tree, base, node->key);
+  if (base->root == NULL) {
+    return DS_EMPTY;
+  }
+  return prbt_delete(tree, base, prbt_max_node(base->root)->key, out);
 }
 
 ds_prbt_version_t *ds_prbt_delete_max(ds_prbt_t *tree,
                                       ds_prbt_version_t *base) {
-  ds_prbt_node_t *node;
-
-  if (tree == NULL || base == NULL || base->root == NULL) {
-    return NULL;
-  }
-  node = prbt_max_node(base->root);
-  return ds_prbt_remove(tree, base, node->key);
+  ds_prbt_version_t *out = NULL;
+  (void)ds_prbt_delete_max_ex(tree, base, &out);
+  return out;
 }
 
 ds_status_t ds_prbt_visit(ds_prbt_t *tree, ds_prbt_version_t *version,
                           ds_prbt_visit_func_t visit, void *user) {
   if (tree == NULL || version == NULL || visit == NULL) {
     return DS_ERR_NULL;
+  }
+  if (version->owner != tree) {
+    return DS_ERR_INVALID;
   }
   return prbt_visit_node(tree, version->root, NULL, NULL, visit, user);
 }
@@ -986,6 +1051,9 @@ ds_status_t ds_prbt_visit_range(ds_prbt_t *tree, ds_prbt_version_t *version,
                                 ds_prbt_visit_func_t visit, void *user) {
   if (tree == NULL || version == NULL || visit == NULL) {
     return DS_ERR_NULL;
+  }
+  if (version->owner != tree) {
+    return DS_ERR_INVALID;
   }
   if (lower != NULL && upper != NULL &&
       tree->config.compare(lower, upper, tree->config.user) > 0) {
@@ -1006,6 +1074,9 @@ ds_status_t ds_prbt_floor(ds_prbt_t *tree, ds_prbt_version_t *version,
   }
   if (tree == NULL || version == NULL) {
     return DS_ERR_NULL;
+  }
+  if (version->owner != tree) {
+    return DS_ERR_INVALID;
   }
   node = prbt_floor_node(tree, version->root, key);
   if (node == NULL) {
@@ -1032,6 +1103,9 @@ ds_status_t ds_prbt_ceiling(ds_prbt_t *tree, ds_prbt_version_t *version,
   }
   if (tree == NULL || version == NULL) {
     return DS_ERR_NULL;
+  }
+  if (version->owner != tree) {
+    return DS_ERR_INVALID;
   }
   node = prbt_ceiling_node(tree, version->root, key);
   if (node == NULL) {
@@ -1060,6 +1134,9 @@ ds_status_t ds_prbt_predecessor(ds_prbt_t *tree, ds_prbt_version_t *version,
       out_value == NULL) {
     return DS_ERR_NULL;
   }
+  if (version->owner != tree) {
+    return DS_ERR_INVALID;
+  }
   node = prbt_predecessor_node(tree, version->root, key);
   if (node == NULL) {
     return DS_NOT_FOUND;
@@ -1083,6 +1160,9 @@ ds_status_t ds_prbt_successor(ds_prbt_t *tree, ds_prbt_version_t *version,
       out_value == NULL) {
     return DS_ERR_NULL;
   }
+  if (version->owner != tree) {
+    return DS_ERR_INVALID;
+  }
   node = prbt_successor_node(tree, version->root, key);
   if (node == NULL) {
     return DS_NOT_FOUND;
@@ -1100,6 +1180,9 @@ ds_status_t ds_prbt_rank(ds_prbt_t *tree, ds_prbt_version_t *version,
   if (tree == NULL || version == NULL || out_rank == NULL) {
     return DS_ERR_NULL;
   }
+  if (version->owner != tree) {
+    return DS_ERR_INVALID;
+  }
   *out_rank = prbt_rank_node(tree, version->root, key);
   return DS_OK;
 }
@@ -1116,6 +1199,9 @@ ds_status_t ds_prbt_select(ds_prbt_t *tree, ds_prbt_version_t *version,
   }
   if (tree == NULL || version == NULL) {
     return DS_ERR_NULL;
+  }
+  if (version->owner != tree) {
+    return DS_ERR_INVALID;
   }
   if (rank >= version->size) {
     return DS_ERR_RANGE;
@@ -1147,6 +1233,9 @@ ds_status_t ds_prbt_validate(ds_prbt_t *tree, ds_prbt_version_t *version) {
   if (tree == NULL || version == NULL) {
     return DS_ERR_NULL;
   }
+  if (version->owner != tree) {
+    return DS_ERR_INVALID;
+  }
   if (version->root != NULL && prbt_is_red(version->root)) {
     return DS_ERR_STATE;
   }
@@ -1159,14 +1248,16 @@ ds_status_t ds_prbt_validate(ds_prbt_t *tree, ds_prbt_version_t *version) {
   return size == version->size ? DS_OK : DS_ERR_STATE;
 }
 
-void ds_prbt_version_retain(ds_prbt_version_t *version) {
-  if (version != NULL) {
-    version->refs++;
+ds_status_t ds_prbt_version_retain(ds_prbt_version_t *version) {
+  if (version == NULL) {
+    return DS_ERR_NULL;
   }
+  return ds_ref_retain(&version->refs) ? DS_OK : DS_ERR_OVERFLOW;
 }
 
 void ds_prbt_version_release(ds_prbt_t *tree, ds_prbt_version_t *version) {
-  if (tree == NULL || version == NULL) {
+  if (tree == NULL || version == NULL || version->owner != tree ||
+      (version == tree->root && version->refs == 1)) {
     return;
   }
   version->refs--;

@@ -1,4 +1,5 @@
 #include "core/reset.h"
+#include "core/retain.h"
 #include <dsa/core/platform.h>
 #include <dsa/core/checked.h>
 #include <dsa/structures/rrb_vector.h>
@@ -106,17 +107,17 @@ static bool rb_leaf_take(cfg_t *c, node_t *n, const unsigned char *src,
   return true;
 }
 
+/* The last table entry holds the total even for a balanced node.
+ * Radix lookups still skip the table. Computing sizes while rebuilding a
+ * path never needs to descend through the right edge of each sibling. */
 static size_t rb_size(cfg_t *c, const node_t *n, unsigned h) {
-  size_t s = 0;
-  while (h > 0) {
-    if (n->sizes != NULL) {
-      return s + n->sizes[n->count - 1];
-    }
-    s += (n->count - 1) * rb_cap(c, h - 1);
-    n = rb_ckids(n)[n->count - 1];
-    h--;
+  const size_t *table;
+  if (h == 0) {
+    return n->count;
   }
-  return s + n->count;
+  table = (const size_t *)(const void *)((const unsigned char *)n +
+                                         rb_sizes_off(c));
+  return table[n->count - 1];
 }
 
 /* table and balance flag of an inner node at height h from its children */
@@ -160,13 +161,15 @@ static size_t rb_slot(cfg_t *c, const node_t *n, unsigned h, size_t *i) {
 }
 
 /* a path of single-child nodes of height h ending in a leaf holding elem */
-static node_t *rb_chain(cfg_t *c, unsigned h, const void *elem) {
+static node_t *rb_chain(cfg_t *c, unsigned h, const void *elem,
+                        ds_status_t *err) {
   node_t *n = rb_alloc(c, true);
   unsigned k;
   if (n == NULL) {
     return NULL;
   }
   if (!rb_leaf_take(c, n, (const unsigned char *)elem, 1)) {
+    *err = DS_ERR_CALLBACK;
     rb_release_node(c, n, 0);
     return NULL;
   }
@@ -184,21 +187,30 @@ static node_t *rb_chain(cfg_t *c, unsigned h, const void *elem) {
   return n;
 }
 
-/* an inner node at height h with the children [first, first + k) of src
- * (retained); not finished */
-static node_t *rb_inner_from(cfg_t *c, const node_t *src, size_t first,
-                             size_t k) {
+/* Copy an interior node, skipping the child about to be replaced. */
+static node_t *rb_inner_from(cfg_t *c, const node_t *src, size_t skip,
+                             ds_status_t *err) {
   node_t *n = rb_alloc(c, false);
   size_t i;
   if (n == NULL) {
     return NULL;
   }
-  for (i = 0; i < k; i++) {
-    node_t *kid = rb_ckids(src)[first + i];
-    kid->refs++;
+  for (i = 0; i < src->count; i++) {
+    node_t *kid = rb_ckids(src)[i];
+    if (i != skip && !ds_ref_retain(&kid->refs)) {
+      while (i != 0) {
+        i--;
+        if (i != skip) {
+          rb_kids(n)[i]->refs--;
+        }
+      }
+      ds_context_free(c->context, n);
+      *err = DS_ERR_OVERFLOW;
+      return NULL;
+    }
     rb_kids(n)[i] = kid;
   }
-  n->count = k;
+  n->count = src->count;
   return n;
 }
 
@@ -217,14 +229,20 @@ static void rb_assign(ds_rrb_t *out, const ds_rrb_t *in_a,
 }
 
 /* collapse single-child roots */
-static void rb_normalize(cfg_t *c, node_t **root, unsigned *height) {
+static ds_status_t rb_normalize(cfg_t *c, node_t **root, unsigned *height) {
   while (*root != NULL && *height > 0 && (*root)->count == 1) {
     node_t *kid = rb_kids(*root)[0];
-    kid->refs++;
+    if ((*root)->refs == 1) {
+      (*root)->count = 0; /* move the reference out */
+    } else if (!ds_ref_retain(&kid->refs)) {
+      rb_release_node(c, *root, *height);
+      return DS_ERR_OVERFLOW;
+    }
     rb_release_node(c, *root, *height);
     *root = kid;
     (*height)--;
   }
+  return DS_OK;
 }
 
 void ds_rrb_config_init(ds_rrb_config_t *config, size_t elem_size) {
@@ -258,27 +276,35 @@ ds_status_t ds_rrb_init(ds_rrb_t *vec, const ds_rrb_config_t *config) {
   if (vec == NULL || config == NULL) {
     return DS_ERR_NULL;
   }
-  DS_RESET_OBJECT(ds_rrb_t, *vec);
   if (config->bits < 2 || config->bits > 8 || config->elem_size == 0 ||
       (config->destroy_elem != NULL && config->copy_elem == NULL)) {
     return DS_ERR_INVALID;
   }
   if (!ds_size_mul(rb_m(config), config->elem_size, &bytes) ||
-      !ds_size_add(bytes, rb_hdr(), &bytes)) {
+      !ds_size_add(bytes, rb_hdr(), &bytes) ||
+      !ds_size_mul_add(rb_m(config), sizeof(node_t *), rb_hdr(), &bytes) ||
+      !ds_size_align(bytes, DS_MAX_ALIGN, &bytes) ||
+      !ds_size_mul_add(rb_m(config), sizeof(size_t), bytes, &bytes) ||
+      !ds_size_mul(2 * rb_m(config), sizeof(node_t *), &bytes) ||
+      !ds_size_mul(2 * rb_m(config), sizeof(size_t), &bytes)) {
     return DS_ERR_OVERFLOW;
   }
+  DS_RESET_OBJECT(ds_rrb_t, *vec);
   vec->config = config;
   return DS_OK;
 }
 
-void ds_rrb_copy(const ds_rrb_t *vec, ds_rrb_t *out) {
-  if (vec == NULL || out == NULL || vec == out) {
-    return;
+ds_status_t ds_rrb_copy(const ds_rrb_t *vec, ds_rrb_t *out) {
+  if (vec == NULL || out == NULL || vec->config == NULL) {
+    return DS_ERR_NULL;
   }
-  if (vec->root != NULL) {
-    vec->root->refs++;
+  if (vec != out) {
+    if (vec->root != NULL && !ds_ref_retain(&vec->root->refs)) {
+      return DS_ERR_OVERFLOW;
+    }
+    *out = *vec;
   }
-  *out = *vec;
+  return DS_OK;
 }
 
 void ds_rrb_release(ds_rrb_t *vec) {
@@ -311,7 +337,7 @@ const void *ds_rrb_get(const ds_rrb_t *vec, size_t index) {
 /* ---- set ---- */
 
 static node_t *rb_set(cfg_t *c, const node_t *n, unsigned h, size_t i,
-                      const void *elem) {
+                      const void *elem, ds_status_t *err) {
   node_t *m;
   if (h == 0) {
     m = rb_alloc(c, true);
@@ -323,25 +349,27 @@ static node_t *rb_set(cfg_t *c, const node_t *n, unsigned h, size_t i,
         !rb_leaf_take(c, m, rb_celems(n) + (i + 1) * c->elem_size,
                       n->count - i - 1)) {
       rb_release_node(c, m, 0);
+      *err = DS_ERR_CALLBACK;
       return NULL;
     }
     return m;
   } else {
     size_t slot = rb_slot(c, n, h, &i);
-    node_t *kid = rb_set(c, rb_ckids(n)[slot], h - 1, i, elem);
+    node_t *kid = rb_set(c, rb_ckids(n)[slot], h - 1, i, elem, err);
     if (kid == NULL) {
       return NULL;
     }
-    m = rb_inner_from(c, n, 0, n->count);
+    m = rb_inner_from(c, n, slot, err);
     if (m == NULL) {
       rb_release_node(c, kid, h - 1);
       return NULL;
     }
-    rb_release_node(c, rb_kids(m)[slot], h - 1);
     rb_kids(m)[slot] = kid;
     m->sizes = n->sizes == NULL ? NULL : rb_table(c, m);
     if (m->sizes != NULL) {
       memcpy(m->sizes, n->sizes, n->count * sizeof(size_t));
+    } else {
+      rb_table(c, m)[n->count - 1] = rb_size(c, n, h);
     }
     return m;
   }
@@ -350,15 +378,16 @@ static node_t *rb_set(cfg_t *c, const node_t *n, unsigned h, size_t i,
 ds_status_t ds_rrb_set(const ds_rrb_t *vec, size_t index, const void *elem,
                        ds_rrb_t *out) {
   node_t *root;
-  if (vec == NULL || elem == NULL || out == NULL) {
+  ds_status_t err = DS_ERR_ALLOC;
+  if (vec == NULL || elem == NULL || out == NULL || vec->config == NULL) {
     return DS_ERR_NULL;
   }
   if (index >= vec->size) {
     return DS_ERR_RANGE;
   }
-  root = rb_set(vec->config, vec->root, vec->height, index, elem);
+  root = rb_set(vec->config, vec->root, vec->height, index, elem, &err);
   if (root == NULL) {
-    return DS_ERR_ALLOC;
+    return err;
   }
   rb_assign(out, vec, NULL, root, vec->height, vec->size, vec->config);
   return DS_OK;
@@ -382,12 +411,13 @@ static ds_status_t rb_push(cfg_t *c, const node_t *n, unsigned h,
     if (!rb_leaf_take(c, m, rb_celems(n), n->count) ||
         !rb_leaf_take(c, m, (const unsigned char *)elem, 1)) {
       rb_release_node(c, m, 0);
-      return DS_ERR_ALLOC;
+      return DS_ERR_CALLBACK;
     }
     *out = m;
     return DS_OK;
   } else {
     node_t *kid;
+    ds_status_t err = DS_ERR_ALLOC;
     ds_status_t st = rb_push(c, rb_ckids(n)[n->count - 1], h - 1, elem, &kid);
     if (st != DS_OK) {
       return st;
@@ -396,23 +426,22 @@ static ds_status_t rb_push(cfg_t *c, const node_t *n, unsigned h,
       if (n->count == rb_m(c)) {
         return DS_OK;
       }
-      kid = rb_chain(c, h - 1, elem);
+      kid = rb_chain(c, h - 1, elem, &err);
       if (kid == NULL) {
-        return DS_ERR_ALLOC;
+        return err;
       }
-      m = rb_inner_from(c, n, 0, n->count);
+      m = rb_inner_from(c, n, n->count, &err);
       if (m == NULL) {
         rb_release_node(c, kid, h - 1);
-        return DS_ERR_ALLOC;
+        return err;
       }
       rb_kids(m)[m->count++] = kid;
     } else {
-      m = rb_inner_from(c, n, 0, n->count);
+      m = rb_inner_from(c, n, n->count - 1, &err);
       if (m == NULL) {
         rb_release_node(c, kid, h - 1);
-        return DS_ERR_ALLOC;
+        return err;
       }
-      rb_release_node(c, rb_kids(m)[m->count - 1], h - 1);
       rb_kids(m)[m->count - 1] = kid;
     }
     rb_finish(c, m, h);
@@ -426,7 +455,7 @@ ds_status_t ds_rrb_push_back(const ds_rrb_t *vec, const void *elem,
   cfg_t *c;
   node_t *root;
   unsigned height;
-  ds_status_t st;
+  ds_status_t st, err = DS_ERR_ALLOC;
   if (vec == NULL || elem == NULL || out == NULL || vec->config == NULL) {
     return DS_ERR_NULL;
   }
@@ -436,9 +465,9 @@ ds_status_t ds_rrb_push_back(const ds_rrb_t *vec, const void *elem,
   c = vec->config;
   height = vec->height;
   if (vec->root == NULL) {
-    root = rb_chain(c, 0, elem);
+    root = rb_chain(c, 0, elem, &err);
     if (root == NULL) {
-      return DS_ERR_ALLOC;
+      return err;
     }
   } else {
     st = rb_push(c, vec->root, vec->height, elem, &root);
@@ -447,16 +476,20 @@ ds_status_t ds_rrb_push_back(const ds_rrb_t *vec, const void *elem,
     }
     if (root == NULL) {
       /* a full tree: a new root over it and a fresh path */
-      node_t *path = rb_chain(c, vec->height, elem);
+      node_t *path = rb_chain(c, vec->height, elem, &err);
       if (path == NULL) {
-        return DS_ERR_ALLOC;
+        return err;
       }
       root = rb_alloc(c, false);
       if (root == NULL) {
         rb_release_node(c, path, vec->height);
         return DS_ERR_ALLOC;
       }
-      vec->root->refs++;
+      if (!ds_ref_retain(&vec->root->refs)) {
+        rb_release_node(c, path, vec->height);
+        rb_release_node(c, root, vec->height + 1);
+        return DS_ERR_OVERFLOW;
+      }
       rb_kids(root)[0] = vec->root;
       rb_kids(root)[1] = path;
       root->count = 2;
@@ -483,12 +516,13 @@ static ds_status_t rb_pop(cfg_t *c, const node_t *n, unsigned h,
     }
     if (!rb_leaf_take(c, m, rb_celems(n), n->count - 1)) {
       rb_release_node(c, m, 0);
-      return DS_ERR_ALLOC;
+      return DS_ERR_CALLBACK;
     }
     *out = m;
     return DS_OK;
   } else {
     node_t *kid;
+    ds_status_t err = DS_ERR_ALLOC;
     ds_status_t st = rb_pop(c, rb_ckids(n)[n->count - 1], h - 1, &kid);
     if (st != DS_OK) {
       return st;
@@ -496,12 +530,11 @@ static ds_status_t rb_pop(cfg_t *c, const node_t *n, unsigned h,
     if (kid == NULL && n->count == 1) {
       return DS_OK;
     }
-    m = rb_inner_from(c, n, 0, n->count);
+    m = rb_inner_from(c, n, n->count - 1, &err);
     if (m == NULL) {
       rb_release_node(c, kid, h - 1);
-      return DS_ERR_ALLOC;
+      return err;
     }
-    rb_release_node(c, rb_kids(m)[m->count - 1], h - 1);
     if (kid == NULL) {
       m->count--;
     } else {
@@ -530,122 +563,106 @@ ds_status_t ds_rrb_pop_back(const ds_rrb_t *vec, void *out_elem,
   if (st != DS_OK) {
     return st;
   }
+  height = vec->height;
+  st = rb_normalize(c, &root, &height);
+  if (st != DS_OK) {
+    return st;
+  }
   if (out_elem != NULL &&
       !rb_put(c, out_elem, ds_rrb_get(vec, vec->size - 1))) {
-    rb_release_node(c, root, vec->height);
-    return DS_ERR_ALLOC;
+    rb_release_node(c, root, height);
+    return DS_ERR_CALLBACK;
   }
-  height = vec->height;
-  rb_normalize(c, &root, &height);
   rb_assign(out, vec, NULL, root, root == NULL ? 0 : height, vec->size - 1, c);
   return DS_OK;
 }
 
 /* ---- slicing ---- */
 
-/* the first k elements of n (1 <= k <= size) */
-static node_t *rb_take(cfg_t *c, node_t *n, unsigned h, size_t k) {
+/* Nonempty [from, to). Retain complete subtrees. Recursion visits only
+ * boundary paths and clones only elements that will survive the slice. */
+static ds_status_t rb_slice(cfg_t *c, node_t *n, unsigned h, size_t from,
+                            size_t to, node_t **out) {
   node_t *m;
-  size_t slot;
-  size_t i;
-  node_t *kid;
-  if (k == rb_size(c, n, h)) {
-    n->refs++;
-    return n;
+  if (from == 0 && to == rb_size(c, n, h)) {
+    if (!ds_ref_retain(&n->refs)) {
+      return DS_ERR_OVERFLOW;
+    }
+    *out = n;
+    return DS_OK;
+  }
+  m = rb_alloc(c, h == 0);
+  if (m == NULL) {
+    return DS_ERR_ALLOC;
   }
   if (h == 0) {
-    m = rb_alloc(c, true);
-    if (m != NULL && !rb_leaf_take(c, m, rb_elems(n), k)) {
+    if (!rb_leaf_take(c, m, rb_elems(n) + from * c->elem_size, to - from)) {
       rb_release_node(c, m, 0);
-      m = NULL;
+      return DS_ERR_CALLBACK;
     }
-    return m;
-  }
-  i = k - 1;
-  slot = rb_slot(c, n, h, &i);
-  kid = rb_take(c, rb_kids(n)[slot], h - 1, i + 1);
-  if (kid == NULL) {
-    return NULL;
-  }
-  m = rb_inner_from(c, n, 0, slot);
-  if (m == NULL) {
-    rb_release_node(c, kid, h - 1);
-    return NULL;
-  }
-  rb_kids(m)[m->count++] = kid;
-  rb_finish(c, m, h);
-  return m;
-}
-
-/* the elements of n from k on (k < size) */
-static node_t *rb_drop(cfg_t *c, node_t *n, unsigned h, size_t k) {
-  node_t *m;
-  size_t slot;
-  size_t i;
-  node_t *kid;
-  if (k == 0) {
-    n->refs++;
-    return n;
-  }
-  if (h == 0) {
-    m = rb_alloc(c, true);
-    if (m != NULL &&
-        !rb_leaf_take(c, m, rb_elems(n) + k * c->elem_size, n->count - k)) {
-      rb_release_node(c, m, 0);
-      m = NULL;
+  } else {
+    size_t i = rb_slot(c, n, h, &from);
+    size_t end = to - 1;
+    size_t last = rb_slot(c, n, h, &end);
+    for (; i <= last; i++) {
+      node_t *kid = rb_kids(n)[i];
+      size_t stop = i == last ? end + 1 : rb_size(c, kid, h - 1);
+      ds_status_t st = rb_slice(c, kid, h - 1, from, stop,
+                                &rb_kids(m)[m->count]);
+      if (st != DS_OK) {
+        rb_release_node(c, m, h);
+        return st;
+      }
+      m->count++;
+      from = 0;
     }
-    return m;
+    rb_finish(c, m, h);
   }
-  i = k;
-  slot = rb_slot(c, n, h, &i);
-  kid = rb_drop(c, rb_kids(n)[slot], h - 1, i);
-  if (kid == NULL) {
-    return NULL;
-  }
-  m = rb_alloc(c, false);
-  if (m == NULL) {
-    rb_release_node(c, kid, h - 1);
-    return NULL;
-  }
-  rb_kids(m)[0] = kid;
-  m->count = 1;
-  for (i = slot + 1; i < n->count; i++) {
-    rb_kids(n)[i]->refs++;
-    rb_kids(m)[m->count++] = rb_kids(n)[i];
-  }
-  rb_finish(c, m, h);
-  return m;
+  *out = m;
+  return DS_OK;
 }
 
 ds_status_t ds_rrb_slice(const ds_rrb_t *vec, size_t from, size_t to,
                          ds_rrb_t *out) {
   cfg_t *c;
-  node_t *taken;
-  node_t *root;
+  node_t *root, *n;
   unsigned height;
+  size_t size;
+  ds_status_t st;
   if (vec == NULL || out == NULL || vec->config == NULL) {
     return DS_ERR_NULL;
   }
   if (from > to || to > vec->size) {
     return DS_ERR_RANGE;
   }
+  if (from == 0 && to == vec->size) {
+    return ds_rrb_copy(vec, out);
+  }
   c = vec->config;
   if (from == to) {
     rb_assign(out, vec, NULL, NULL, 0, 0, c);
     return DS_OK;
   }
-  taken = rb_take(c, vec->root, vec->height, to);
-  if (taken == NULL) {
-    return DS_ERR_ALLOC;
-  }
-  root = rb_drop(c, taken, vec->height, from);
-  rb_release_node(c, taken, vec->height);
-  if (root == NULL) {
-    return DS_ERR_ALLOC;
-  }
+  size = to - from;
+  n = vec->root;
   height = vec->height;
-  rb_normalize(c, &root, &height);
-  rb_assign(out, vec, NULL, root, height, to - from, c);
+  /* Descend to the lowest common ancestor without building unary roots. */
+  while (height > 0) {
+    size_t start = from, end = to - 1;
+    size_t first = rb_slot(c, n, height, &start);
+    if (first != rb_slot(c, n, height, &end)) {
+      break;
+    }
+    n = rb_kids(n)[first];
+    height--;
+    from = start;
+    to = end + 1;
+  }
+  st = rb_slice(c, n, height, from, to, &root);
+  if (st != DS_OK) {
+    return st;
+  }
+  rb_assign(out, vec, NULL, root, height, size, c);
   return DS_OK;
 }
 
@@ -655,13 +672,13 @@ ds_status_t ds_rrb_slice(const ds_rrb_t *vec, size_t from, size_t to,
  * their number; at most E more nodes than ceil(total / M) remain */
 static size_t rb_plan(cfg_t *c, size_t *s, size_t n) {
   size_t m = rb_m(c);
-  size_t total = 0;
+  unsigned long total = 0; /* at most 2 * 256 * 256 slots */
   size_t opt;
   size_t i;
   for (i = 0; i < n; i++) {
     total += s[i];
   }
-  opt = (total + m - 1) / m;
+  opt = (size_t)((total + m - 1) / m);
   i = 0;
   while (n > opt + RB_E) {
     size_t r;
@@ -686,18 +703,21 @@ static size_t rb_plan(cfg_t *c, size_t *s, size_t n) {
 }
 
 /* rebuild the nodes of height h in all[0 .. n) to the item counts of the
- * plan; nodes the plan leaves alone are shared. *count gets the number
- * of nodes in out. */
-static ds_status_t rb_redistribute(cfg_t *c, node_t **all, size_t n,
+ * plan. Nodes the plan leaves alone are shared. */
+static ds_status_t rb_redistribute(cfg_t *c, node_t **all,
                                    unsigned h, const size_t *plan,
                                    size_t planned, node_t **out) {
+  ds_status_t err = DS_ERR_ALLOC;
   size_t oi = 0; /* the old node feeding the next items */
   size_t oo = 0; /* items of it already used */
   size_t p;
   for (p = 0; p < planned; p++) {
     node_t *m;
     if (oo == 0 && all[oi]->count == plan[p]) {
-      all[oi]->refs++;
+      if (!ds_ref_retain(&all[oi]->refs)) {
+        err = DS_ERR_OVERFLOW;
+        goto fail;
+      }
       out[p] = all[oi];
       oi++;
       continue;
@@ -714,13 +734,18 @@ static ds_status_t rb_redistribute(cfg_t *c, node_t **all, size_t n,
       if (h == 0) {
         if (!rb_leaf_take(c, m, rb_elems(all[oi]) + oo * c->elem_size, k)) {
           rb_release_node(c, m, 0);
+          err = DS_ERR_CALLBACK;
           goto fail;
         }
       } else {
         size_t i;
         for (i = 0; i < k; i++) {
           node_t *kid = rb_kids(all[oi])[oo + i];
-          kid->refs++;
+          if (!ds_ref_retain(&kid->refs)) {
+            rb_release_node(c, m, h);
+            err = DS_ERR_OVERFLOW;
+            goto fail;
+          }
           rb_kids(m)[m->count++] = kid;
         }
       }
@@ -735,25 +760,32 @@ static ds_status_t rb_redistribute(cfg_t *c, node_t **all, size_t n,
     }
     out[p] = m;
   }
-  (void)n;
   return DS_OK;
 fail:
   while (p-- > 0) {
     rb_release_node(c, out[p], h);
   }
-  return DS_ERR_ALLOC;
+  return err;
 }
+
+/* Each recursive level finishes before its parent starts packing. Share
+ * these buffers across the whole join, including both boundary paths. */
+typedef struct rb_work {
+  node_t **all;
+  node_t **fresh;
+  size_t *plan;
+} rb_work_t;
 
 /* the concatenation of l (height hl) and r (height hr) as a node of
  * height H + 1, H = max(hl, hr), with one or two children */
 static ds_status_t rb_cat(cfg_t *c, node_t *l, unsigned hl, node_t *r,
-                          unsigned hr, node_t **out) {
+                          unsigned hr, rb_work_t *work, node_t **out) {
   size_t m = rb_m(c);
   unsigned top = hl > hr ? hl : hr;
   node_t *mid = NULL;
-  node_t **all = NULL;
-  node_t **fresh = NULL;
-  size_t *plan = NULL;
+  node_t **all = work->all;
+  node_t **fresh = work->fresh;
+  size_t *plan = work->plan;
   size_t n = 0;
   size_t planned;
   size_t i;
@@ -769,16 +801,24 @@ static ds_status_t rb_cat(cfg_t *c, node_t *l, unsigned hl, node_t *r,
       node_t *leaf = rb_alloc(c, true);
       if (leaf == NULL || !rb_leaf_take(c, leaf, rb_elems(l), l->count) ||
           !rb_leaf_take(c, leaf, rb_elems(r), r->count)) {
+        st = leaf == NULL ? DS_ERR_ALLOC : DS_ERR_CALLBACK;
         rb_release_node(c, leaf, 0);
         rb_release_node(c, res, 1);
-        return DS_ERR_ALLOC;
+        return st;
       }
       rb_kids(res)[0] = leaf;
       res->count = 1;
     } else {
-      l->refs++;
-      r->refs++;
+      if (!ds_ref_retain(&l->refs)) {
+        rb_release_node(c, res, 1);
+        return DS_ERR_OVERFLOW;
+      }
       rb_kids(res)[0] = l;
+      res->count = 1;
+      if (!ds_ref_retain(&r->refs)) {
+        rb_release_node(c, res, 1);
+        return DS_ERR_OVERFLOW;
+      }
       rb_kids(res)[1] = r;
       res->count = 2;
     }
@@ -787,27 +827,18 @@ static ds_status_t rb_cat(cfg_t *c, node_t *l, unsigned hl, node_t *r,
     return DS_OK;
   }
   if (hl > hr) {
-    st = rb_cat(c, rb_kids(l)[l->count - 1], hl - 1, r, hr, &mid);
+    st = rb_cat(c, rb_kids(l)[l->count - 1], hl - 1, r, hr, work, &mid);
   } else if (hl < hr) {
-    st = rb_cat(c, l, hl, rb_kids(r)[0], hr - 1, &mid);
+    st = rb_cat(c, l, hl, rb_kids(r)[0], hr - 1, work, &mid);
   } else {
     st = rb_cat(c, rb_kids(l)[l->count - 1], hl - 1, rb_kids(r)[0], hr - 1,
-                &mid);
+                work, &mid);
   }
   if (st != DS_OK) {
     return st;
   }
   /* the children of height top - 1: l's but its last, mid's, r's but its
    * first */
-  all =
-      (node_t **)ds_context_alloc(c->context, (2 * m + 4) * sizeof(node_t *));
-  fresh =
-      (node_t **)ds_context_alloc(c->context, (2 * m + 4) * sizeof(node_t *));
-  plan = (size_t *)ds_context_calloc(c->context, 2 * m + 4, sizeof(size_t));
-  if (all == NULL || fresh == NULL || plan == NULL) {
-    st = DS_ERR_ALLOC;
-    goto done;
-  }
   if (hl == top) {
     for (i = 0; i + 1 < l->count; i++) {
       all[n++] = rb_kids(l)[i];
@@ -825,7 +856,7 @@ static ds_status_t rb_cat(cfg_t *c, node_t *l, unsigned hl, node_t *r,
     plan[i] = all[i]->count;
   }
   planned = rb_plan(c, plan, n);
-  st = rb_redistribute(c, all, n, top - 1, plan, planned, fresh);
+  st = rb_redistribute(c, all, top - 1, plan, planned, fresh);
   if (st != DS_OK) {
     goto done;
   }
@@ -864,9 +895,6 @@ static ds_status_t rb_cat(cfg_t *c, node_t *l, unsigned hl, node_t *r,
   }
 done:
   rb_release_node(c, mid, top);
-  ds_context_free(c->context, all);
-  ds_context_free(c->context, fresh);
-  ds_context_free(c->context, plan);
   *out = res;
   return st;
 }
@@ -876,12 +904,14 @@ ds_status_t ds_rrb_concat(const ds_rrb_t *a, const ds_rrb_t *b,
   cfg_t *c;
   node_t *res;
   node_t *root;
+  rb_work_t work = {0};
   unsigned height;
   ds_status_t st;
-  if (a == NULL || b == NULL || out == NULL || a->config == NULL) {
+  if (a == NULL || b == NULL || out == NULL || a->config == NULL ||
+      b->config == NULL) {
     return DS_ERR_NULL;
   }
-  if (b->config != a->config && b->root != NULL) {
+  if (b->config != a->config) {
     return DS_ERR_INVALID;
   }
   c = a->config;
@@ -890,19 +920,50 @@ ds_status_t ds_rrb_concat(const ds_rrb_t *a, const ds_rrb_t *b,
   }
   if (a->root == NULL || b->root == NULL) {
     const ds_rrb_t *keep = a->root == NULL ? b : a;
-    if (keep->root != NULL) {
-      keep->root->refs++;
+    if (out == keep) {
+      return DS_OK;
+    }
+    if (keep->root != NULL && !ds_ref_retain(&keep->root->refs)) {
+      return DS_ERR_OVERFLOW;
     }
     rb_assign(out, a, b, keep->root, keep->height, keep->size, c);
     return DS_OK;
   }
-  st = rb_cat(c, a->root, a->height, b->root, b->height, &res);
+  if (a->height != 0 || b->height != 0) {
+    /* At most M - 1 from each side and two from the middle. */
+    size_t slots = 2 * rb_m(c);
+    work.all = (node_t **)ds_context_alloc_array(c->context, slots,
+                                                sizeof(*work.all));
+    if (work.all == NULL) {
+      return DS_ERR_ALLOC;
+    }
+    work.fresh = (node_t **)ds_context_alloc_array(c->context, slots,
+                                                  sizeof(*work.fresh));
+    if (work.fresh == NULL) {
+      ds_context_free(c->context, work.all);
+      return DS_ERR_ALLOC;
+    }
+    work.plan = (size_t *)ds_context_alloc_array(c->context, slots,
+                                                sizeof(*work.plan));
+    if (work.plan == NULL) {
+      ds_context_free(c->context, work.fresh);
+      ds_context_free(c->context, work.all);
+      return DS_ERR_ALLOC;
+    }
+  }
+  st = rb_cat(c, a->root, a->height, b->root, b->height, &work, &res);
+  ds_context_free(c->context, work.plan);
+  ds_context_free(c->context, work.fresh);
+  ds_context_free(c->context, work.all);
   if (st != DS_OK) {
     return st;
   }
   height = (a->height > b->height ? a->height : b->height) + 1;
   root = res;
-  rb_normalize(c, &root, &height);
+  st = rb_normalize(c, &root, &height);
+  if (st != DS_OK) {
+    return st;
+  }
   rb_assign(out, a, b, root, height, a->size + b->size, c);
   return DS_OK;
 }
@@ -911,11 +972,12 @@ ds_status_t ds_rrb_concat(const ds_rrb_t *a, const ds_rrb_t *b,
 
 static ds_status_t rb_single(const ds_rrb_t *vec, const void *elem,
                              ds_rrb_t *one) {
+  ds_status_t err = DS_ERR_ALLOC;
   one->config = vec->config;
   one->size = 1;
   one->height = 0;
-  one->root = rb_chain(vec->config, 0, elem);
-  return one->root == NULL ? DS_ERR_ALLOC : DS_OK;
+  one->root = rb_chain(vec->config, 0, elem, &err);
+  return one->root == NULL ? err : DS_OK;
 }
 
 ds_status_t ds_rrb_push_front(const ds_rrb_t *vec, const void *elem,
@@ -924,6 +986,9 @@ ds_status_t ds_rrb_push_front(const ds_rrb_t *vec, const void *elem,
   ds_status_t st;
   if (vec == NULL || elem == NULL || out == NULL || vec->config == NULL) {
     return DS_ERR_NULL;
+  }
+  if (vec->size == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
   }
   st = rb_single(vec, elem, &one);
   if (st == DS_OK) {
@@ -938,8 +1003,11 @@ ds_status_t ds_rrb_split(const ds_rrb_t *vec, size_t at, ds_rrb_t *left,
   ds_rrb_t l;
   ds_rrb_t r;
   ds_status_t st;
-  if (vec == NULL || left == NULL || right == NULL || left == right) {
+  if (vec == NULL || left == NULL || right == NULL || vec->config == NULL) {
     return DS_ERR_NULL;
+  }
+  if (left == right) {
+    return DS_ERR_INVALID;
   }
   if (at > vec->size) {
     return DS_ERR_RANGE;
@@ -976,6 +1044,9 @@ ds_status_t ds_rrb_insert(const ds_rrb_t *vec, size_t at, const void *elem,
   }
   if (at > vec->size) {
     return DS_ERR_RANGE;
+  }
+  if (vec->size == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
   }
   if (at == vec->size) {
     return ds_rrb_push_back(vec, elem, out);
@@ -1027,7 +1098,7 @@ ds_status_t ds_rrb_remove(const ds_rrb_t *vec, size_t at, void *out_elem,
   if (st == DS_OK && out_elem != NULL &&
       !rb_put(vec->config, out_elem, ds_rrb_get(vec, at))) {
     ds_rrb_release(&res);
-    st = DS_ERR_ALLOC;
+    st = DS_ERR_CALLBACK;
   }
   ds_rrb_release(&l);
   ds_rrb_release(&r);
@@ -1097,7 +1168,7 @@ static bool rb_check_node(cfg_t *c, node_t *n, unsigned h, size_t *size) {
       return false;
     }
   }
-  if (balanced != (n->sizes == NULL)) {
+  if (rb_size(c, n, h) != acc || balanced != (n->sizes == NULL)) {
     return false; /* a table exactly when radix indexing would fail */
   }
   *size = acc;

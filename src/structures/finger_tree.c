@@ -1,3 +1,4 @@
+#include "core/retain.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/finger_tree.h>
 #include <string.h>
@@ -6,22 +7,24 @@
  * Items are the elements (kind 0) and the 2-3 nodes built from them
  * (kind 2 or 3); a tree is empty (NULL), a single item, or deep: a
  * prefix and a suffix digit of 1-4 items around a middle tree of nodes.
- * Every constructor retains what it stores and every helper returns
- * fresh references (or reports failure, having released its
- * temporaries), so arguments are never consumed. Recursion follows the
- * nesting depth, which is O(log n).
+ * Constructors retain their children. Views and splits borrow the selected
+ * item from the original tree until the new roots are ready. Builders
+ * release partially constructed paths on failure. Cached lengths bound
+ * the depth even when repeatedly concatenating a tree with itself.
  */
 
 typedef const ds_ftree_config_t cfg_t;
 
 typedef struct fi {
   size_t refs;
+  size_t size;
   int kind;
   struct fi *c[3];
 } fi_t;
 
 typedef struct ds_ftree_tree {
   size_t refs;
+  size_t size;
   int deep;
   fi_t *pr[4];
   fi_t *sf[4];
@@ -30,7 +33,18 @@ typedef struct ds_ftree_tree {
   struct ds_ftree_tree *mid;
 } ft_t;
 
-#define FT_LEVELS 130 /* scratch levels for split and lookup */
+typedef struct ft_build {
+  cfg_t *cfg;
+  ds_status_t error;
+} ft_build_t;
+
+static bool ft_retain(ft_build_t *work, size_t *refs) {
+  if (!ds_ref_retain(refs)) {
+    work->error = DS_ERR_OVERFLOW;
+    return false;
+  }
+  return true;
+}
 
 static size_t ft_align(size_t x) {
   size_t r = x;
@@ -91,43 +105,63 @@ static void ft_release(cfg_t *c, ft_t *t) {
   ds_context_free(c->context, t);
 }
 
-static fi_t *fi_elem(cfg_t *c, const void *elem) {
+static fi_t *fi_elem(ft_build_t *work, const void *elem, bool take) {
+  cfg_t *c = work->cfg;
   fi_t *x = (fi_t *)ds_context_alloc(c->context, fi_eoff(c) + c->elem_size);
   if (x == NULL) {
     return NULL;
   }
   x->refs = 1;
+  x->size = 1;
   x->kind = 0;
   x->c[0] = x->c[1] = x->c[2] = NULL;
-  memcpy(fi_e(c, x), elem, c->elem_size);
-  c->measure(fi_m(x), elem, c->user);
+  if (!take && c->copy_elem != NULL) {
+    if (!c->copy_elem(fi_e(c, x), elem, c->user)) {
+      work->error = DS_ERR_CALLBACK;
+      ds_context_free(c->context, x);
+      return NULL;
+    }
+  } else {
+    memcpy(fi_e(c, x), elem, c->elem_size);
+  }
+  c->measure(fi_m(x), fi_e(c, x), c->user);
   return x;
 }
 
-static fi_t *fi_node(cfg_t *c, fi_t *a, fi_t *b, fi_t *d) {
+static fi_t *fi_node(ft_build_t *work, fi_t *a, fi_t *b, fi_t *d) {
+  cfg_t *c = work->cfg;
   fi_t *x = (fi_t *)ds_context_alloc(c->context, fi_eoff(c));
   if (x == NULL) {
     return NULL;
   }
   x->refs = 1;
-  x->kind = d != NULL ? 3 : 2;
+  x->size = a->size + b->size + (d != NULL ? d->size : 0);
+  x->kind = 0;
   x->c[0] = a;
   x->c[1] = b;
   x->c[2] = d;
-  a->refs++;
-  b->refs++;
+  while (x->kind < (d != NULL ? 3 : 2)) {
+    if (!ft_retain(work, &x->c[x->kind]->refs)) {
+      while (x->kind != 0) {
+        x->c[--x->kind]->refs--;
+      }
+      ds_context_free(c->context, x);
+      return NULL;
+    }
+    x->kind++;
+  }
   memcpy(fi_m(x), fi_m(a), c->measure_size);
   c->combine(fi_m(x), fi_m(x), fi_m(b), c->user);
   if (d != NULL) {
-    d->refs++;
     c->combine(fi_m(x), fi_m(x), fi_m(d), c->user);
   }
   return x;
 }
 
 /* deep tree (npr, nsf in 1..4) or, with nsf == 0, a single item */
-static ft_t *ft_make(cfg_t *c, fi_t *const *pr, size_t npr, ft_t *mid,
+static ft_t *ft_make(ft_build_t *work, fi_t *const *pr, size_t npr, ft_t *mid,
                      fi_t *const *sf, size_t nsf) {
+  cfg_t *c = work->cfg;
   ft_t *t = (ft_t *)ds_context_alloc(c->context, ft_moff() + c->measure_size);
   size_t i;
   if (t == NULL) {
@@ -135,46 +169,57 @@ static ft_t *ft_make(cfg_t *c, fi_t *const *pr, size_t npr, ft_t *mid,
   }
   t->refs = 1;
   t->deep = nsf > 0;
-  t->npr = npr;
-  t->nsf = nsf;
-  t->mid = mid;
-  if (mid != NULL) {
-    mid->refs++;
+  t->npr = t->nsf = 0;
+  if (mid != NULL && !ft_retain(work, &mid->refs)) {
+    ds_context_free(c->context, t);
+    return NULL;
   }
+  t->mid = mid;
+  t->size = mid != NULL ? mid->size : 0;
   memcpy(ft_mw(t), c->identity, c->measure_size);
   for (i = 0; i < npr; i++) {
-    t->pr[i] = pr[i];
-    pr[i]->refs++;
+    if (!ft_retain(work, &pr[i]->refs)) {
+      ft_release(c, t);
+      return NULL;
+    }
+    t->pr[t->npr++] = pr[i];
+    t->size += pr[i]->size;
     c->combine(ft_mw(t), ft_mw(t), fi_m(pr[i]), c->user);
   }
   if (mid != NULL) {
     c->combine(ft_mw(t), ft_mw(t), ft_m(c, mid), c->user);
   }
   for (i = 0; i < nsf; i++) {
-    t->sf[i] = sf[i];
-    sf[i]->refs++;
+    if (!ft_retain(work, &sf[i]->refs)) {
+      ft_release(c, t);
+      return NULL;
+    }
+    t->sf[t->nsf++] = sf[i];
+    t->size += sf[i]->size;
     c->combine(ft_mw(t), ft_mw(t), fi_m(sf[i]), c->user);
   }
   return t;
 }
 
 /* tree of up to 5 items */
-static bool ft_from_items(cfg_t *c, fi_t *const *items, size_t n, ft_t **out) {
+static bool ft_from_items(ft_build_t *work, fi_t *const *items, size_t n,
+                          ft_t **out) {
   if (n == 0) {
     *out = NULL;
     return true;
   }
-  *out = n == 1 ? ft_make(c, items, 1, NULL, NULL, 0)
-                : ft_make(c, items, 1, NULL, items + 1, n - 1);
+  *out = n == 1 ? ft_make(work, items, 1, NULL, NULL, 0)
+                : ft_make(work, items, 1, NULL, items + 1, n - 1);
   return *out != NULL;
 }
 
-static bool ft_push_front(cfg_t *c, ft_t *t, fi_t *x, ft_t **out) {
+static bool ft_push_front(ft_build_t *work, ft_t *t, fi_t *x, ft_t **out) {
+  cfg_t *c = work->cfg;
   fi_t *items[2];
   if (t == NULL) {
-    *out = ft_make(c, &x, 1, NULL, NULL, 0);
+    *out = ft_make(work, &x, 1, NULL, NULL, 0);
   } else if (!t->deep) {
-    *out = ft_make(c, &x, 1, NULL, t->pr, 1);
+    *out = ft_make(work, &x, 1, NULL, t->pr, 1);
   } else if (t->npr < 4) {
     fi_t *pr[4];
     size_t i;
@@ -182,32 +227,33 @@ static bool ft_push_front(cfg_t *c, ft_t *t, fi_t *x, ft_t **out) {
     for (i = 0; i < t->npr; i++) {
       pr[i + 1] = t->pr[i];
     }
-    *out = ft_make(c, pr, t->npr + 1, t->mid, t->sf, t->nsf);
+    *out = ft_make(work, pr, t->npr + 1, t->mid, t->sf, t->nsf);
   } else {
     ft_t *m;
-    fi_t *node = fi_node(c, t->pr[1], t->pr[2], t->pr[3]);
+    fi_t *node = fi_node(work, t->pr[1], t->pr[2], t->pr[3]);
     if (node == NULL) {
       return false;
     }
-    if (!ft_push_front(c, t->mid, node, &m)) {
+    if (!ft_push_front(work, t->mid, node, &m)) {
       fi_release(c, node);
       return false;
     }
     fi_release(c, node);
     items[0] = x;
     items[1] = t->pr[0];
-    *out = ft_make(c, items, 2, m, t->sf, t->nsf);
+    *out = ft_make(work, items, 2, m, t->sf, t->nsf);
     ft_release(c, m);
   }
   return *out != NULL;
 }
 
-static bool ft_push_back(cfg_t *c, ft_t *t, fi_t *x, ft_t **out) {
+static bool ft_push_back(ft_build_t *work, ft_t *t, fi_t *x, ft_t **out) {
+  cfg_t *c = work->cfg;
   fi_t *items[2];
   if (t == NULL) {
-    *out = ft_make(c, &x, 1, NULL, NULL, 0);
+    *out = ft_make(work, &x, 1, NULL, NULL, 0);
   } else if (!t->deep) {
-    *out = ft_make(c, t->pr, 1, NULL, &x, 1);
+    *out = ft_make(work, t->pr, 1, NULL, &x, 1);
   } else if (t->nsf < 4) {
     fi_t *sf[4];
     size_t i;
@@ -215,110 +261,108 @@ static bool ft_push_back(cfg_t *c, ft_t *t, fi_t *x, ft_t **out) {
       sf[i] = t->sf[i];
     }
     sf[t->nsf] = x;
-    *out = ft_make(c, t->pr, t->npr, t->mid, sf, t->nsf + 1);
+    *out = ft_make(work, t->pr, t->npr, t->mid, sf, t->nsf + 1);
   } else {
     ft_t *m;
-    fi_t *node = fi_node(c, t->sf[0], t->sf[1], t->sf[2]);
+    fi_t *node = fi_node(work, t->sf[0], t->sf[1], t->sf[2]);
     if (node == NULL) {
       return false;
     }
-    if (!ft_push_back(c, t->mid, node, &m)) {
+    if (!ft_push_back(work, t->mid, node, &m)) {
       fi_release(c, node);
       return false;
     }
     fi_release(c, node);
     items[0] = t->sf[3];
     items[1] = x;
-    *out = ft_make(c, t->pr, t->npr, m, items, 2);
+    *out = ft_make(work, t->pr, t->npr, m, items, 2);
     ft_release(c, m);
   }
   return *out != NULL;
 }
 
-static bool ft_view_l(cfg_t *c, ft_t *t, fi_t **head, ft_t **rest);
-static bool ft_view_r(cfg_t *c, ft_t *t, ft_t **rest, fi_t **last);
+static bool ft_view_l(ft_build_t *work, ft_t *t, fi_t **head, ft_t **rest);
+static bool ft_view_r(ft_build_t *work, ft_t *t, ft_t **rest, fi_t **last);
 
 /* tree from a possibly empty prefix, a middle and a suffix */
-static bool ft_deep_l(cfg_t *c, fi_t *const *pr, size_t npr, ft_t *mid,
+static bool ft_deep_l(ft_build_t *work, fi_t *const *pr, size_t npr, ft_t *mid,
                       fi_t *const *sf, size_t nsf, ft_t **out) {
+  cfg_t *c = work->cfg;
   fi_t *h;
   ft_t *m;
   if (npr > 0) {
-    *out = ft_make(c, pr, npr, mid, sf, nsf);
+    *out = ft_make(work, pr, npr, mid, sf, nsf);
     return *out != NULL;
   }
   if (mid == NULL) {
-    return ft_from_items(c, sf, nsf, out);
+    return ft_from_items(work, sf, nsf, out);
   }
-  if (!ft_view_l(c, mid, &h, &m)) {
+  if (!ft_view_l(work, mid, &h, &m)) {
     return false;
   }
-  *out = ft_make(c, h->c, (size_t)h->kind, m, sf, nsf);
-  fi_release(c, h);
+  *out = ft_make(work, h->c, (size_t)h->kind, m, sf, nsf);
   ft_release(c, m);
   return *out != NULL;
 }
 
-static bool ft_deep_r(cfg_t *c, fi_t *const *pr, size_t npr, ft_t *mid,
+static bool ft_deep_r(ft_build_t *work, fi_t *const *pr, size_t npr, ft_t *mid,
                       fi_t *const *sf, size_t nsf, ft_t **out) {
+  cfg_t *c = work->cfg;
   fi_t *l;
   ft_t *m;
   if (nsf > 0) {
-    *out = ft_make(c, pr, npr, mid, sf, nsf);
+    *out = ft_make(work, pr, npr, mid, sf, nsf);
     return *out != NULL;
   }
   if (mid == NULL) {
-    return ft_from_items(c, pr, npr, out);
+    return ft_from_items(work, pr, npr, out);
   }
-  if (!ft_view_r(c, mid, &m, &l)) {
+  if (!ft_view_r(work, mid, &m, &l)) {
     return false;
   }
-  *out = ft_make(c, pr, npr, m, l->c, (size_t)l->kind);
-  fi_release(c, l);
+  *out = ft_make(work, pr, npr, m, l->c, (size_t)l->kind);
   ft_release(c, m);
   return *out != NULL;
 }
 
-static bool ft_view_l(cfg_t *c, ft_t *t, fi_t **head, ft_t **rest) {
+static bool ft_view_l(ft_build_t *work, ft_t *t, fi_t **head, ft_t **rest) {
   bool ok;
   if (!t->deep) {
     *rest = NULL;
     ok = true;
   } else {
-    ok = ft_deep_l(c, t->pr + 1, t->npr - 1, t->mid, t->sf, t->nsf, rest);
+    ok = ft_deep_l(work, t->pr + 1, t->npr - 1, t->mid, t->sf, t->nsf, rest);
   }
   if (ok) {
     *head = t->pr[0];
-    (*head)->refs++;
   }
   return ok;
 }
 
-static bool ft_view_r(cfg_t *c, ft_t *t, ft_t **rest, fi_t **last) {
+static bool ft_view_r(ft_build_t *work, ft_t *t, ft_t **rest, fi_t **last) {
   bool ok;
   if (!t->deep) {
     *rest = NULL;
     *last = t->pr[0];
-    t->pr[0]->refs++;
     return true;
   }
-  ok = ft_deep_r(c, t->pr, t->npr, t->mid, t->sf, t->nsf - 1, rest);
+  ok = ft_deep_r(work, t->pr, t->npr, t->mid, t->sf, t->nsf - 1, rest);
   if (ok) {
     *last = t->sf[t->nsf - 1];
-    (*last)->refs++;
   }
   return ok;
 }
 
 /* group 2..12 items into 2-3 nodes (fresh references in out) */
-static bool ft_nodes(cfg_t *c, fi_t *const *items, size_t n, fi_t **out,
+static bool ft_nodes(ft_build_t *work, fi_t *const *items, size_t n, fi_t **out,
                      size_t *k) {
+  cfg_t *c = work->cfg;
   size_t i = 0, j;
   *k = 0;
   while (n - i > 0) {
     size_t left = n - i, take = left == 2 || left == 4 ? 2 : 3;
     out[*k] =
-        fi_node(c, items[i], items[i + 1], take == 3 ? items[i + 2] : NULL);
+        fi_node(work, items[i], items[i + 1], take == 3 ? items[i + 2] : NULL);
     if (out[*k] == NULL) {
       for (j = 0; j < *k; j++) {
         fi_release(c, out[j]);
@@ -331,17 +375,18 @@ static bool ft_nodes(cfg_t *c, fi_t *const *items, size_t n, fi_t **out,
   return true;
 }
 
-static bool ft_app3(cfg_t *c, ft_t *a, fi_t *const *ts, size_t nts, ft_t *b,
-                    ft_t **out) {
+static bool ft_app3(ft_build_t *work, ft_t *a, fi_t *const *ts, size_t nts,
+                    ft_t *b, ft_t **out) {
+  cfg_t *c = work->cfg;
   size_t i;
   if (a == NULL || b == NULL) {
     ft_t *acc = a != NULL ? a : b, *next;
-    if (acc != NULL) {
-      acc->refs++;
+    if (acc != NULL && !ft_retain(work, &acc->refs)) {
+      return false;
     }
     for (i = 0; i < nts; i++) {
-      bool ok = a == NULL ? ft_push_front(c, acc, ts[nts - 1 - i], &next)
-                          : ft_push_back(c, acc, ts[i], &next);
+      bool ok = a == NULL ? ft_push_front(work, acc, ts[nts - 1 - i], &next)
+                          : ft_push_back(work, acc, ts[i], &next);
       ft_release(c, acc);
       if (!ok) {
         return false;
@@ -354,20 +399,20 @@ static bool ft_app3(cfg_t *c, ft_t *a, fi_t *const *ts, size_t nts, ft_t *b,
   if (!a->deep) {
     ft_t *r;
     bool ok;
-    if (!ft_app3(c, NULL, ts, nts, b, &r)) {
+    if (!ft_app3(work, NULL, ts, nts, b, &r)) {
       return false;
     }
-    ok = ft_push_front(c, r, a->pr[0], out);
+    ok = ft_push_front(work, r, a->pr[0], out);
     ft_release(c, r);
     return ok;
   }
   if (!b->deep) {
     ft_t *r;
     bool ok;
-    if (!ft_app3(c, a, ts, nts, NULL, &r)) {
+    if (!ft_app3(work, a, ts, nts, NULL, &r)) {
       return false;
     }
-    ok = ft_push_back(c, r, b->pr[0], out);
+    ok = ft_push_back(work, r, b->pr[0], out);
     ft_release(c, r);
     return ok;
   }
@@ -385,17 +430,17 @@ static bool ft_app3(cfg_t *c, ft_t *a, fi_t *const *ts, size_t nts, ft_t *b,
     for (i = 0; i < b->npr; i++) {
       list[n++] = b->pr[i];
     }
-    if (!ft_nodes(c, list, n, ns, &k)) {
+    if (!ft_nodes(work, list, n, ns, &k)) {
       return false;
     }
-    ok = ft_app3(c, a->mid, ns, k, b->mid, &m);
+    ok = ft_app3(work, a->mid, ns, k, b->mid, &m);
     for (i = 0; i < k; i++) {
       fi_release(c, ns[i]);
     }
     if (!ok) {
       return false;
     }
-    *out = ft_make(c, a->pr, a->npr, m, b->sf, b->nsf);
+    *out = ft_make(work, a->pr, a->npr, m, b->sf, b->nsf);
     ft_release(c, m);
     return *out != NULL;
   }
@@ -403,149 +448,123 @@ static bool ft_app3(cfg_t *c, ft_t *a, fi_t *const *ts, size_t nts, ft_t *b,
 
 /* ---- split and lookup ---- */
 
+/* The accumulator always describes the prefix strictly before the
+ * selected item. Descent and unwinding use the same two measures. */
 typedef struct ft_split_ctx {
-  cfg_t *c;
+  ft_build_t work;
   ds_ftree_pred_t pred;
   void *user;
-  unsigned char *scratch; /* 3 measures per level */
+  unsigned char *acc;
+  unsigned char *tmp;
 } ft_split_ctx_t;
 
-/* first k whose prefix measure (acc combined with items[0..k]) satisfies
- * pred, n - 1 if none; acc ends as the measure before items[k] */
-static size_t ft_split_digit(ft_split_ctx_t *s, unsigned char *acc,
-                             unsigned char *tmp, fi_t *const *items,
-                             size_t n) {
+static bool ft_accept(ft_split_ctx_t *s, const void *measure) {
+  cfg_t *c = s->work.cfg;
+  c->combine(s->tmp, s->acc, measure, c->user);
+  if (s->pred(s->tmp, s->user)) {
+    return true;
+  }
+  memcpy(s->acc, s->tmp, c->measure_size);
+  return false;
+}
+
+static size_t ft_scan(ft_split_ctx_t *s, fi_t *const *items, size_t n) {
   size_t k;
-  for (k = 0; k + 1 < n; k++) {
-    memcpy(tmp, acc, s->c->measure_size);
-    s->c->combine(tmp, tmp, fi_m(items[k]), s->c->user);
-    if (s->pred(tmp, s->user)) {
-      return k;
+  for (k = 0; k < n; k++) {
+    if (ft_accept(s, fi_m(items[k]))) {
+      break;
     }
-    memcpy(acc, tmp, s->c->measure_size);
   }
-  return n - 1;
+  return k;
 }
 
-static void ft_accum(cfg_t *c, unsigned char *acc, fi_t *const *items,
-                     size_t n) {
-  size_t i;
-  for (i = 0; i < n; i++) {
-    c->combine(acc, acc, fi_m(items[i]), c->user);
-  }
+/* Given a matching group, its last item must match if no earlier one did. */
+static size_t ft_choose(ft_split_ctx_t *s, fi_t *const *items, size_t n) {
+  return ft_scan(s, items, n - 1);
 }
 
-/* t non-empty, pred(acc . measure(t)) true; acc unchanged */
-static bool ft_split_tree(ft_split_ctx_t *s, const unsigned char *acc, ft_t *t,
-                          unsigned level, ft_t **l, fi_t **x, ft_t **r) {
-  cfg_t *c = s->c;
-  size_t ms = c->measure_size, k;
-  unsigned char *v1 = s->scratch + 3 * level * ms, *v2 = v1 + ms,
-                *tmp = v2 + ms;
-  bool ok;
+static bool ft_split_tree(ft_split_ctx_t *s, ft_t *t, ft_t **l, fi_t **x,
+                          ft_t **r) {
+  ft_build_t *work = &s->work;
+  cfg_t *c = work->cfg;
+  size_t k;
   if (!t->deep) {
     *l = NULL;
     *r = NULL;
     *x = t->pr[0];
-    (*x)->refs++;
     return true;
   }
-  memcpy(v1, acc, ms);
-  ft_accum(c, v1, t->pr, t->npr);
-  if (s->pred(v1, s->user)) {
-    memcpy(v1, acc, ms);
-    k = ft_split_digit(s, v1, tmp, t->pr, t->npr);
-    if (!ft_from_items(c, t->pr, k, l)) {
+  k = ft_scan(s, t->pr, t->npr);
+  if (k < t->npr) {
+    if (!ft_from_items(work, t->pr, k, l)) {
       return false;
     }
-    if (!ft_deep_l(c, t->pr + k + 1, t->npr - k - 1, t->mid, t->sf, t->nsf,
-                   r)) {
+    if (!ft_deep_l(work, t->pr + k + 1, t->npr - k - 1, t->mid,
+                   t->sf, t->nsf, r)) {
       ft_release(c, *l);
       return false;
     }
     *x = t->pr[k];
-    (*x)->refs++;
     return true;
   }
-  memcpy(v2, v1, ms);
-  if (t->mid != NULL) {
-    c->combine(v2, v2, ft_m(c, t->mid), c->user);
-  }
-  if (t->mid != NULL && s->pred(v2, s->user)) {
+  if (t->mid != NULL && ft_accept(s, ft_m(c, t->mid))) {
     ft_t *ml, *mr;
     fi_t *xs;
-    if (level + 1 >= FT_LEVELS ||
-        !ft_split_tree(s, v1, t->mid, level + 1, &ml, &xs, &mr)) {
+    bool ok;
+    if (!ft_split_tree(s, t->mid, &ml, &xs, &mr)) {
       return false;
     }
-    /* v1 becomes the measure before xs's children */
-    c->combine(v1, v1, ft_m(c, ml), c->user);
-    k = ft_split_digit(s, v1, tmp, xs->c, (size_t)xs->kind);
-    ok = ft_deep_r(c, t->pr, t->npr, ml, xs->c, k, l);
+    k = ft_choose(s, xs->c, (size_t)xs->kind);
+    ok = ft_deep_r(work, t->pr, t->npr, ml, xs->c, k, l);
     if (ok) {
-      ok = ft_deep_l(c, xs->c + k + 1, (size_t)xs->kind - k - 1, mr, t->sf,
-                     t->nsf, r);
+      ok = ft_deep_l(work, xs->c + k + 1, (size_t)xs->kind - k - 1, mr,
+                     t->sf, t->nsf, r);
       if (!ok) {
         ft_release(c, *l);
       }
     }
     if (ok) {
       *x = xs->c[k];
-      (*x)->refs++;
     }
     ft_release(c, ml);
     ft_release(c, mr);
-    fi_release(c, xs);
     return ok;
   }
-  k = ft_split_digit(s, v2, tmp, t->sf, t->nsf);
-  if (!ft_deep_r(c, t->pr, t->npr, t->mid, t->sf, k, l)) {
+  k = ft_choose(s, t->sf, t->nsf);
+  if (!ft_deep_r(work, t->pr, t->npr, t->mid, t->sf, k, l)) {
     return false;
   }
-  if (!ft_from_items(c, t->sf + k + 1, t->nsf - k - 1, r)) {
+  if (!ft_from_items(work, t->sf + k + 1, t->nsf - k - 1, r)) {
     ft_release(c, *l);
     return false;
   }
   *x = t->sf[k];
-  (*x)->refs++;
   return true;
 }
 
-static fi_t *ft_lookup_item(ft_split_ctx_t *s, unsigned char *acc,
-                            unsigned char *tmp, fi_t *x) {
+static fi_t *ft_lookup_tree(ft_split_ctx_t *s, ft_t *t) {
+  fi_t *x;
+  for (;;) {
+    size_t k;
+    if (!t->deep) {
+      x = t->pr[0];
+      break;
+    }
+    k = ft_scan(s, t->pr, t->npr);
+    if (k < t->npr) {
+      x = t->pr[k];
+      break;
+    }
+    if (t->mid == NULL || !ft_accept(s, ft_m(s->work.cfg, t->mid))) {
+      x = t->sf[ft_choose(s, t->sf, t->nsf)];
+      break;
+    }
+    t = t->mid;
+  }
   while (x->kind != 0) {
-    size_t k = ft_split_digit(s, acc, tmp, x->c, (size_t)x->kind);
-    x = x->c[k];
+    x = x->c[ft_choose(s, x->c, (size_t)x->kind)];
   }
   return x;
-}
-
-static fi_t *ft_lookup_tree(ft_split_ctx_t *s, unsigned char *acc, ft_t *t,
-                            unsigned level) {
-  cfg_t *c = s->c;
-  size_t ms = c->measure_size, k;
-  unsigned char *v1 = s->scratch + 3 * level * ms, *tmp = v1 + ms;
-  if (!t->deep) {
-    return ft_lookup_item(s, acc, tmp, t->pr[0]);
-  }
-  memcpy(v1, acc, ms);
-  ft_accum(c, v1, t->pr, t->npr);
-  if (s->pred(v1, s->user)) {
-    k = ft_split_digit(s, acc, tmp, t->pr, t->npr);
-    return ft_lookup_item(s, acc, tmp, t->pr[k]);
-  }
-  memcpy(acc, v1, ms);
-  if (t->mid != NULL) {
-    memcpy(v1, acc, ms);
-    c->combine(v1, v1, ft_m(c, t->mid), c->user);
-    if (s->pred(v1, s->user)) {
-      return level + 1 < FT_LEVELS ? ft_lookup_tree(s, acc, t->mid, level + 1)
-                                   : NULL;
-    }
-    memcpy(acc, v1, ms);
-  }
-  k = ft_split_digit(s, acc, tmp, t->sf, t->nsf);
-  return ft_lookup_item(s, acc, tmp, t->sf[k]);
 }
 
 /* ---- public ---- */
@@ -587,7 +606,8 @@ ds_status_t ds_ftree_init(ds_ftree_t *t, const ds_ftree_config_t *config) {
       !ds_size_add(off, config->elem_size, &bytes) ||
       !ds_size_align(sizeof(ft_t), DS_MAX_ALIGN, &off) ||
       !ds_size_add(off, config->measure_size, &bytes) ||
-      !ds_size_mul(3 * FT_LEVELS, config->measure_size, &bytes)) {
+      !ds_size_align(config->measure_size, DS_MAX_ALIGN, &off) ||
+      !ds_size_add(off, config->measure_size, &bytes)) {
     return DS_ERR_OVERFLOW;
   }
   t->root = NULL;
@@ -595,14 +615,21 @@ ds_status_t ds_ftree_init(ds_ftree_t *t, const ds_ftree_config_t *config) {
   return DS_OK;
 }
 
-void ds_ftree_copy(const ds_ftree_t *t, ds_ftree_t *out) {
-  if (t == NULL || out == NULL || t == out) {
-    return;
+ds_status_t ds_ftree_copy(const ds_ftree_t *t, ds_ftree_t *out) {
+  if (t == NULL || out == NULL || t->config == NULL) {
+    return DS_ERR_NULL;
   }
-  *out = *t;
-  if (t->root != NULL) {
-    t->root->refs++;
+  if (t != out) {
+    if (t->root != NULL && !ds_ref_retain(&t->root->refs)) {
+      return DS_ERR_OVERFLOW;
+    }
+    *out = *t;
   }
+  return DS_OK;
+}
+
+size_t ds_ftree_size(const ds_ftree_t *t) {
+  return t == NULL || t->root == NULL ? 0 : t->root->size;
 }
 
 void ds_ftree_release(ds_ftree_t *t) {
@@ -652,7 +679,8 @@ static void ft_install(ds_ftree_t *out, const ds_ftree_t *in, ft_t *root) {
 }
 
 static ds_status_t ft_push(const ds_ftree_t *t, const void *elem,
-                           ds_ftree_t *out, bool front) {
+                           ds_ftree_t *out, bool front, bool take) {
+  ft_build_t work;
   cfg_t *c;
   fi_t *x;
   ft_t *r;
@@ -660,35 +688,56 @@ static ds_status_t ft_push(const ds_ftree_t *t, const void *elem,
   if (t == NULL || elem == NULL || out == NULL || t->config == NULL) {
     return DS_ERR_NULL;
   }
+  if (ds_ftree_size(t) == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
+  }
   c = t->config;
-  x = fi_elem(c, elem);
+  if (!take && c->destroy_elem != NULL && c->copy_elem == NULL) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  work.cfg = c;
+  work.error = DS_ERR_ALLOC;
+  x = fi_elem(&work, elem, take);
   if (x == NULL) {
-    return DS_ERR_ALLOC;
+    return work.error;
   }
-  ok = front ? ft_push_front(c, t->root, x, &r)
-             : ft_push_back(c, t->root, x, &r);
+  ok = front ? ft_push_front(&work, t->root, x, &r)
+             : ft_push_back(&work, t->root, x, &r);
+  if (!ok && take) {
+    ds_context_free(c->context, x); /* caller still owns the element */
+  } else {
+    fi_release(c, x);
+  }
   if (!ok) {
-    /* the caller keeps its element: free the box without destroying */
-    ds_context_free(c->context, x);
-    return DS_ERR_ALLOC;
+    return work.error;
   }
-  x->refs--; /* now held by the tree only */
   ft_install(out, t, r);
   return DS_OK;
 }
 
 ds_status_t ds_ftree_push_front(const ds_ftree_t *t, const void *elem,
                                 ds_ftree_t *out) {
-  return ft_push(t, elem, out, true);
+  return ft_push(t, elem, out, true, false);
 }
 
 ds_status_t ds_ftree_push_back(const ds_ftree_t *t, const void *elem,
                                ds_ftree_t *out) {
-  return ft_push(t, elem, out, false);
+  return ft_push(t, elem, out, false, false);
+}
+
+ds_status_t ds_ftree_push_front_take(const ds_ftree_t *t, const void *elem,
+                                     ds_ftree_t *out) {
+  return ft_push(t, elem, out, true, true);
+}
+
+ds_status_t ds_ftree_push_back_take(const ds_ftree_t *t, const void *elem,
+                                    ds_ftree_t *out) {
+  return ft_push(t, elem, out, false, true);
 }
 
 static ds_status_t ft_pop(const ds_ftree_t *t, void *out_elem, ds_ftree_t *out,
                           bool front) {
+  ft_build_t work;
   cfg_t *c;
   fi_t *x;
   ft_t *r;
@@ -703,9 +752,12 @@ static ds_status_t ft_pop(const ds_ftree_t *t, void *out_elem, ds_ftree_t *out,
   if (out_elem != NULL && c->destroy_elem != NULL && c->copy_elem == NULL) {
     return DS_ERR_UNSUPPORTED; /* an owned element cannot be byte-copied */
   }
-  ok = front ? ft_view_l(c, t->root, &x, &r) : ft_view_r(c, t->root, &r, &x);
+  work.cfg = c;
+  work.error = DS_ERR_ALLOC;
+  ok = front ? ft_view_l(&work, t->root, &x, &r)
+             : ft_view_r(&work, t->root, &r, &x);
   if (!ok) {
-    return DS_ERR_ALLOC;
+    return work.error;
   }
   if (out_elem != NULL) {
     /* other versions may still hold the element: hand out a clone, or
@@ -717,12 +769,10 @@ static ds_status_t ft_pop(const ds_ftree_t *t, void *out_elem, ds_ftree_t *out,
       memcpy(out_elem, fi_e(c, x), c->elem_size);
     }
     if (!copied) {
-      fi_release(c, x);
       ft_release(c, r);
-      return DS_ERR_ALLOC;
+      return DS_ERR_CALLBACK;
     }
   }
-  fi_release(c, x);
   ft_install(out, t, r);
   return DS_OK;
 }
@@ -739,17 +789,22 @@ ds_status_t ds_ftree_pop_back(const ds_ftree_t *t, void *out_elem,
 
 ds_status_t ds_ftree_concat(const ds_ftree_t *a, const ds_ftree_t *b,
                             ds_ftree_t *out) {
-  ft_t *r, *ra, *rb;
-  if (a == NULL || b == NULL || out == NULL || a->config == NULL) {
+  ft_build_t work;
+  ft_t *r;
+  if (a == NULL || b == NULL || out == NULL || a->config == NULL ||
+      b->config == NULL) {
     return DS_ERR_NULL;
   }
   if (a->config != b->config) {
     return DS_ERR_INVALID;
   }
-  ra = a->root;
-  rb = b->root;
-  if (!ft_app3(a->config, ra, NULL, 0, rb, &r)) {
-    return DS_ERR_ALLOC;
+  if (ds_ftree_size(b) > (size_t)-1 - ds_ftree_size(a)) {
+    return DS_ERR_OVERFLOW;
+  }
+  work.cfg = a->config;
+  work.error = DS_ERR_ALLOC;
+  if (!ft_app3(&work, a->root, NULL, 0, b->root, &r)) {
+    return work.error;
   }
   if (out == a || out == b) {
     ft_release(a->config, out->root); /* the handle's old reference */
@@ -759,13 +814,21 @@ ds_status_t ds_ftree_concat(const ds_ftree_t *a, const ds_ftree_t *b,
   return DS_OK;
 }
 
-static unsigned char *ft_scratch(cfg_t *c) {
-  size_t bytes;
-  if (!ds_size_mul(3 * FT_LEVELS, c->measure_size == 0 ? 1 : c->measure_size,
-                   &bytes)) {
-    return NULL;
+static bool ft_scratch(ft_split_ctx_t *s, cfg_t *c, ds_ftree_pred_t pred,
+                       void *user) {
+  size_t stride = ft_align(c->measure_size);
+  size_t bytes = stride + c->measure_size; /* checked at initialization */
+  s->work.cfg = c;
+  s->work.error = DS_ERR_ALLOC;
+  s->pred = pred;
+  s->user = user;
+  s->acc = (unsigned char *)ds_context_alloc(c->context, bytes ? bytes : 1);
+  if (s->acc == NULL) {
+    return false;
   }
-  return (unsigned char *)ds_context_alloc(c->context, bytes);
+  s->tmp = s->acc + stride;
+  memcpy(s->acc, c->identity, c->measure_size);
+  return true;
 }
 
 ds_status_t ds_ftree_split(const ds_ftree_t *t, ds_ftree_pred_t pred,
@@ -786,11 +849,9 @@ ds_status_t ds_ftree_split(const ds_ftree_t *t, ds_ftree_pred_t pred,
   c = t->config;
   root = t->root;
   if (root == NULL || !pred(ft_m(c, root), user)) {
-    if (root != NULL) {
-      root->refs++;
-    }
-    if (out_left == t || out_right == t) {
-      ft_release(c, root);
+    if (out_left != t && out_right != t && root != NULL &&
+        !ds_ref_retain(&root->refs)) {
+      return DS_ERR_OVERFLOW;
     }
     out_left->root = root;
     out_left->config = c;
@@ -798,25 +859,19 @@ ds_status_t ds_ftree_split(const ds_ftree_t *t, ds_ftree_pred_t pred,
     out_right->config = c;
     return DS_OK;
   }
-  s.c = c;
-  s.pred = pred;
-  s.user = user;
-  s.scratch = ft_scratch(c);
-  if (s.scratch == NULL) {
+  if (!ft_scratch(&s, c, pred, user)) {
     return DS_ERR_ALLOC;
   }
-  ok = ft_split_tree(&s, (const unsigned char *)c->identity, root, 0, &l, &x,
-                     &r);
-  ds_context_free(c->context, s.scratch);
+  ok = ft_split_tree(&s, root, &l, &x, &r);
+  ds_context_free(c->context, s.acc);
   if (!ok) {
-    return DS_ERR_ALLOC;
+    return s.work.error;
   }
-  ok = ft_push_front(c, r, x, &rr);
-  fi_release(c, x);
+  ok = ft_push_front(&s.work, r, x, &rr);
   ft_release(c, r);
   if (!ok) {
     ft_release(c, l);
-    return DS_ERR_ALLOC;
+    return s.work.error;
   }
   if (out_left == t || out_right == t) {
     ft_release(c, root);
@@ -833,7 +888,6 @@ ds_status_t ds_ftree_lookup_status(const ds_ftree_t *t, ds_ftree_pred_t pred,
   cfg_t *c;
   ft_split_ctx_t s;
   fi_t *x;
-  unsigned char *acc;
   if (t == NULL || pred == NULL || out_elem == NULL || t->config == NULL) {
     return DS_ERR_NULL;
   }
@@ -842,24 +896,11 @@ ds_status_t ds_ftree_lookup_status(const ds_ftree_t *t, ds_ftree_pred_t pred,
   if (t->root == NULL || !pred(ft_m(c, t->root), user)) {
     return DS_NOT_FOUND;
   }
-  s.c = c;
-  s.pred = pred;
-  s.user = user;
-  s.scratch = ft_scratch(c);
-  acc = (unsigned char *)ds_context_alloc(
-      c->context, c->measure_size == 0 ? 1 : c->measure_size);
-  if (s.scratch == NULL || acc == NULL) {
-    ds_context_free(c->context, s.scratch);
-    ds_context_free(c->context, acc);
+  if (!ft_scratch(&s, c, pred, user)) {
     return DS_ERR_ALLOC;
   }
-  memcpy(acc, c->identity, c->measure_size);
-  x = ft_lookup_tree(&s, acc, t->root, 0);
-  ds_context_free(c->context, s.scratch);
-  ds_context_free(c->context, acc);
-  if (x == NULL) {
-    return DS_ERR_INTERNAL; /* deeper than FT_LEVELS: not reachable */
-  }
+  x = ft_lookup_tree(&s, t->root);
+  ds_context_free(c->context, s.acc);
   *out_elem = fi_e(c, x);
   return DS_OK;
 }

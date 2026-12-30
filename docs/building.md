@@ -84,6 +84,8 @@ They include the succinct structures, vectors, ring buffers, queues,
 Aho-Corasick, integer arithmetic, checksums, Results and diagnostics.
 The archive also contains the seven hash-map backends, the four ordered
 backends, X-fast and Y-fast tries, and invertible Bloom lookup tables.
+You can also use the persistent vectors, HAMT, red-black tree, trie, finger
+tree and the priority queue interface with all 17 built-in backends.
 Use this archive on its own. The objects in `build/embedded/obj` have their
 own compiler settings, so you can also build the full library in the same
 source tree.
@@ -95,15 +97,23 @@ make -j4 embedded-examples
 ./build/embedded/sensor_window
 ./build/embedded/sparse_wavelet
 ./build/embedded/signal_bands
+./build/embedded/meld_queues
+./build/embedded/persistent_trie
+./build/embedded/versioned_limits
 ```
 
 The [sensor window](../examples/sensor_window.c) uses a fixed array.
 The [device index](../examples/sparse_wavelet.c) builds a wavelet tree
 in a caller-supplied arena. The [signal monitor](../examples/signal_bands.c)
 uses the same allocation policy with Swiss prefix tables and sorted
-Y-fast buckets. The demonstration programs use stdio to
-print their output. The archive itself has no dependency on stdio, the
-system heap, the math library, Unicode generation or POSIX services.
+Y-fast buckets. The [queue example](../examples/meld_queues.c) uses
+one arena for both queues. The [trie](../examples/persistent_trie.c) and
+[red-black tree](../examples/versioned_limits.c) examples keep a previous
+version alive while editing the next one.
+
+The demonstration programs use stdio to print their output. The archive
+itself has no dependency on stdio, the system heap, the math library,
+Unicode generation or POSIX services.
 
 The build defines `DS_NO_DEFAULT_HEAP`. Fresh contexts and the default
 context have no allocation callbacks. Use a fixed-buffer initializer or

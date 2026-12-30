@@ -29,14 +29,19 @@
  * must be associative with identity `identity` and must accept out == a.
  * The config must outlive every version and stay unchanged.
  *
- * Element ownership: elements are stored once and shared by every version
- * that contains them; the last node holding one destroys it (destroy_elem,
- * optional). front, back and lookup return borrowed pointers, valid while
- * a version containing the element lives. A pop's out_elem receives a
- * clone made by copy_elem when it is set, a byte copy when nothing is
- * owned (no destroy_elem), and DS_ERR_UNSUPPORTED is returned when
- * destroy_elem is set without copy_elem (a byte copy of an owned element
- * could outlive it). Memory comes from the context.
+ * Push clones with copy_elem if present, or copies plain bytes. The
+ * _take variants instead transfer ownership on success. Never transfer a
+ * borrowed element. If destroy_elem is set without copy_elem, use _take
+ * and pop with a NULL element output. Copying in that mode returns
+ * DS_ERR_UNSUPPORTED. A failed clone returns DS_ERR_CALLBACK.
+ *
+ * The last node holding an element destroys it. Front, back and lookup
+ * borrow elements while a version containing them lives. A pop into
+ * uninitialized storage gives the caller a clone or plain bytes. On
+ * failure the input handles and ownership are unchanged. Sizes and
+ * reference counts are checked even for shared subtrees. The measure
+ * callbacks must handle the full range of the caller's own measure.
+ * Memory comes from the context. No locking.
  */
 
 #include <dsa/core/context.h>
@@ -56,7 +61,7 @@ typedef struct ds_ftree_config {
   void (*combine)(void *out, const void *a, const void *b, void *user);
   const void *identity;
   void (*destroy_elem)(void *elem, void *user);
-  /* clone for pop results (dst uninitialised); false on failure */
+  /* Clone for push and pop. On failure leave dst uninitialized. */
   bool (*copy_elem)(void *dst, const void *src, void *user);
   void *user;
   ds_context_t *context;
@@ -81,8 +86,9 @@ typedef struct ds_ftree {
 ds_status_t ds_ftree_config_set_schema(ds_ftree_config_t *config,
                                        const ds_schema_t *schema);
 ds_status_t ds_ftree_init(ds_ftree_t *t, const ds_ftree_config_t *config);
-void ds_ftree_copy(const ds_ftree_t *t, ds_ftree_t *out);
+ds_status_t ds_ftree_copy(const ds_ftree_t *t, ds_ftree_t *out);
 void ds_ftree_release(ds_ftree_t *t);
+size_t ds_ftree_size(const ds_ftree_t *t);
 bool ds_ftree_is_empty(const ds_ftree_t *t);
 /* the whole sequence's measure (identity when empty) */
 void ds_ftree_measure(const ds_ftree_t *t, void *out);
@@ -92,6 +98,12 @@ ds_status_t ds_ftree_push_front(const ds_ftree_t *t, const void *elem,
                                 ds_ftree_t *out);
 ds_status_t ds_ftree_push_back(const ds_ftree_t *t, const void *elem,
                                ds_ftree_t *out);
+/* Transfer the resources in elem on success. The caller retains the
+ * storage of elem itself. The tree does not invoke copy_elem. */
+ds_status_t ds_ftree_push_front_take(const ds_ftree_t *t, const void *elem,
+                                     ds_ftree_t *out);
+ds_status_t ds_ftree_push_back_take(const ds_ftree_t *t, const void *elem,
+                                    ds_ftree_t *out);
 /* out_elem (optional) receives the element (see ownership above) */
 ds_status_t ds_ftree_pop_front(const ds_ftree_t *t, void *out_elem,
                                ds_ftree_t *out);

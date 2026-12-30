@@ -259,7 +259,8 @@ void ds_hollow_heap_rebuild(ds_hollow_heap_t *h) {
 
 /* keep hollow nodes at most about as many as items */
 static void hh_bound(ds_hollow_heap_t *h) {
-  if (h->nodes - h->size > h->size + 64) {
+  size_t hollow = h->nodes - h->size;
+  if (hollow > h->size && hollow - h->size > 64) {
     ds_hollow_heap_rebuild(h);
   }
 }
@@ -321,6 +322,9 @@ ds_status_t ds_hollow_heap_push(ds_hollow_heap_t *h, const void *item,
   if (h == NULL || item == NULL) {
     return DS_ERR_NULL;
   }
+  if (h->size == (size_t)-1 || h->nodes == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
+  }
   rec = hh_rec_new(h);
   if (rec == NULL) {
     return DS_ERR_ALLOC;
@@ -380,6 +384,9 @@ ds_status_t ds_hollow_heap_update(ds_hollow_heap_t *h, ds_hollow_item_t *it,
     /* the order around the node still holds */
     memmove(hh_item(h, u), item, h->item_size);
     return DS_OK;
+  }
+  if (h->nodes == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
   }
   v = hh_node_new(h); /* before any change: failing changes nothing */
   if (v == NULL) {
@@ -443,9 +450,20 @@ size_t ds_hollow_heap_nodes(const ds_hollow_heap_t *h) {
   return h == NULL ? 0 : h->nodes;
 }
 
-void ds_hollow_heap_meld(ds_hollow_heap_t *h, ds_hollow_heap_t *other) {
-  if (h == NULL || other == NULL || h == other) {
-    return;
+ds_status_t ds_hollow_heap_meld(ds_hollow_heap_t *h,
+                                ds_hollow_heap_t *other) {
+  if (h == NULL || other == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (h == other || h->item_size != other->item_size ||
+      h->compare == NULL || h->compare != other->compare ||
+      h->user != other->user ||
+      !ds_context_compatible(h->context, other->context)) {
+    return DS_ERR_INVALID;
+  }
+  if (other->size > (size_t)-1 - h->size ||
+      other->nodes > (size_t)-1 - h->nodes) {
+    return DS_ERR_OVERFLOW;
   }
   if (other->root != NULL) {
     h->root = h->root == NULL ? other->root : hh_link(h, h->root, other->root);
@@ -485,4 +503,5 @@ void ds_hollow_heap_meld(ds_hollow_heap_t *h, ds_hollow_heap_t *other) {
   other->spare_tail = NULL;
   other->spare_items = NULL;
   other->spare_items_tail = NULL;
+  return DS_OK;
 }

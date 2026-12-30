@@ -1011,15 +1011,28 @@ ds_status_t ds_sf_heap_remove(ds_sf_heap_t *h, ds_sf_cell_t *handle,
   return DS_OK;
 }
 
-void ds_sf_heap_meld(ds_sf_heap_t *h, ds_sf_heap_t *other) {
+ds_status_t ds_sf_heap_meld(ds_sf_heap_t *h,
+                            ds_sf_heap_t *other) {
   ds_sf_heap_t a;
   ds_sf_heap_t b;
   ds_sf_heap_t *small;
   ds_sf_heap_t *big;
   ds_sf_node_t *u;
   ds_sf_node_t *v;
-  if (h == NULL || other == NULL || other == h || other->root == NULL) {
-    return;
+  if (h == NULL || other == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (h == other || h->item_size != other->item_size ||
+      h->compare == NULL || h->compare != other->compare ||
+      h->user != other->user ||
+      !ds_context_compatible(h->context, other->context)) {
+    return DS_ERR_INVALID;
+  }
+  if (other->size > (size_t)-1 - h->size) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (other->root == NULL) {
+    return DS_OK;
   }
   a = *h;
   b = *other;
@@ -1033,7 +1046,7 @@ void ds_sf_heap_meld(ds_sf_heap_t *h, ds_sf_heap_t *other) {
       ds_context_free(h->context, a.record);
     }
     sf_collect(h, 2);
-    return;
+    return DS_OK;
   }
   small = a.size <= b.size ? &a : &b;
   big = small == &a ? &b : &a;
@@ -1068,6 +1081,7 @@ void ds_sf_heap_meld(ds_sf_heap_t *h, ds_sf_heap_t *other) {
   (void)sf_grow(h, h->size, h->ceil_lg); /* from garbage: never allocates */
   sf_reduce(h, 1, 1);
   sf_collect(h, 2);
+  return DS_OK;
 }
 
 /* ---- inspection ----------------------------------------------------------

@@ -68,14 +68,14 @@ ds_status_t ds_binomial_heap_init(ds_binomial_heap_t *heap,
                                   void *user);
 void ds_binomial_heap_node_init(ds_binomial_heap_node_t *node);
 
-void ds_binomial_heap_push(ds_binomial_heap_t *heap,
-                           ds_binomial_heap_node_t *node);
+ds_status_t ds_binomial_heap_push(ds_binomial_heap_t *heap,
+                                  ds_binomial_heap_node_t *node);
 ds_binomial_heap_node_t *ds_binomial_heap_peek(const ds_binomial_heap_t *heap);
 ds_binomial_heap_node_t *ds_binomial_heap_pop(ds_binomial_heap_t *heap);
-/* Move every node of `other` into `heap`; `other` is left empty. Both heaps
- * must order nodes the same way. */
-void ds_binomial_heap_meld(ds_binomial_heap_t *heap,
-                           ds_binomial_heap_t *other);
+/* Transfer all nodes. Require the same comparator and user pointer.
+ * A failed transfer leaves both heaps unchanged. */
+ds_status_t ds_binomial_heap_meld(ds_binomial_heap_t *heap,
+                                  ds_binomial_heap_t *other);
 void ds_binomial_heap_decrease(ds_binomial_heap_t *heap,
                                ds_binomial_heap_node_t *node);
 void ds_binomial_heap_update(ds_binomial_heap_t *heap,

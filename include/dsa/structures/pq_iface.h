@@ -104,10 +104,11 @@
  * A successful push must supply a non-NULL handle when requested.
  *
  * Melding: the native meld transfers nodes, so it is used only when the
- * two queues have the same order (compare function and user data) and
- * compatible memory (ds_context_compatible: either context may release
- * the other's nodes), or the backend has DS_PQ_MELD_ANY_CONTEXT; the
- * absorbed queue's handles then stay valid and now belong to pq.
+ * queues share a backend, order (comparator and user pointer), and
+ * compatible memory. DS_PQ_MELD_ANY_CONTEXT relaxes the memory condition.
+ * Transferred handles stay valid and belong to pq. For pairing heaps,
+ * keep the original allocation contexts alive until the transferred
+ * nodes are gone.
  * Otherwise a copying meld reserves room, then pushes and pops one
  * item at a time. Only handles to transferred items in other expire.
  * If a push or pop fails, earlier transfers stand and the failing item
@@ -182,9 +183,9 @@ typedef struct ds_pq_ops {
   ds_status_t (*remove)(void *pq, ds_pq_handle_t handle, void *out_item);
   const void *(*item)(const void *pq, ds_pq_handle_t handle);
   size_t (*size)(const void *pq);
-  /* move every item of other (same ops, item size and order) into pq;
-   * NULL when not supported */
-  void (*meld)(void *pq, void *other);
+  /* Move all nodes on DS_OK. A negative error must leave both queues
+   * intact. NULL when unsupported. */
+  ds_status_t (*meld)(void *pq, void *other);
   /* make room for count more pushes without growth; NULL when pushes never
    * relocate storage */
   ds_status_t (*reserve)(void *pq, size_t count);
@@ -235,8 +236,19 @@ bool ds_pq_is_empty(const ds_pq_t *pq);
 /* room for count more pushes without relocation (DS_OK and nothing to do
  * for backends without a reserve op) */
 ds_status_t ds_pq_reserve(ds_pq_t *pq, size_t count);
-/* other must use the same ops and item size; it is left empty. Different
- * orders or incompatible contexts make it a copy (see Melding). */
+typedef enum ds_pq_meld_mode {
+  DS_PQ_MELD_AUTO,   /* native when compatible, otherwise copy */
+  DS_PQ_MELD_NATIVE, /* require stable source handles or DS_ERR_UNSUPPORTED */
+  DS_PQ_MELD_COPY    /* reinsert using the destination backend and order */
+} ds_pq_meld_mode_t;
+
+/* Both queues must store the same item representation. Copying supports
+ * different backends and requires remove on the destination for rollback.
+ * Optional out_moved counts committed transfers, including on failure.
+ * An error from a native meld is final. No copying retry is attempted. */
+ds_status_t ds_pq_meld_ex(ds_pq_t *pq, ds_pq_t *other,
+                          ds_pq_meld_mode_t mode, size_t *out_moved);
+/* Equivalent to DS_PQ_MELD_AUTO without the progress count. */
 ds_status_t ds_pq_meld(ds_pq_t *pq, ds_pq_t *other);
 
 #ifdef __cplusplus

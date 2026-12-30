@@ -44,7 +44,9 @@ static bool print(const void *elem, void *user) {
 int main(void) {
   static const measure_t identity = {0, -1};
   ds_ftree_config_t config = {0};
-  ds_ftree_t seq, left, right;
+  ds_ftree_t seq = {0}, left = {0}, right = {0};
+  ds_status_t st;
+  const void *match;
   measure_t total;
   long i, k = 3;
 
@@ -54,18 +56,27 @@ int main(void) {
   config.combine = combine;
   config.identity = &identity;
 
-  ds_ftree_init(&seq, &config);
-  for (i = 0; i < 8; i++) {
+  st = ds_ftree_init(&seq, &config);
+  for (i = 0; st == DS_OK && i < 8; i++) {
     long v = (i * 5) % 8;
-    ds_ftree_push_back(&seq, &v, &seq);
+    st = ds_ftree_push_back(&seq, &v, &seq);
+  }
+  if (st != DS_OK) {
+    goto done;
   }
   printf("sequence:");
   ds_ftree_visit(&seq, print, NULL);
 
   /* indexed access and splitting by position */
-  printf("\nelement 3: %ld\n",
-         *(const long *)ds_ftree_lookup(&seq, count_above, &k));
-  ds_ftree_split(&seq, count_above, &k, &left, &right);
+  st = ds_ftree_lookup_status(&seq, count_above, &k, &match);
+  if (st != DS_OK) {
+    goto done;
+  }
+  printf("\nelement 3: %ld\n", *(const long *)match);
+  st = ds_ftree_split(&seq, count_above, &k, &left, &right);
+  if (st != DS_OK) {
+    goto done;
+  }
   printf("first 3:");
   ds_ftree_visit(&left, print, NULL);
   printf("\nrest:");
@@ -73,11 +84,18 @@ int main(void) {
 
   /* the maximum, found through the same measure */
   ds_ftree_measure(&seq, &total);
-  printf("\nmax %ld (first such element %ld)\n", total.max,
-         *(const long *)ds_ftree_lookup(&seq, reaches, &total.max));
+  st = ds_ftree_lookup_status(&seq, reaches, &total.max, &match);
+  if (st == DS_OK) {
+    printf("\nmax %ld (first such element %ld)\n", total.max,
+           *(const long *)match);
+  }
 
+done:
+  if (st != DS_OK) {
+    fprintf(stderr, "Sequence operation failed (%s)\n", ds_status_name(st));
+  }
   ds_ftree_release(&left);
   ds_ftree_release(&right);
   ds_ftree_release(&seq);
-  return EXIT_SUCCESS;
+  return st == DS_OK ? EXIT_SUCCESS : EXIT_FAILURE;
 }

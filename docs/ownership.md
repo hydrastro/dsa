@@ -55,20 +55,54 @@ function.
 Destroy callbacks must match the structure's ownership policy. Passing a destroy
 callback for stack-allocated or borrowed nodes is a caller bug.
 
-## Persistent/versioned structures
+## Persistent versions
 
-Persistent versions are immutable handles. Releasing one version must not affect
-other versions. Structural sharing is an internal optimization; callers should
-reason in terms of version ownership.
+A snapshot keeps the parts of a structure that it can still reach. An edit
+can share an entire subtree with the previous version. The last reference
+to each owned resource releases it. Keep the allocator, callback state and
+any borrowed data alive until all versions using them have been released.
 
-For persistent trie/RBT values and keys:
+### Vectors, finger trees and persistent HAMTs
 
-- If clone callbacks are configured, inserted data is cloned before entering the
-  persistent structure.
-- If destroy callbacks are configured, released versions eventually destroy data
-  when no shared node still references it.
-- If clone/destroy callbacks are `NULL`, pointers are borrowed/shared according
-  to normal C pointer lifetime rules.
+A version is a small C struct. Use the family's `*_copy` function to keep
+a second handle. Assigning the struct directly would skip the reference
+count. Pass a fresh output handle to keep both versions or pass the
+input handle itself to replace it on success. A split needs two distinct
+output handles. An error leaves the input versions unchanged.
+
+| Operation | Who owns the result |
+|---|---|
+| Vector, RRB vector or finger-tree push | The container clones with `copy_elem` when configured. Plain bytes are copied. |
+| Finger-tree `push_front_take` or `push_back_take` | On success the tree owns the resources inside the element. The caller still owns the storage passed to the function. |
+| Pop or RRB removal with element output | The caller receives a clone or a plain byte copy. Release an owned clone with the matching destructor. |
+| Finger-tree pop with a destructor and no clone callback | Pass NULL to discard the element. Requesting a copy returns `DS_ERR_UNSUPPORTED`. |
+| Persistent HAMT put | The map takes ownership of fields with destructors on `DS_OK` or `DS_EXISTS`. Reusing the current key or value pointer in its own field shares that resource across versions. |
+
+A HAMT cannot discover aliases across unrelated entries. Give each owned
+field a separate resource. If a key or value is borrowed, its owner keeps
+it alive. A missing HAMT removal returns `DS_NOT_FOUND` **and** a copy of
+the original map. Release that copy if you supplied a fresh handle.
+
+### Red-black trees and tries
+
+`ds_prbt_root` and `ds_ptrie_root` return borrowed empty versions. Each
+successful update returns an owned version. Keep the base and result in
+separate variables. The checked update functions set the output pointer to
+NULL on failure. For red-black tree insertion, `DS_EXISTS` also gives you
+an owned version containing the replacement value.
+
+A configured clone makes a new key or value. Without a clone the pointer
+is borrowed. A destructor requires a clone. Copying a prefix from a trie
+with owned values requires a clone in the destination trie. See the
+[versioned routes](../examples/versioned_routes.c) and
+[fan limits](../examples/versioned_limits.c) examples.
+
+Check `*_version_retain` before storing an additional reference. Release
+each owned reference through the creating container before destroying the
+container. A reference count at its limit returns `DS_ERR_OVERFLOW`.
+When versions share nodes, synchronize retain, update and release across
+the whole set of versions. Separate locks per handle cannot protect shared
+counts. See [mutation and lifetimes](container-lifetimes.md).
 
 ## History timelines
 
@@ -172,20 +206,6 @@ integer overflow
 `DS_ERR_UNSUPPORTED`, e.g. an element destructor without a copy function
 where values are shared) and unsupported operations are reported in their
 own right, independently of allocation failure.
-
-## Persistent structure versions
-
-Persistent containers (`persistent_rbt`, `persistent_trie`) are immutable:
-`insert`, `remove`, and similar operations do not modify their input version,
-they return a brand-new version that structurally shares unchanged subtrees with
-the old one. Versions are reference counted. Every version handed back to the
-caller carries a reference the caller owns and must hand back with
-`*_version_release` once it is no longer needed; `*_version_retain` adds a
-reference when a version is stored in more than one place. Destroying the
-container releases only the references the container itself holds (such as its
-initial empty root), so leaking intermediate versions is a caller bug, not a
-library one. A typical loop that keeps only the latest version releases each
-previous one as soon as the next is produced.
 
 ## Lookup return values
 

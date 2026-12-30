@@ -1,4 +1,5 @@
 #include "core/reset.h"
+#include "core/retain.h"
 #include "core/callback.h"
 #include <dsa/core/platform.h>
 #include <dsa/core/checked.h>
@@ -872,11 +873,15 @@ static ds_status_t pqb_push(void *pq, const void *item,
   pqb_t *q = (pqb_t *)pq;
   ds_binomial_heap_node_t *n =
       (ds_binomial_heap_node_t *)pq_node_new(&q->b, item);
+  ds_status_t st;
   if (n == NULL) {
     return DS_ERR_ALLOC;
   }
-  ds_binomial_heap_node_init(n);
-  ds_binomial_heap_push(&q->h, n);
+  st = ds_binomial_heap_push(&q->h, n);
+  if (st != DS_OK) {
+    ds_context_free(q->b.context, n);
+    return st;
+  }
   if (out_handle != NULL) {
     *out_handle = (ds_pq_handle_t)(void *)n;
   }
@@ -926,8 +931,20 @@ static size_t pqb_size(const void *pq) {
   return ds_binomial_heap_size(&((const pqb_t *)pq)->h);
 }
 
-static void pqb_meld(void *pq, void *other) {
-  ds_binomial_heap_meld(&((pqb_t *)pq)->h, &((pqb_t *)other)->h);
+static ds_status_t pqb_meld(void *pq, void *other) {
+  pqb_t *dst = (pqb_t *)pq;
+  pqb_t *src = (pqb_t *)other;
+  ds_binomial_heap_t view = src->h;
+  ds_status_t st;
+  /* The queue wrapper already matched the external comparator and user.
+   * The intrusive adapter uses its own queue as its comparison context. */
+  view.user = dst;
+  st = ds_binomial_heap_meld(&dst->h, &view);
+  if (st == DS_OK) {
+    view.user = src;
+    src->h = view;
+  }
+  return st;
 }
 
 /* ---- meldable heap family ---- */
@@ -997,10 +1014,15 @@ static ds_status_t pqm_push(void *pq, const void *item,
   pqm_t *q = (pqm_t *)pq;
   ds_meldable_heap_node_t *n =
       (ds_meldable_heap_node_t *)pq_node_new(&q->b, item);
+  ds_status_t st;
   if (n == NULL) {
     return DS_ERR_ALLOC;
   }
-  ds_meldable_heap_push(&q->h, n);
+  st = ds_meldable_heap_push(&q->h, n);
+  if (st != DS_OK) {
+    ds_context_free(q->b.context, n);
+    return st;
+  }
   if (out_handle != NULL) {
     *out_handle = (ds_pq_handle_t)(void *)n;
   }
@@ -1050,8 +1072,20 @@ static size_t pqm_size(const void *pq) {
   return ds_meldable_heap_size(&((const pqm_t *)pq)->h);
 }
 
-static void pqm_meld(void *pq, void *other) {
-  ds_meldable_heap_meld(&((pqm_t *)pq)->h, &((pqm_t *)other)->h);
+static ds_status_t pqm_meld(void *pq, void *other) {
+  pqm_t *dst = (pqm_t *)pq;
+  pqm_t *src = (pqm_t *)other;
+  ds_meldable_heap_t view = src->h;
+  ds_status_t st;
+  /* The queue wrapper already matched the external comparator and user.
+   * The intrusive adapter uses its own queue as its comparison context. */
+  view.user = dst;
+  st = ds_meldable_heap_meld(&dst->h, &view);
+  if (st == DS_OK) {
+    view.user = src;
+    src->h = view;
+  }
+  return st;
 }
 
 /* ---- pairing heap ----
@@ -1171,7 +1205,10 @@ static ds_status_t pqp_push(void *pq, const void *item,
   ds_pairing_heap_node_init(&n->hn);
   n->box = q->box;
   n->forced = 0;
-  q->box->refs++;
+  if (!ds_ref_retain(&q->box->refs)) {
+    ds_context_free(q->b.context, n);
+    return DS_ERR_OVERFLOW;
+  }
   ds_pairing_heap_insert(&q->h, &n->hn);
   if (out_handle != NULL) {
     *out_handle = (ds_pq_handle_t)(void *)n;
@@ -1231,8 +1268,8 @@ static const void *pqp_item(const void *pq, ds_pq_handle_t handle) {
 
 static size_t pqp_size(const void *pq) { return ((const pqp_t *)pq)->h.size; }
 
-static void pqp_meld(void *pq, void *other) {
-  ds_pairing_heap_merge(&((pqp_t *)pq)->h, &((pqp_t *)other)->h);
+static ds_status_t pqp_meld(void *pq, void *other) {
+  return ds_pairing_heap_merge_ex(&((pqp_t *)pq)->h, &((pqp_t *)other)->h);
 }
 
 /* ---- hollow heap: dsa/structures/hollow_heap.h behind the ops table ---- */
@@ -1287,8 +1324,8 @@ static size_t pqh_size(const void *pq) {
   return ds_hollow_heap_size((const ds_hollow_heap_t *)pq);
 }
 
-static void pqh_meld(void *pq, void *other) {
-  ds_hollow_heap_meld((ds_hollow_heap_t *)pq, (ds_hollow_heap_t *)other);
+static ds_status_t pqh_meld(void *pq, void *other) {
+  return ds_hollow_heap_meld((ds_hollow_heap_t *)pq, (ds_hollow_heap_t *)other);
 }
 
 /* ---- rank-pairing heaps: dsa/structures/rank_pairing_heap.h behind the ops
@@ -1349,8 +1386,8 @@ static size_t pqr_size(const void *pq) {
   return ds_rp_heap_size((const ds_rp_heap_t *)pq);
 }
 
-static void pqr_meld(void *pq, void *other) {
-  ds_rp_heap_meld((ds_rp_heap_t *)pq, (ds_rp_heap_t *)other);
+static ds_status_t pqr_meld(void *pq, void *other) {
+  return ds_rp_heap_meld((ds_rp_heap_t *)pq, (ds_rp_heap_t *)other);
 }
 
 /* ---- Fibonacci heap: dsa/structures/fibonacci_heap.h's item heap behind the
@@ -1405,8 +1442,8 @@ static size_t pqf_size(const void *pq) {
   return ds_fib_heap_size((const ds_fib_heap_t *)pq);
 }
 
-static void pqf_meld(void *pq, void *other) {
-  ds_fib_heap_meld((ds_fib_heap_t *)pq, (ds_fib_heap_t *)other);
+static ds_status_t pqf_meld(void *pq, void *other) {
+  return ds_fib_heap_meld((ds_fib_heap_t *)pq, (ds_fib_heap_t *)other);
 }
 
 /* ---- strict Fibonacci heap: dsa/structures/strict_fibonacci_heap.h behind
@@ -1461,8 +1498,8 @@ static size_t pqs_size(const void *pq) {
   return ds_sf_heap_size((const ds_sf_heap_t *)pq);
 }
 
-static void pqs_meld(void *pq, void *other) {
-  ds_sf_heap_meld((ds_sf_heap_t *)pq, (ds_sf_heap_t *)other);
+static ds_status_t pqs_meld(void *pq, void *other) {
+  return ds_sf_heap_meld((ds_sf_heap_t *)pq, (ds_sf_heap_t *)other);
 }
 
 /* ---- addressable adapters over the min-max and shadow heaps ----
@@ -2043,6 +2080,9 @@ ds_status_t ds_pq_push(ds_pq_t *pq, const void *item,
   if (pq == NULL || pq->ops == NULL || item == NULL) {
     return DS_ERR_NULL;
   }
+  if (pq->ops->size(pq->impl) == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
+  }
   if (out_handle != NULL) {
     ds_pq_handle_t handle = NULL;
     ds_status_t st = pq->ops->push(pq->impl, item, &handle);
@@ -2115,45 +2155,61 @@ ds_status_t ds_pq_reserve(ds_pq_t *pq, size_t count) {
   if (pq == NULL || pq->ops == NULL) {
     return DS_ERR_NULL;
   }
+  if (count > (size_t)-1 - pq->ops->size(pq->impl)) {
+    return DS_ERR_OVERFLOW;
+  }
   return pq->ops->reserve == NULL
              ? DS_OK
              : ds_callback_status(pq->ops->reserve(pq->impl, count));
 }
 
-ds_status_t ds_pq_meld(ds_pq_t *pq, ds_pq_t *other) {
+ds_status_t ds_pq_meld_ex(ds_pq_t *pq, ds_pq_t *other,
+                          ds_pq_meld_mode_t mode, size_t *out_moved) {
+  size_t count, moved;
+  ds_status_t st;
+  if (out_moved != NULL) {
+    *out_moved = 0;
+  }
   if (pq == NULL || other == NULL || pq->ops == NULL || other->ops == NULL) {
     return DS_ERR_NULL;
   }
-  if (pq == other || pq->ops != other->ops ||
-      pq->item_size != other->item_size) {
+  if (pq == other || pq->impl == other->impl ||
+      pq->item_size != other->item_size ||
+      (mode != DS_PQ_MELD_AUTO && mode != DS_PQ_MELD_NATIVE &&
+       mode != DS_PQ_MELD_COPY)) {
     return DS_ERR_INVALID;
   }
-  /* a native meld moves nodes: it needs the same order and memory that
-   * either context can release; otherwise items are copied over */
-  if (pq->ops->meld != NULL && pq->compare == other->compare &&
+  count = ds_pq_size(other);
+  if (count > (size_t)-1 - ds_pq_size(pq)) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (mode != DS_PQ_MELD_COPY && pq->ops == other->ops &&
+      pq->ops->meld != NULL && pq->compare == other->compare &&
       pq->user == other->user &&
       (ds_context_compatible(pq->context, other->context) ||
        (pq->ops->traits & DS_PQ_MELD_ANY_CONTEXT) != 0)) {
-    pq->ops->meld(pq->impl, other->impl);
-    return DS_OK;
+    st = ds_callback_status(pq->ops->meld(pq->impl, other->impl));
+    if (st == DS_OK && out_moved != NULL) {
+      *out_moved = count;
+    }
+    return st;
   }
-  if (other->ops->size(other->impl) == 0) {
-    return DS_OK;
-  }
-  if (pq->ops->remove == NULL || pq->ops->push == NULL ||
-      other->ops->top == NULL || other->ops->pop == NULL) {
+  if (mode == DS_PQ_MELD_NATIVE) {
     return DS_ERR_UNSUPPORTED;
   }
-  if (pq->ops->reserve != NULL) {
-    ds_status_t st = ds_pq_reserve(pq, ds_pq_size(other));
-    if (st != DS_OK) {
-      return st;
-    }
+  if (count == 0) {
+    return DS_OK;
   }
-  while (other->ops->size(other->impl) > 0) {
-    const void *item = other->ops->top(other->impl);
+  if (pq->ops->remove == NULL) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  st = ds_pq_reserve(pq, count);
+  if (st != DS_OK) {
+    return st;
+  }
+  for (moved = 0; moved < count; moved++) {
+    const void *item = ds_pq_top(other);
     ds_pq_handle_t copy = NULL;
-    ds_status_t st;
     if (item == NULL) {
       return DS_ERR_CALLBACK;
     }
@@ -2161,15 +2217,22 @@ ds_status_t ds_pq_meld(ds_pq_t *pq, ds_pq_t *other) {
     if (st != DS_OK) {
       return st;
     }
-    /* Commit one transfer at a time. Equal priorities do not identify
-     * the copy, and a moving backend may already have relocated it. */
+    /* Equal priorities cannot identify the fresh item. Roll it back
+     * through its handle if the source cannot commit the removal. */
     st = ds_pq_pop(other, NULL);
     if (st != DS_OK) {
-      if (pq->ops->remove(pq->impl, copy, NULL) != DS_OK) {
+      if (ds_pq_remove(pq, copy, NULL) != DS_OK) {
         return DS_ERR_INTERNAL;
       }
       return DS_FAILED(st) ? st : DS_ERR_CALLBACK;
     }
+    if (out_moved != NULL) {
+      *out_moved = moved + 1;
+    }
   }
   return DS_OK;
+}
+
+ds_status_t ds_pq_meld(ds_pq_t *pq, ds_pq_t *other) {
+  return ds_pq_meld_ex(pq, other, DS_PQ_MELD_AUTO, NULL);
 }

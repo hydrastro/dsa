@@ -120,8 +120,14 @@ static void bh_find_min(ds_binomial_heap_t *heap) {
   }
 }
 
-void ds_binomial_heap_push(ds_binomial_heap_t *heap,
-                           ds_binomial_heap_node_t *node) {
+ds_status_t ds_binomial_heap_push(ds_binomial_heap_t *heap,
+                                  ds_binomial_heap_node_t *node) {
+  if (heap == NULL || node == NULL || heap->compare == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (heap->size == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
+  }
   ds_binomial_heap_node_init(node);
   if (heap->min == NULL || bh_cmp(heap, node, heap->min) < 0) {
     heap->min = node;
@@ -147,6 +153,7 @@ void ds_binomial_heap_push(ds_binomial_heap_t *heap,
   heap->head = node;
   heap->size++;
   bh_fix_min(heap);
+  return DS_OK;
 }
 
 ds_binomial_heap_node_t *
@@ -193,10 +200,20 @@ ds_binomial_heap_node_t *ds_binomial_heap_pop(ds_binomial_heap_t *heap) {
   return min;
 }
 
-void ds_binomial_heap_meld(ds_binomial_heap_t *heap,
-                           ds_binomial_heap_t *other) {
-  if (heap == other || other->head == NULL) {
-    return;
+ds_status_t ds_binomial_heap_meld(ds_binomial_heap_t *heap,
+                                  ds_binomial_heap_t *other) {
+  if (heap == NULL || other == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (heap == other || heap->compare == NULL ||
+      heap->compare != other->compare || heap->user != other->user) {
+    return DS_ERR_INVALID;
+  }
+  if (other->size > (size_t)-1 - heap->size) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (other->size == 0) {
+    return DS_OK;
   }
   if (heap->min == NULL || bh_cmp(heap, other->min, heap->min) < 0) {
     heap->min = other->min;
@@ -207,6 +224,7 @@ void ds_binomial_heap_meld(ds_binomial_heap_t *heap,
   other->head = NULL;
   other->min = NULL;
   other->size = 0;
+  return DS_OK;
 }
 
 /* Exchange the tree positions of c and its parent p. */
@@ -288,7 +306,7 @@ void ds_binomial_heap_remove(ds_binomial_heap_t *heap,
 void ds_binomial_heap_update(ds_binomial_heap_t *heap,
                              ds_binomial_heap_node_t *node) {
   ds_binomial_heap_remove(heap, node);
-  ds_binomial_heap_push(heap, node);
+  (void)ds_binomial_heap_push(heap, node); /* reinsert into the freed slot */
 }
 
 size_t ds_binomial_heap_size(const ds_binomial_heap_t *heap) {

@@ -1,4 +1,5 @@
 #include "core/reset.h"
+#include "core/retain.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/persistent_vector.h>
 #include <string.h>
@@ -86,7 +87,7 @@ static void pv_destroy_elem(pv_cfg_t *cfg, void *elem) {
  * if < count, taking elem instead) and then extra (if not NULL) appended */
 static pv_node_t *pv_copy_leaf(pv_cfg_t *cfg, pv_node_t *src, size_t count,
                                size_t replace, const void *elem,
-                               const void *extra) {
+                               const void *extra, ds_status_t *err) {
   pv_node_t *n = pv_alloc(cfg, true);
   size_t i;
   if (n == NULL) {
@@ -95,6 +96,7 @@ static pv_node_t *pv_copy_leaf(pv_cfg_t *cfg, pv_node_t *src, size_t count,
   for (i = 0; i < count; i++) {
     const void *from = i == replace ? elem : pv_elem(cfg, src, i);
     if (!pv_copy_elem(cfg, pv_elem(cfg, n, i), from)) {
+      *err = DS_ERR_CALLBACK;
       pv_release(cfg, n, 0);
       return NULL;
     }
@@ -102,6 +104,7 @@ static pv_node_t *pv_copy_leaf(pv_cfg_t *cfg, pv_node_t *src, size_t count,
   }
   if (extra != NULL) {
     if (!pv_copy_elem(cfg, pv_elem(cfg, n, count), extra)) {
+      *err = DS_ERR_CALLBACK;
       pv_release(cfg, n, 0);
       return NULL;
     }
@@ -110,31 +113,43 @@ static pv_node_t *pv_copy_leaf(pv_cfg_t *cfg, pv_node_t *src, size_t count,
   return n;
 }
 
-static pv_node_t *pv_copy_inner(pv_cfg_t *cfg, pv_node_t *src) {
+/* Copy only surviving siblings. A replaced child never needs a temporary
+ * reference, even if it is shared by the maximum number of versions. */
+static pv_node_t *pv_copy_inner(pv_cfg_t *cfg, pv_node_t *src, unsigned level,
+                                size_t count, size_t skip, ds_status_t *err) {
   pv_node_t *n = pv_alloc(cfg, false);
   size_t i;
   if (n == NULL) {
     return NULL;
   }
-  n->count = src->count;
-  for (i = 0; i < pv_width(cfg); i++) {
-    pv_children(n)[i] = pv_children(src)[i];
-    if (pv_children(n)[i] != NULL) {
-      pv_children(n)[i]->refs++;
+  for (i = 0; i < count; i++) {
+    pv_node_t *kid = pv_children(src)[i];
+    if (i != skip) {
+      if (!ds_ref_retain(&kid->refs)) {
+        *err = DS_ERR_OVERFLOW;
+        pv_release(cfg, n, level);
+        return NULL;
+      }
+      pv_children(n)[i] = kid;
     }
   }
+  n->count = count;
   return n;
 }
 
 /* chain of single-child interior nodes from level down to leaf (one new
  * reference to leaf) */
-static pv_node_t *pv_new_path(pv_cfg_t *cfg, unsigned level, pv_node_t *leaf) {
+static pv_node_t *pv_new_path(pv_cfg_t *cfg, unsigned level, pv_node_t *leaf,
+                              ds_status_t *err) {
   pv_node_t *n, *c;
   if (level == 0) {
-    leaf->refs++;
+    if (!ds_ref_retain(&leaf->refs)) {
+      *err = DS_ERR_OVERFLOW;
+      return NULL;
+    }
     return leaf;
   }
-  c = pv_new_path(cfg, level - cfg->bits, leaf);
+  c = pv_new_path(cfg, level - cfg->bits, leaf, err);
   if (c == NULL) {
     return NULL;
   }
@@ -153,23 +168,24 @@ static pv_node_t *pv_new_path(pv_cfg_t *cfg, unsigned level, pv_node_t *leaf) {
  * caller hands over its reference to node, which nobody else holds, and
  * the node may be edited (the result holds that reference); otherwise
  * node is left alone and the result is a fresh reference. NULL means
- * allocation failure with nothing changed. Owned levels only edit after
+ * failure with nothing changed. Owned levels only edit after
  * the levels below succeeded, and every level below an unowned one is
  * unowned, so a failure never leaves a partial edit.
  */
 static pv_node_t *pv_push_tail(pv_cfg_t *cfg, pv_node_t *node, unsigned level,
-                               bool owned, size_t idx, pv_node_t *leaf) {
+                               bool owned, size_t idx, pv_node_t *leaf,
+                               ds_status_t *err) {
   size_t sub = (idx >> level) & (pv_width(cfg) - 1);
   pv_node_t *child = pv_children(node)[sub], *nc, *ret;
   bool child_owned = false;
   if (level == cfg->bits) {
-    leaf->refs++;
-    nc = leaf;
+    nc = pv_new_path(cfg, 0, leaf, err);
   } else if (child != NULL) {
     child_owned = owned && child->refs == 1;
-    nc = pv_push_tail(cfg, child, level - cfg->bits, child_owned, idx, leaf);
+    nc = pv_push_tail(cfg, child, level - cfg->bits, child_owned, idx,
+                      leaf, err);
   } else {
-    nc = pv_new_path(cfg, level - cfg->bits, leaf);
+    nc = pv_new_path(cfg, level - cfg->bits, leaf, err);
   }
   if (nc == NULL) {
     return NULL;
@@ -180,12 +196,11 @@ static pv_node_t *pv_push_tail(pv_cfg_t *cfg, pv_node_t *node, unsigned level,
       pv_release(cfg, child, level - cfg->bits);
     }
   } else {
-    ret = pv_copy_inner(cfg, node);
+    ret = pv_copy_inner(cfg, node, level, node->count, sub, err);
     if (ret == NULL) {
       pv_release(cfg, nc, level - cfg->bits);
       return NULL;
     }
-    pv_release(cfg, pv_children(ret)[sub], level - cfg->bits);
   }
   pv_children(ret)[sub] = nc;
   if (ret->count < sub + 1) {
@@ -195,15 +210,17 @@ static pv_node_t *pv_push_tail(pv_cfg_t *cfg, pv_node_t *node, unsigned level,
 }
 
 /* drop the leaf holding element idx (the last leaf); *out may be NULL
- * when node empties. Returns false on allocation failure. */
+ * when node empties. Returns false on failure. */
 static bool pv_pop_tail(pv_cfg_t *cfg, pv_node_t *node, unsigned level,
-                        bool owned, size_t idx, pv_node_t **out) {
+                        bool owned, size_t idx, pv_node_t **out,
+                        ds_status_t *err) {
   size_t sub = (idx >> level) & (pv_width(cfg) - 1);
   pv_node_t *child = pv_children(node)[sub], *nc = NULL, *ret;
   bool child_owned = false;
   if (level > cfg->bits) {
     child_owned = owned && child->refs == 1;
-    if (!pv_pop_tail(cfg, child, level - cfg->bits, child_owned, idx, &nc)) {
+    if (!pv_pop_tail(cfg, child, level - cfg->bits, child_owned, idx,
+                     &nc, err)) {
       return false;
     }
   }
@@ -224,12 +241,11 @@ static bool pv_pop_tail(pv_cfg_t *cfg, pv_node_t *node, unsigned level,
       pv_release(cfg, child, level - cfg->bits);
     }
   } else {
-    ret = pv_copy_inner(cfg, node);
+    ret = pv_copy_inner(cfg, node, level, node->count, sub, err);
     if (ret == NULL) {
       pv_release(cfg, nc, level - cfg->bits);
       return false;
     }
-    pv_release(cfg, pv_children(ret)[sub], level - cfg->bits);
   }
   pv_children(ret)[sub] = nc;
   ret->count = nc != NULL ? sub + 1 : sub;
@@ -239,30 +255,38 @@ static bool pv_pop_tail(pv_cfg_t *cfg, pv_node_t *node, unsigned level,
 
 static pv_node_t *pv_set_rec(pv_cfg_t *cfg, pv_node_t *node, unsigned level,
                              bool owned, size_t idx, const void *elem,
-                             void *tmp) {
+                             ds_status_t *err) {
   size_t sub = (idx >> level) & (pv_width(cfg) - 1);
   pv_node_t *child, *nc, *ret;
   bool child_owned;
   if (level == 0) {
     if (owned) {
-      if (tmp != NULL) {
-        /* copy first so a failing copy leaves the old element */
-        if (!cfg->copy_elem(tmp, elem, cfg->user)) {
+      void *dst = pv_elem(cfg, node, sub);
+      if (cfg->copy_elem != NULL) {
+        void *tmp = ds_context_alloc(cfg->context,
+                                     cfg->elem_size == 0 ? 1 : cfg->elem_size);
+        if (tmp == NULL) {
           return NULL;
         }
-        pv_destroy_elem(cfg, pv_elem(cfg, node, sub));
-        memcpy(pv_elem(cfg, node, sub), tmp, cfg->elem_size);
+        if (!cfg->copy_elem(tmp, elem, cfg->user)) {
+          ds_context_free(cfg->context, tmp);
+          *err = DS_ERR_CALLBACK;
+          return NULL;
+        }
+        pv_destroy_elem(cfg, dst);
+        memcpy(dst, tmp, cfg->elem_size);
+        ds_context_free(cfg->context, tmp);
       } else {
-        pv_destroy_elem(cfg, pv_elem(cfg, node, sub));
-        memcpy(pv_elem(cfg, node, sub), elem, cfg->elem_size);
+        memmove(dst, elem, cfg->elem_size);
       }
       return node;
     }
-    return pv_copy_leaf(cfg, node, node->count, sub, elem, NULL);
+    return pv_copy_leaf(cfg, node, node->count, sub, elem, NULL, err);
   }
   child = pv_children(node)[sub];
   child_owned = owned && child->refs == 1;
-  nc = pv_set_rec(cfg, child, level - cfg->bits, child_owned, idx, elem, tmp);
+  nc = pv_set_rec(cfg, child, level - cfg->bits, child_owned, idx, elem,
+                  err);
   if (nc == NULL) {
     return NULL;
   }
@@ -273,12 +297,11 @@ static pv_node_t *pv_set_rec(pv_cfg_t *cfg, pv_node_t *node, unsigned level,
     pv_children(node)[sub] = nc;
     return node;
   }
-  ret = pv_copy_inner(cfg, node);
+  ret = pv_copy_inner(cfg, node, level, node->count, sub, err);
   if (ret == NULL) {
     pv_release(cfg, nc, level - cfg->bits);
     return NULL;
   }
-  pv_release(cfg, pv_children(ret)[sub], level - cfg->bits);
   pv_children(ret)[sub] = nc;
   return ret;
 }
@@ -349,17 +372,22 @@ ds_status_t ds_pvec_init(ds_pvec_t *vec, const ds_pvec_config_t *config) {
   return DS_OK;
 }
 
-void ds_pvec_copy(const ds_pvec_t *vec, ds_pvec_t *out) {
-  if (vec == NULL || out == NULL || vec == out) {
-    return;
+ds_status_t ds_pvec_copy(const ds_pvec_t *vec, ds_pvec_t *out) {
+  if (vec == NULL || out == NULL || vec->config == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (vec == out) {
+    return DS_OK;
+  }
+  if (vec->root != NULL && !ds_ref_retain(&vec->root->refs)) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (vec->tail != NULL && !ds_ref_retain(&vec->tail->refs)) {
+    pv_release(vec->config, vec->root, vec->shift);
+    return DS_ERR_OVERFLOW;
   }
   *out = *vec;
-  if (vec->root != NULL) {
-    vec->root->refs++;
-  }
-  if (vec->tail != NULL) {
-    vec->tail->refs++;
-  }
+  return DS_OK;
 }
 
 void ds_pvec_release(ds_pvec_t *vec) {
@@ -397,42 +425,46 @@ ds_status_t ds_pvec_push_back(const ds_pvec_t *vec, const void *elem,
   ds_pvec_t r;
   size_t n, tc;
   bool owned;
+  ds_status_t err = DS_ERR_ALLOC;
   if (vec == NULL || elem == NULL || out == NULL || vec->config == NULL) {
     return DS_ERR_NULL;
   }
   cfg = vec->config;
   owned = out == vec;
   n = vec->size;
+  if (n == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
+  }
   tc = n - pv_tailoff(vec);
   r = *vec;
   if (n == 0 || tc < pv_width(cfg)) {
     /* room in the tail */
     if (owned && vec->tail != NULL && vec->tail->refs == 1) {
       if (!pv_copy_elem(cfg, pv_elem(cfg, vec->tail, tc), elem)) {
-        return DS_ERR_ALLOC;
+        return DS_ERR_CALLBACK;
       }
       vec->tail->count = tc + 1;
       out->size = n + 1;
       return DS_OK;
     }
-    r.tail =
-        pv_copy_leaf(cfg, vec->tail, n == 0 ? 0 : tc, PV_NONE, NULL, elem);
+    r.tail = pv_copy_leaf(cfg, vec->tail, tc, PV_NONE, NULL, elem, &err);
     if (r.tail == NULL) {
-      return DS_ERR_ALLOC;
+      return err;
     }
     r.size = n + 1;
     if (owned) {
       pv_release(cfg, vec->tail, 0);
-    } else if (r.root != NULL) {
-      r.root->refs++;
+    } else if (r.root != NULL && !ds_ref_retain(&r.root->refs)) {
+      pv_release(cfg, r.tail, 0);
+      return DS_ERR_OVERFLOW;
     }
     *out = r;
     return DS_OK;
   }
   /* full tail: move it into the trie and start a new one */
-  r.tail = pv_copy_leaf(cfg, NULL, 0, PV_NONE, NULL, elem);
+  r.tail = pv_copy_leaf(cfg, NULL, 0, PV_NONE, NULL, elem, &err);
   if (r.tail == NULL) {
-    return DS_ERR_ALLOC;
+    return err;
   }
   if (vec->root == NULL) {
     r.root = pv_alloc(cfg, false);
@@ -440,19 +472,20 @@ ds_status_t ds_pvec_push_back(const ds_pvec_t *vec, const void *elem,
       pv_release(cfg, r.tail, 0);
       return DS_ERR_ALLOC;
     }
+    if (!owned && !ds_ref_retain(&vec->tail->refs)) {
+      pv_release(cfg, r.root, cfg->bits);
+      pv_release(cfg, r.tail, 0);
+      return DS_ERR_OVERFLOW;
+    }
     pv_children(r.root)[0] = vec->tail;
-    vec->tail->refs++;
     r.root->count = 1;
     r.shift = cfg->bits;
-    if (owned) {
-      pv_release(cfg, vec->tail, 0);
-    }
   } else if ((n >> cfg->bits) > ((size_t)1 << vec->shift)) {
     /* root overflow: grow a level */
-    pv_node_t *path = pv_new_path(cfg, vec->shift, vec->tail);
+    pv_node_t *path = pv_new_path(cfg, vec->shift, vec->tail, &err);
     if (path == NULL) {
       pv_release(cfg, r.tail, 0);
-      return DS_ERR_ALLOC;
+      return err;
     }
     r.root = pv_alloc(cfg, false);
     if (r.root == NULL) {
@@ -460,22 +493,26 @@ ds_status_t ds_pvec_push_back(const ds_pvec_t *vec, const void *elem,
       pv_release(cfg, r.tail, 0);
       return DS_ERR_ALLOC;
     }
+    if (!owned && !ds_ref_retain(&vec->root->refs)) {
+      pv_release(cfg, r.root, vec->shift + cfg->bits);
+      pv_release(cfg, path, vec->shift);
+      pv_release(cfg, r.tail, 0);
+      return DS_ERR_OVERFLOW;
+    }
     pv_children(r.root)[0] = vec->root;
     pv_children(r.root)[1] = path;
-    vec->root->refs++;
     r.root->count = 2;
     r.shift = vec->shift + cfg->bits;
     if (owned) {
-      pv_release(cfg, vec->root, vec->shift);
       pv_release(cfg, vec->tail, 0);
     }
   } else {
     bool root_owned = owned && vec->root->refs == 1;
-    r.root =
-        pv_push_tail(cfg, vec->root, vec->shift, root_owned, n - 1, vec->tail);
+    r.root = pv_push_tail(cfg, vec->root, vec->shift, root_owned, n - 1,
+                          vec->tail, &err);
     if (r.root == NULL) {
       pv_release(cfg, r.tail, 0);
-      return DS_ERR_ALLOC;
+      return err;
     }
     if (owned) {
       if (!root_owned) {
@@ -495,6 +532,7 @@ ds_status_t ds_pvec_pop_back(const ds_pvec_t *vec, void *out_elem,
   ds_pvec_t r;
   size_t n, tc;
   bool owned;
+  ds_status_t err = DS_ERR_ALLOC;
   if (vec == NULL || out == NULL || vec->config == NULL) {
     return DS_ERR_NULL;
   }
@@ -507,57 +545,65 @@ ds_status_t ds_pvec_pop_back(const ds_pvec_t *vec, void *out_elem,
   tc = n - pv_tailoff(vec);
   r = *vec;
   if (n == 1 || tc > 1) {
-    pv_node_t *nt = NULL;
+    bool edit = owned && tc > 1 && vec->tail->refs == 1;
+    if (!edit) {
+      r.tail = NULL;
+      if (tc > 1) {
+        r.tail = pv_copy_leaf(cfg, vec->tail, tc - 1, PV_NONE, NULL, NULL,
+                              &err);
+        if (r.tail == NULL) {
+          return err;
+        }
+      }
+      if (!owned && r.root != NULL && !ds_ref_retain(&r.root->refs)) {
+        pv_release(cfg, r.tail, 0);
+        return DS_ERR_OVERFLOW;
+      }
+    }
     if (out_elem != NULL &&
         !pv_copy_elem(cfg, out_elem, pv_elem(cfg, vec->tail, tc - 1))) {
-      return DS_ERR_ALLOC;
+      if (!edit) {
+        pv_release(cfg, r.tail, 0);
+        if (!owned) {
+          pv_release(cfg, r.root, r.shift);
+        }
+      }
+      return DS_ERR_CALLBACK;
     }
-    if (n == 1) {
-      r.tail = NULL;
-    } else if (owned && vec->tail->refs == 1) {
+    if (edit) {
       pv_destroy_elem(cfg, pv_elem(cfg, vec->tail, tc - 1));
       vec->tail->count = tc - 1;
-      out->size = n - 1;
-      return DS_OK;
-    } else {
-      nt = pv_copy_leaf(cfg, vec->tail, tc - 1, PV_NONE, NULL, NULL);
-      if (nt == NULL) {
-        if (out_elem != NULL) {
-          pv_destroy_elem(cfg, out_elem);
-        }
-        return DS_ERR_ALLOC;
-      }
-      r.tail = nt;
+    } else if (owned) {
+      pv_release(cfg, vec->tail, 0);
     }
     r.size = n - 1;
-    if (owned) {
-      pv_release(cfg, vec->tail, 0);
-    } else if (r.root != NULL) {
-      r.root->refs++;
-    }
     *out = r;
     return DS_OK;
   }
   /* the tail empties: the trie's last leaf becomes the tail */
   {
     pv_node_t *leaf = pv_leaf_for(vec, n - 2), *nr;
-    bool root_owned = owned && vec->root->refs == 1;
+    /* When an output clone can fail, stage all tree changes first. */
+    bool root_owned = owned && vec->root->refs == 1 &&
+                      (out_elem == NULL || cfg->copy_elem == NULL);
+    if (!ds_ref_retain(&leaf->refs)) {
+      return DS_ERR_OVERFLOW;
+    }
+    if (!pv_pop_tail(cfg, vec->root, vec->shift, root_owned, n - 2, &nr,
+                     &err)) {
+      pv_release(cfg, leaf, 0);
+      return err;
+    }
     if (out_elem != NULL &&
         !pv_copy_elem(cfg, out_elem, pv_elem(cfg, vec->tail, 0))) {
-      return DS_ERR_ALLOC;
-    }
-    leaf->refs++; /* the new tail's reference */
-    if (!pv_pop_tail(cfg, vec->root, vec->shift, root_owned, n - 2, &nr)) {
-      leaf->refs--;
-      if (out_elem != NULL) {
-        pv_destroy_elem(cfg, out_elem);
-      }
-      return DS_ERR_ALLOC;
+      pv_release(cfg, nr, vec->shift);
+      pv_release(cfg, leaf, 0);
+      return DS_ERR_CALLBACK;
     }
     r.shift = vec->shift;
     if (nr != NULL && r.shift > cfg->bits && nr->count == 1) {
       pv_node_t *c = pv_children(nr)[0];
-      c->refs++;
+      pv_children(nr)[0] = NULL; /* transfer from the unique new root */
       pv_release(cfg, nr, r.shift);
       nr = c;
       r.shift -= cfg->bits;
@@ -585,7 +631,7 @@ ds_status_t ds_pvec_set(const ds_pvec_t *vec, size_t index, const void *elem,
   ds_pvec_t r;
   size_t off;
   bool owned;
-  void *tmp = NULL;
+  ds_status_t err = DS_ERR_ALLOC;
   if (vec == NULL || elem == NULL || out == NULL || vec->config == NULL) {
     return DS_ERR_NULL;
   }
@@ -596,86 +642,114 @@ ds_status_t ds_pvec_set(const ds_pvec_t *vec, size_t index, const void *elem,
   owned = out == vec;
   off = pv_tailoff(vec);
   r = *vec;
-  if (owned && cfg->copy_elem != NULL) {
-    tmp = ds_context_alloc(cfg->context,
-                           cfg->elem_size == 0 ? 1 : cfg->elem_size);
-    if (tmp == NULL) {
-      return DS_ERR_ALLOC;
-    }
-  }
   if (index >= off) {
-    if (owned && vec->tail->refs == 1) {
-      if (tmp != NULL) {
-        if (!cfg->copy_elem(tmp, elem, cfg->user)) {
-          ds_context_free(cfg->context, tmp);
-          return DS_ERR_ALLOC;
-        }
-        pv_destroy_elem(cfg, pv_elem(cfg, vec->tail, index - off));
-        memcpy(pv_elem(cfg, vec->tail, index - off), tmp, cfg->elem_size);
-      } else {
-        pv_destroy_elem(cfg, pv_elem(cfg, vec->tail, index - off));
-        memcpy(pv_elem(cfg, vec->tail, index - off), elem, cfg->elem_size);
-      }
-      ds_context_free(cfg->context, tmp);
-      return DS_OK;
-    }
-    r.tail =
-        pv_copy_leaf(cfg, vec->tail, vec->size - off, index - off, elem, NULL);
-    ds_context_free(cfg->context, tmp);
+    bool edit = owned && vec->tail->refs == 1;
+    r.tail = pv_set_rec(cfg, vec->tail, 0, edit, index - off, elem, &err);
     if (r.tail == NULL) {
-      return DS_ERR_ALLOC;
+      return err;
     }
-    if (owned) {
+    if (owned && !edit) {
       pv_release(cfg, vec->tail, 0);
-    } else if (r.root != NULL) {
-      r.root->refs++;
+    } else if (!owned && r.root != NULL && !ds_ref_retain(&r.root->refs)) {
+      pv_release(cfg, r.tail, 0);
+      return DS_ERR_OVERFLOW;
     }
-    *out = r;
-    return DS_OK;
-  }
-  {
-    bool root_owned = owned && vec->root->refs == 1;
-    r.root =
-        pv_set_rec(cfg, vec->root, vec->shift, root_owned, index, elem, tmp);
-    ds_context_free(cfg->context, tmp);
+  } else {
+    bool edit = owned && vec->root->refs == 1;
+    r.root = pv_set_rec(cfg, vec->root, vec->shift, edit, index, elem, &err);
     if (r.root == NULL) {
-      return DS_ERR_ALLOC;
+      return err;
     }
-    if (owned) {
-      if (!root_owned) {
-        pv_release(cfg, vec->root, vec->shift);
-      }
-    } else {
-      r.tail->refs++;
+    if (owned && !edit) {
+      pv_release(cfg, vec->root, vec->shift);
+    } else if (!owned && !ds_ref_retain(&r.tail->refs)) {
+      pv_release(cfg, r.root, r.shift);
+      return DS_ERR_OVERFLOW;
     }
-    *out = r;
-    return DS_OK;
   }
+  *out = r;
+  return DS_OK;
+}
+
+/* Keep complete leaves through last (an inclusive element index). Only
+ * nodes on the right boundary of the prefix can need a new child list. */
+static pv_node_t *pv_prefix(pv_cfg_t *cfg, pv_node_t *node, unsigned level,
+                            size_t last, ds_status_t *err) {
+  size_t slot = (last >> level) & (pv_width(cfg) - 1);
+  bool partial = (last & (((size_t)1 << level) - 1)) !=
+                 ((size_t)1 << level) - 1;
+  pv_node_t *copy;
+  if (!partial && slot + 1 == node->count) {
+    if (!ds_ref_retain(&node->refs)) {
+      *err = DS_ERR_OVERFLOW;
+      return NULL;
+    }
+    return node;
+  }
+  copy = pv_copy_inner(cfg, node, level, slot + 1, partial ? slot : PV_NONE,
+                       err);
+  if (copy != NULL && partial) {
+    pv_children(copy)[slot] = pv_prefix(cfg, pv_children(node)[slot],
+                                        level - cfg->bits, last, err);
+    if (pv_children(copy)[slot] == NULL) {
+      pv_release(cfg, copy, level);
+      return NULL;
+    }
+  }
+  return copy;
 }
 
 ds_status_t ds_pvec_truncate(const ds_pvec_t *vec, size_t n, ds_pvec_t *out) {
-  ds_pvec_t work;
-  ds_status_t st;
+  ds_pvec_t r;
+  pv_cfg_t *cfg;
+  ds_status_t err = DS_ERR_ALLOC;
   if (vec == NULL || out == NULL || vec->config == NULL) {
     return DS_ERR_NULL;
   }
   if (n > vec->size) {
     return DS_ERR_RANGE;
   }
-  /* work on a second handle so a failure leaves vec untouched; its first
-   * pops copy paths, later ones edit the copies in place */
-  ds_pvec_copy(vec, &work);
-  while (work.size > n) {
-    st = ds_pvec_pop_back(&work, NULL, &work);
-    if (st != DS_OK) {
-      ds_pvec_release(&work);
-      return st;
+  if (n == vec->size) {
+    return ds_pvec_copy(vec, out);
+  }
+  cfg = vec->config;
+  r = *vec;
+  r.size = n;
+  r.root = r.tail = NULL;
+  r.shift = cfg->bits;
+  if (n != 0) {
+    size_t off = pv_tailoff(&r);
+    pv_node_t *leaf = off == pv_tailoff(vec) ? vec->tail
+                                             : pv_leaf_for(vec, n - 1);
+    if (n - off == leaf->count) {
+      if (!ds_ref_retain(&leaf->refs)) {
+        return DS_ERR_OVERFLOW;
+      }
+      r.tail = leaf;
+    } else {
+      r.tail = pv_copy_leaf(cfg, leaf, n - off, PV_NONE, NULL, NULL, &err);
+      if (r.tail == NULL) {
+        return err;
+      }
+    }
+    if (off != 0) {
+      pv_node_t *root = vec->root;
+      r.shift = vec->shift;
+      while (r.shift > cfg->bits && ((off - 1) >> r.shift) == 0) {
+        root = pv_children(root)[0];
+        r.shift -= cfg->bits;
+      }
+      r.root = pv_prefix(cfg, root, r.shift, off - 1, &err);
+      if (r.root == NULL) {
+        pv_release(cfg, r.tail, 0);
+        return err;
+      }
     }
   }
   if (vec == out) {
     ds_pvec_release(out);
   }
-  *out = work;
+  *out = r;
   return DS_OK;
 }
 

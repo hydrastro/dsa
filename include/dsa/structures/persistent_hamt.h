@@ -23,9 +23,11 @@
  *
  * Ownership: put takes ownership of key and value on success (they are
  * destroyed with the last version holding them, through the config
- * callbacks); on failure they stay with the caller. The config must
- * outlive every version built from it. No locking: versions sharing
- * nodes must be used from one thread at a time.
+ * callbacks). On replacement the same non-NULL key or value pointer in
+ * the same field shares its existing ownership. Otherwise supply distinct
+ * resources for owned fields, including across different keys. On failure
+ * no ownership changes. Keep the configuration alive and unchanged.
+ * Synchronize access to shared references externally.
  */
 
 #include <dsa/core/context.h>
@@ -68,7 +70,7 @@ typedef struct ds_phamt_node {
   size_t leaves; /* inline entries */
   size_t children;
   int collision;
-  /* followed by ds_phamt_leaf_t *[leaves], ds_phamt_node *[children] */
+  /* aligned payload contains leaf pointers followed by child pointers */
 } ds_phamt_node_t;
 
 typedef struct ds_phamt {
@@ -86,14 +88,17 @@ typedef struct ds_phamt_iter {
 } ds_phamt_iter_t;
 
 void ds_phamt_config_init(ds_phamt_config_t *config);
-void ds_phamt_init(ds_phamt_t *map, const ds_phamt_config_t *config);
+/* A hash callback is required. */
+ds_status_t ds_phamt_init(ds_phamt_t *map, const ds_phamt_config_t *config);
 /* O(1): out becomes another handle on the same version */
-void ds_phamt_copy(const ds_phamt_t *map, ds_phamt_t *out);
+ds_status_t ds_phamt_copy(const ds_phamt_t *map, ds_phamt_t *out);
 void ds_phamt_release(ds_phamt_t *map);
 
 /* out = map with key -> value; DS_OK when added, DS_EXISTS when the
  * entry was replaced (the old key and value go with the old leaf).
- * out may be map (in-place update) or a fresh handle. */
+ * out may be map (in-place update) or a fresh handle. A non-NULL
+ * resource cannot occupy two owned fields or change fields on replacement.
+ * A detected conflict returns DS_ERR_INVALID. */
 ds_status_t ds_phamt_put(const ds_phamt_t *map, void *key, void *value,
                          ds_phamt_t *out);
 /* out = map without key; DS_NOT_FOUND leaves out a copy of map */
@@ -103,7 +108,8 @@ ds_status_t ds_phamt_get(const ds_phamt_t *map, const void *key,
                          void **out_value);
 bool ds_phamt_contains(const ds_phamt_t *map, const void *key);
 size_t ds_phamt_size(const ds_phamt_t *map);
-/* same keys mapping to equal values (value_equal NULL: identity) */
+/* Same keys mapping to equal values (value_equal NULL: identity).
+ * Nonempty maps must use the same hash, equality and user pointer. */
 bool ds_phamt_equals(const ds_phamt_t *a, const ds_phamt_t *b,
                      ds_phamt_equal_func_t value_equal, void *user);
 /* hash order; stops early when visit returns false (DS_STOP) */

@@ -195,8 +195,10 @@ and destroy callbacks, user data and a representation id.
 
   Structural O(log n) joining and O(n) conversion are different services, and the API keeps them apart.
 - **Containers copy the schema at initialization.**
-  `ds_pvec_config_from_schema` and `ds_ftree_config_set_schema` build those
-  structures' configurations from a schema.
+  `ds_pvec_config_from_schema`, `ds_rrb_config_from_schema` and
+  `ds_ftree_config_set_schema` take the element size, callbacks and user
+  data from a schema. Keep each resulting configuration alive and
+  unchanged for the lifetime of its versions.
 - **Owned values elsewhere.** Two algorithm drivers take ownership
   callbacks of their own:
   - `dsa/algorithms/dynamization.h` moves items as bytes between levels and never
@@ -227,8 +229,14 @@ and destroy callbacks, user data and a representation id.
   readers use it only once the same hash is attached; without one, custom
   orders get no filter.
 - **Priority queues.** A queue records its compare function and user data. A
-  native meld that moves nodes happens only when both queues use the same
-  order; otherwise items are copied in the receiving queue's order.
+  native meld requires matching backends and order, plus compatible
+  memory unless the backend tracks allocation owners. `ds_pq_meld_ex`
+  accepts `DS_PQ_MELD_NATIVE` to require handle preservation or
+  `DS_PQ_MELD_COPY` to reinsert items using the receiving queue's order.
+  `ds_pq_meld` selects `DS_PQ_MELD_AUTO`, which copies when the queues
+  cannot use native meld. The checked count reports completed transfers
+  even if a later push or pop fails. Native callback failures propagate
+  directly and must leave both queues unchanged.
 - **Ordered maps.** The ordered capability's `compatible` operation checks
   layout and memory before `split` and `join`.
 
@@ -375,7 +383,7 @@ says what remains:
 | `dsa/structures/rope.h` | checked append, insert, delete, concat and rebalance prepare a balanced replacement root; errors preserve both inputs; concat rejects incompatible allocation contexts and self-concat |
 | `dsa/core/result.h` | operations stage the payload handle and persistent diagnostic sequence; failure preserves inputs and output; callback side effects are outside this guarantee |
 | `dsa/core/i18n.h` | registration copies storage before replacing an entry; rendering publishes complete output only on success, including when a formatter ignores a writer failure |
-| `dsa/structures/persistent_rbt.h`, `dsa/structures/persistent_trie.h` | every update builds a new version; when memory or a clone is refused it returns NULL with its base unchanged and nothing leaked (also a prefix copy or move that fails partway) |
+| `dsa/structures/persistent_rbt.h`, `dsa/structures/persistent_trie.h` | checked updates publish a version only on success. A failed allocation, clone or prefix transfer leaves the base unchanged and the output pointer NULL |
 
 ## Sources inside the destination
 
@@ -618,7 +626,9 @@ not guess them from diagnostics.
   everything or nothing. Operations that cannot promise that say what
   remains (see the table above).
 - **Borrowed, cloned or transferred.**
-  - Finger-tree pops return a clone for owned elements.
+  - Ordinary finger-tree pushes and pops clone owned elements. The
+    `_take` pushes transfer resources only on success. A refused clone
+    returns `DS_ERR_CALLBACK`. See [persistent versions](ownership.md#persistent-versions).
   - SSTable values and LSM values point into the structure and are borrowed.
   - `ds_pq_pop` copies the item out.
   - A native meld transfers nodes and their handles. A copying meld
@@ -698,7 +708,8 @@ labels as keys diverge or disappear. Empty and binary keys remain distinct.
 Prefix count, visit, removal, copy and move accept prefixes ending inside labels.
 Traversal and release are iterative. Radix path scratch scales with branching
 depth; decoded traversal keys still require space for the full key. A node's
-ordered child list has at most 256 entries.
+ordered child list has one entry per distinct outgoing C byte, at most
+256 entries on an eight-bit-byte target.
 
 Checked creation and mutation APIs distinguish missing removals, invalid version
 owners, allocation/size failures and clone failures. `clone_value_ex` can return
@@ -706,8 +717,8 @@ owners, allocation/size failures and clone failures. `clone_value_ex` can return
 callback; configure only one clone form. All updates publish a new version only
 after successful construction; the base remains usable. Versions must be released
 through their creating trie before destroying it. Cross-trie prefix copy reads the
-source and uses the destination's clone policy. Reference counts are externally
-synchronized; use checked retain to detect exhaustion. See
+source and requires a destination clone for owned values. Synchronize
+reference counts externally. Check `ds_ptrie_version_retain` for exhaustion. See
 `examples/versioned_routes.c` for the same workflow with both backends.
 
 ## History archive and merge contracts

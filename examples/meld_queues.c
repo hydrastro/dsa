@@ -9,8 +9,10 @@
  * items one by one in the receiving queue's order, and the absorbed
  * queue's handles become invalid.
  */
-#include <dsa.h>
+#include <dsa_embedded.h>
 #include <stdio.h>
+
+static unsigned char storage[8192];
 
 static int ascending(const void *a, const void *b, void *user) {
   int x = *(const int *)a;
@@ -23,69 +25,82 @@ static int descending(const void *a, const void *b, void *user) {
   return ascending(b, a, user);
 }
 
-static void drain(const char *label, ds_pq_t *q) {
-  int x;
-  printf("%s:", label);
-  while (ds_pq_pop(q, &x) == DS_OK) {
+static ds_status_t jobs(bool keep_handles) {
+  ds_context_t context;
+  ds_arena_t arena;
+  ds_pq_t p = {0}, q = {0};
+  ds_pq_handle_t h = NULL;
+  ds_status_t st;
+  size_t moved = 0;
+  int i, x;
+
+  ds_context_init(&context);
+  ds_arena_init(&arena, storage, sizeof storage);
+  ds_context_use_arena(&context, &arena);
+  st = ds_pq_init(&p, ds_pq_pairing_ops(), sizeof(int), ascending, NULL,
+                  &context);
+  if (st != DS_OK) {
+    goto done;
+  }
+  st = ds_pq_init(&q, keep_handles ? ds_pq_pairing_ops() : ds_pq_binary_ops(),
+                  sizeof(int), keep_handles ? ascending : descending, NULL,
+                  &context);
+  if (st != DS_OK) {
+    goto done;
+  }
+  for (i = 0; i < 5; i++) {
+    x = 10 + i;
+    st = ds_pq_push(&p, &x, NULL);
+    if (st != DS_OK) {
+      goto done;
+    }
+    x = 20 + i;
+    st = ds_pq_push(&q, &x, keep_handles && i == 4 ? &h : NULL);
+    if (st != DS_OK) {
+      goto done;
+    }
+  }
+
+  /* Require a native meld if we will use a source handle again. */
+  st = ds_pq_meld_ex(&p, &q, keep_handles ? DS_PQ_MELD_NATIVE
+                                          : DS_PQ_MELD_AUTO, &moved);
+  if (st != DS_OK) {
+    fprintf(stderr, "Transferred %lu jobs before failure\n",
+            (unsigned long)moved);
+    goto done;
+  }
+  if (keep_handles) {
+    x = 1;
+    st = ds_pq_update(&p, h, &x);
+    if (st != DS_OK) {
+      goto done;
+    }
+  }
+
+  printf("%s (%lu jobs transferred)", keep_handles ? "Native" : "Copy",
+         (unsigned long)moved);
+  while ((st = ds_pq_pop(&p, &x)) == DS_OK) {
     printf(" %d", x);
   }
-  printf("\n");
+  putchar('\n');
+  if (st == DS_EMPTY) {
+    st = DS_OK;
+  }
+done:
+  ds_pq_destroy(&q);
+  ds_pq_destroy(&p);
+  ds_arena_destroy(&arena, NULL);
+  return st;
 }
 
 int main(void) {
-  ds_context_t a;
-  ds_context_t b;
-  ds_pq_t p;
-  ds_pq_t q;
-  ds_pq_handle_t h = NULL;
-  int i;
-  int x;
-
-  ds_context_init(&a);
-  ds_context_init(&b); /* another context over the same heap */
-  printf("contexts compatible: %s\n",
-         ds_context_compatible(&a, &b) ? "yes" : "no");
-
-  /* same order, compatible memory: a native meld, handles survive */
-  if (ds_pq_init(&p, ds_pq_pairing_ops(), sizeof(int), ascending, NULL, &a) !=
-          DS_OK ||
-      ds_pq_init(&q, ds_pq_pairing_ops(), sizeof(int), ascending, NULL, &b) !=
-          DS_OK) {
+  ds_status_t st = jobs(true);
+  if (st == DS_OK) {
+    st = jobs(false);
+  }
+  if (st != DS_OK) {
+    fprintf(stderr, "Job queue failed (%s)\n", ds_status_name(st));
     return EXIT_FAILURE;
   }
-  for (i = 0; i < 5; i++) {
-    x = 10 + i;
-    (void)ds_pq_push(&p, &x, NULL);
-    x = 20 + i;
-    (void)ds_pq_push(&q, &x, i == 4 ? &h : NULL);
-  }
-  if (ds_pq_meld(&p, &q) != DS_OK) {
-    return EXIT_FAILURE;
-  }
-  x = 1; /* the handle from q still addresses 24, now inside p */
-  (void)ds_pq_update(&p, h, &x);
-  drain("native meld, 24 decreased to 1 through its old handle", &p);
-  ds_pq_destroy(&p);
-  ds_pq_destroy(&q);
-
-  /* different orders: the items are copied in the receiver's order */
-  if (ds_pq_init(&p, ds_pq_pairing_ops(), sizeof(int), ascending, NULL, &a) !=
-          DS_OK ||
-      ds_pq_init(&q, ds_pq_pairing_ops(), sizeof(int), descending, NULL, &a) !=
-          DS_OK) {
-    return EXIT_FAILURE;
-  }
-  for (i = 0; i < 5; i++) {
-    x = 10 + i;
-    (void)ds_pq_push(&p, &x, NULL);
-    x = 20 + i;
-    (void)ds_pq_push(&q, &x, NULL);
-  }
-  if (ds_pq_meld(&p, &q) != DS_OK) {
-    return EXIT_FAILURE;
-  }
-  drain("copying meld into the ascending queue", &p);
-  ds_pq_destroy(&p);
-  ds_pq_destroy(&q);
   return EXIT_SUCCESS;
 }

@@ -119,10 +119,11 @@ ds_status_t ds_fib_heap_remove(ds_fib_heap_t *h, ds_fib_item_t *handle,
 const void *ds_fib_heap_item(const ds_fib_heap_t *h,
                              const ds_fib_item_t *handle);
 size_t ds_fib_heap_size(const ds_fib_heap_t *h);
-/* every item of other (same item size and order, memory releasable through
- * h's context) moves into h in O(1); handles stay valid, other is left
- * empty */
-void ds_fib_heap_meld(ds_fib_heap_t *h, ds_fib_heap_t *other);
+/* Move all items in O(1), retaining handles and leaving other reusable.
+ * Require matching item size, comparator, user pointer and compatible
+ * contexts. Failure leaves both heaps intact. */
+ds_status_t ds_fib_heap_meld(ds_fib_heap_t *h,
+                             ds_fib_heap_t *other);
 /* links, heap order, degrees, marks only below the roots, the minimum and
  * the size, in O(n) */
 bool ds_fib_heap_check(const ds_fib_heap_t *h);

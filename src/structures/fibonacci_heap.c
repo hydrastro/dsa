@@ -1,6 +1,5 @@
 #include <dsa/core/checked.h>
 #include <dsa/structures/fibonacci_heap.h>
-#include <stdlib.h>
 #include <string.h>
 
 static int fib_compare(ds_fibonacci_heap_t *heap, ds_fibonacci_heap_node_t *a,
@@ -602,6 +601,9 @@ ds_status_t ds_fib_heap_push(ds_fib_heap_t *h, const void *item,
   if (h == NULL || item == NULL) {
     return DS_ERR_NULL;
   }
+  if (h->size == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
+  }
   x = (ds_fib_item_t *)ds_context_alloc(h->context, fh_at() + h->item_size);
   if (x == NULL) {
     return DS_ERR_ALLOC;
@@ -800,9 +802,22 @@ ds_status_t ds_fib_heap_remove(ds_fib_heap_t *h, ds_fib_item_t *handle,
   return DS_OK;
 }
 
-void ds_fib_heap_meld(ds_fib_heap_t *h, ds_fib_heap_t *other) {
-  if (h == NULL || other == NULL || other == h || other->min == NULL) {
-    return;
+ds_status_t ds_fib_heap_meld(ds_fib_heap_t *h,
+                             ds_fib_heap_t *other) {
+  if (h == NULL || other == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (h == other || h->item_size != other->item_size ||
+      h->compare == NULL || h->compare != other->compare ||
+      h->user != other->user ||
+      !ds_context_compatible(h->context, other->context)) {
+    return DS_ERR_INVALID;
+  }
+  if (other->size > (size_t)-1 - h->size) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (other->min == NULL) {
+    return DS_OK;
   }
   if (h->min == NULL) {
     h->min = other->min;
@@ -820,6 +835,7 @@ void ds_fib_heap_meld(ds_fib_heap_t *h, ds_fib_heap_t *other) {
   h->size += other->size;
   other->min = NULL;
   other->size = 0;
+  return DS_OK;
 }
 
 bool ds_fib_heap_check(const ds_fib_heap_t *h) {

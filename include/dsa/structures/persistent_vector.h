@@ -28,8 +28,11 @@
  * leaves would share and doubly destroy the resources.
  *
  * ds_pvec_get returns a borrowed pointer, valid while that version lives
- * unchanged. On failure nothing changes and nothing is copied. Memory
- * comes from the context; no locking.
+ * unchanged. Failed edits leave handles unchanged and release staged
+ * clones. DS_ERR_CALLBACK means a copy refused an element, DS_ERR_ALLOC
+ * means storage ran out, and DS_ERR_OVERFLOW includes exhausted reference
+ * counts. Use a fresh output handle or the input itself. The configuration
+ * must remain unchanged. Memory comes from the context. No locking.
  */
 
 #include <dsa/core/context.h>
@@ -80,7 +83,7 @@ ds_status_t ds_pvec_config_from_schema(ds_pvec_config_t *config,
                                        const ds_schema_t *schema);
 /* the config must outlive every version built from it */
 ds_status_t ds_pvec_init(ds_pvec_t *vec, const ds_pvec_config_t *config);
-void ds_pvec_copy(const ds_pvec_t *vec, ds_pvec_t *out);
+ds_status_t ds_pvec_copy(const ds_pvec_t *vec, ds_pvec_t *out);
 void ds_pvec_release(ds_pvec_t *vec);
 size_t ds_pvec_size(const ds_pvec_t *vec);
 /* pointer into the version's storage, valid while it lives unchanged */
@@ -92,7 +95,8 @@ ds_status_t ds_pvec_pop_back(const ds_pvec_t *vec, void *out_elem,
                              ds_pvec_t *out);
 ds_status_t ds_pvec_set(const ds_pvec_t *vec, size_t index, const void *elem,
                         ds_pvec_t *out);
-/* keep the first n elements */
+/* Keep the first n elements. Copies one boundary path and at most one
+ * partial leaf. In-place release also pays for any unreachable nodes. */
 ds_status_t ds_pvec_truncate(const ds_pvec_t *vec, size_t n, ds_pvec_t *out);
 void ds_pvec_iter_init(ds_pvec_iter_t *it, const ds_pvec_t *vec, size_t start);
 const void *ds_pvec_iter_next(ds_pvec_iter_t *it);

@@ -37,6 +37,8 @@ diagnostics. The [sensor example](examples/sensor_window.c) keeps a sliding
 window of readings in four caller-owned slots. The
 [signal monitor](examples/signal_bands.c) looks up thresholds in a Y-fast
 trie backed by Swiss tables and sorted arrays, all in one arena.
+The [fan controller](examples/versioned_limits.c) keeps two versions of
+its settings in a 4 KiB arena on an eight-bit-byte target.
 
 ```sh
 make -j4
@@ -198,9 +200,12 @@ have interfaces that let you substitute implementations. Their
 [component contracts](docs/contracts.md) explain the costs, allocation behavior
 and cursor guarantees that come with each choice.
 
-Persistent containers share immutable storage between versions. If you also
-need branches, checkpoints, replay or retroactive edits, the
-[history layer](docs/history.md) builds those operations on adapters.
+A [persistent vector](examples/owned_elements.c) can keep the previous
+version of a list while you edit a new one. The versions share untouched
+nodes. The [ownership guide](docs/ownership.md#persistent-versions) covers
+when you need a clone, which handles you own and how to release them.
+For branches, checkpoints, replay or retroactive edits, see the
+[history layer](docs/history.md).
 
 ## Explore the repository
 

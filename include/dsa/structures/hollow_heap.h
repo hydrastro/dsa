@@ -109,10 +109,11 @@ const void *ds_hollow_heap_item(const ds_hollow_heap_t *h,
 size_t ds_hollow_heap_size(const ds_hollow_heap_t *h);
 /* nodes, full and hollow (for inspection) */
 size_t ds_hollow_heap_nodes(const ds_hollow_heap_t *h);
-/* move every item of other (same item size and order, memory releasable
- * through h's context) into h in O(1); handles stay valid; other is left
- * empty */
-void ds_hollow_heap_meld(ds_hollow_heap_t *h, ds_hollow_heap_t *other);
+/* Move all items in O(1), retaining handles and leaving other reusable.
+ * Require matching item size, comparator, user pointer and compatible
+ * contexts. Failure leaves both heaps intact. */
+ds_status_t ds_hollow_heap_meld(ds_hollow_heap_t *h,
+                                ds_hollow_heap_t *other);
 /* free every hollow node now, in O(N) without allocating */
 void ds_hollow_heap_rebuild(ds_hollow_heap_t *h);
 

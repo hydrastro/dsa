@@ -179,6 +179,9 @@ ds_status_t ds_rp_heap_push(ds_rp_heap_t *h, const void *item,
   if (h == NULL || item == NULL) {
     return DS_ERR_NULL;
   }
+  if (h->size == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
+  }
   n = rp_node_new(h);
   if (n == NULL) {
     return DS_ERR_ALLOC;
@@ -383,9 +386,20 @@ size_t ds_rp_heap_roots(const ds_rp_heap_t *h) {
   return h == NULL ? 0 : h->roots;
 }
 
-void ds_rp_heap_meld(ds_rp_heap_t *h, ds_rp_heap_t *other) {
-  if (h == NULL || other == NULL || h == other) {
-    return;
+ds_status_t ds_rp_heap_meld(ds_rp_heap_t *h,
+                            ds_rp_heap_t *other) {
+  if (h == NULL || other == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (h == other || h->item_size != other->item_size ||
+      h->compare == NULL || h->compare != other->compare ||
+      h->user != other->user || h->type != other->type ||
+      !ds_context_compatible(h->context, other->context)) {
+    return DS_ERR_INVALID;
+  }
+  if (other->size > (size_t)-1 - h->size ||
+      other->roots > (size_t)-1 - h->roots) {
+    return DS_ERR_OVERFLOW;
   }
   if (other->min != NULL) {
     if (h->min == NULL) {
@@ -424,6 +438,7 @@ void ds_rp_heap_meld(ds_rp_heap_t *h, ds_rp_heap_t *other) {
   other->chunks_tail = NULL;
   other->spare = NULL;
   other->spare_tail = NULL;
+  return DS_OK;
 }
 
 /* half order, ranks and links of one half tree, iteratively; adds its

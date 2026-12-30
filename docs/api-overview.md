@@ -58,11 +58,10 @@ outlive the objects allocated through it. NULL selects the process-global
 default in APIs that accept an optional context.
 
 An explicit context lets you use the C heap, an arena, a pool, a buddy allocator
-or your own allocation policy. Match resource capabilities to the container:
-a growable array that uses `realloc` needs a context that supports it.
-Allocator-pair constructors are also available; their allocation and release
-functions must match. [Component contracts](contracts.md) explains resource
-traits and moving storage between owners.
+or your own allocation policy. Growth can use `alloc` and `free` when `realloc` is
+unavailable. The adapter for a pair of allocation functions requires
+matching allocation and release functions. See [component contracts](contracts.md)
+for resource traits and rules for moving storage between owners.
 
 Containers and reference counts do not supply synchronization. Protect shared
 mutable containers, callback state and contexts as a whole, including lookup
@@ -101,11 +100,17 @@ select a backend or provide one. The interface states the operations, costs and
 lifetime rules that its consumer can rely on. A custom backend must satisfy
 those contracts, not just provide matching function signatures.
 
-For example, a native priority-queue meld needs compatible ordering and memory
-ownership. Both queues must use the same operations table and item size.
-When orders or contexts differ, a copying meld can transfer one item at a time.
-If a transfer fails, handles to the remaining source items stay valid. See [component contracts](contracts.md)
-and the [backend examples](../examples/README.md).
+Two priority queues can share an item representation but use different
+backends. A binary heap can send jobs to a pairing heap with
+`ds_pq_meld_ex`. The destination orders the jobs as it receives them.
+The returned count tells you how many transfers completed even if a later
+transfer failed. A copying meld invalidates the source handles of those
+items. A native meld preserves them.
+
+If other code holds handles that you need to keep using, select
+`DS_PQ_MELD_NATIVE`. If the queues share an item representation but
+cannot meld natively, this mode returns `DS_ERR_UNSUPPORTED` with both
+queues intact. See [the queue example](../examples/meld_queues.c).
 
 ## Keep domain Results separate from operation status
 

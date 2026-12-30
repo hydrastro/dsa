@@ -1,4 +1,6 @@
 #include "core/reset.h"
+#include "core/retain.h"
+#include <dsa/core/checked.h>
 #include <dsa/core/platform.h>
 #include <dsa/structures/persistent_hamt.h>
 #include <string.h>
@@ -12,7 +14,7 @@ typedef ds_phamt_leaf_t ph_leaf_t;
 typedef const ds_phamt_config_t ph_cfg_t;
 
 static unsigned ph_popcount(unsigned long x) {
-#if defined(__GNUC__)
+#if defined(__GNUC__) && !defined(DS_BITS_PORTABLE)
   return (unsigned)__builtin_popcountl(x);
 #else
   unsigned c = 0;
@@ -24,8 +26,16 @@ static unsigned ph_popcount(unsigned long x) {
 #endif
 }
 
+/* All structure pointer types have the same representation and alignment.
+ * Keep the two arrays typed even on targets where void * differs. */
+static size_t ph_header(void) {
+  size_t h = sizeof(ph_node_t);
+  (void)ds_size_align(h, DS_MAX_ALIGN, &h);
+  return h;
+}
+
 static ph_leaf_t **ph_leaves(ph_node_t *n) {
-  return (ph_leaf_t **)(void *)(n + 1);
+  return (ph_leaf_t **)(void *)((unsigned char *)n + ph_header());
 }
 
 static ph_node_t **ph_children(ph_node_t *n) {
@@ -33,7 +43,8 @@ static ph_node_t **ph_children(ph_node_t *n) {
 }
 
 static ph_leaf_t *const *ph_cleaves(const ph_node_t *n) {
-  return (ph_leaf_t *const *)(const void *)(n + 1);
+  return (ph_leaf_t *const *)(const void *)((const unsigned char *)n +
+                                            ph_header());
 }
 
 static ph_node_t *const *ph_cchildren(const ph_node_t *n) {
@@ -59,15 +70,12 @@ static bool ph_equal(ph_cfg_t *cfg, const ph_leaf_t *l, size_t hash,
 
 static ph_node_t *ph_alloc(ph_cfg_t *cfg, size_t leaves, size_t children) {
   ph_node_t *n;
-  if (leaves > 64 || children > 64) {
-    /* only collision nodes grow past 32 entries */
-    size_t max = ((size_t)-1 - sizeof(ph_node_t)) / sizeof(void *);
-    if (leaves > max || children > max - leaves) {
-      return NULL;
-    }
+  size_t slots, bytes;
+  if (!ds_size_add(leaves, children, &slots) ||
+      !ds_size_mul_add(slots, sizeof(ph_leaf_t *), ph_header(), &bytes)) {
+    return NULL;
   }
-  n = (ph_node_t *)ds_context_alloc(
-      cfg->context, sizeof(ph_node_t) + (leaves + children) * sizeof(void *));
+  n = (ph_node_t *)ds_context_alloc(cfg->context, bytes);
   if (n == NULL) {
     return NULL;
   }
@@ -80,17 +88,122 @@ static ph_node_t *ph_alloc(ph_cfg_t *cfg, size_t leaves, size_t children) {
   return n;
 }
 
+/* Borrowed maps pay only for ph_leaf_t. An owned field can be passed
+ * back on replacement. Point directly at the allocation that first owned
+ * that field, so a long chain of edits never retains intermediate values. */
+typedef struct ph_owned {
+  ph_leaf_t leaf;
+  struct ph_owned *key_owner;
+  struct ph_owned *value_owner;
+  size_t keys;
+  size_t values;
+} ph_owned_t;
+
+static bool ph_owns(ph_cfg_t *cfg) {
+  return cfg->destroy_key != NULL || cfg->destroy_value != NULL;
+}
+
+static ph_leaf_t *ph_new_leaf(ph_cfg_t *cfg, void *key, void *value) {
+  ph_leaf_t *leaf;
+  if (ph_owns(cfg)) {
+    ph_owned_t *o = (ph_owned_t *)ds_context_alloc(cfg->context, sizeof(*o));
+    if (o == NULL) {
+      return NULL;
+    }
+    o->key_owner = o->value_owner = o;
+    o->keys = o->values = 1;
+    leaf = &o->leaf;
+  } else {
+    leaf = (ph_leaf_t *)ds_context_alloc(cfg->context, sizeof(*leaf));
+    if (leaf == NULL) {
+      return NULL;
+    }
+  }
+  leaf->refs = 2; /* keep caller resources alive during rollback */
+  leaf->hash = cfg->hash(key, cfg->user);
+  leaf->key = key;
+  leaf->value = value;
+  return leaf;
+}
+
+static ds_status_t ph_share_fields(ph_cfg_t *cfg, ph_leaf_t *old,
+                                   ph_leaf_t *leaf) {
+  ph_owned_t *prev, *next;
+  if (!ph_owns(cfg)) {
+    return DS_OK;
+  }
+  if ((old->key != NULL && cfg->destroy_key != NULL &&
+       old->key == leaf->value) ||
+      (old->value != NULL && cfg->destroy_value != NULL &&
+       old->value == leaf->key)) {
+    return DS_ERR_INVALID;
+  }
+  prev = (ph_owned_t *)old;
+  next = (ph_owned_t *)leaf;
+  if (cfg->destroy_key != NULL && old->key == leaf->key && old->key != NULL) {
+    if (!ds_ref_retain(&prev->key_owner->keys)) {
+      return DS_ERR_OVERFLOW;
+    }
+    next->key_owner = prev->key_owner;
+    next->keys = 0;
+  }
+  if (cfg->destroy_value != NULL && old->value == leaf->value &&
+      old->value != NULL) {
+    if (!ds_ref_retain(&prev->value_owner->values)) {
+      return DS_ERR_OVERFLOW;
+    }
+    next->value_owner = prev->value_owner;
+    next->values = 0;
+  }
+  return DS_OK;
+}
+
+/* On failure all original leaves still exist. Undo only the references
+ * taken by ph_share_fields. The incoming pair belongs to the caller. */
+static void ph_abandon(ph_cfg_t *cfg, ph_leaf_t *leaf) {
+  if (ph_owns(cfg)) {
+    ph_owned_t *o = (ph_owned_t *)leaf;
+    if (o->key_owner != o) {
+      o->key_owner->keys--;
+    }
+    if (o->value_owner != o) {
+      o->value_owner->values--;
+    }
+  }
+  ds_context_free(cfg->context, leaf);
+}
+
+static void ph_free_unused(ph_cfg_t *cfg, ph_owned_t *o) {
+  if (o->keys == 0 && o->values == 0) {
+    ds_context_free(cfg->context, o);
+  }
+}
+
 static void ph_leaf_release(ph_cfg_t *cfg, ph_leaf_t *l) {
+  ph_owned_t *o, *key, *value;
   if (--l->refs > 0) {
     return;
   }
-  if (cfg->destroy_key != NULL) {
+  if (!ph_owns(cfg)) {
+    ds_context_free(cfg->context, l);
+    return;
+  }
+  o = (ph_owned_t *)l;
+  key = o->key_owner;
+  value = o->value_owner;
+  if (--key->keys == 0 && cfg->destroy_key != NULL) {
     cfg->destroy_key(l->key, cfg->user);
   }
-  if (cfg->destroy_value != NULL) {
+  if (--value->values == 0 && cfg->destroy_value != NULL) {
     cfg->destroy_value(l->value, cfg->user);
   }
-  ds_context_free(cfg->context, l);
+  if (value != o && value != key) {
+    ph_free_unused(cfg, value);
+  }
+  if (key != o) {
+    ph_free_unused(cfg, key);
+  }
+  ph_free_unused(cfg, o);
 }
 
 /* depth is bounded by the hash width, so recursion stays shallow */
@@ -108,19 +221,39 @@ static void ph_release(ph_cfg_t *cfg, ph_node_t *n) {
   ds_context_free(cfg->context, n);
 }
 
-/* one more reference to every leaf and child of n */
-static void ph_retain_all(ph_node_t *n) {
-  size_t i;
-  for (i = 0; i < n->leaves; i++) {
-    ph_leaves(n)[i]->refs++;
+/* The skipped slots already transfer a reference. On overflow, unwind
+ * exactly the borrowed slots retained before the failure. */
+#define PH_NONE ((size_t)-1)
+static bool ph_retain_slots(ph_node_t *n, size_t skip_leaf, size_t skip_node) {
+  size_t i = 0, j = 0;
+  for (; i < n->leaves; i++) {
+    if (i != skip_leaf && !ds_ref_retain(&ph_leaves(n)[i]->refs)) {
+      goto fail;
+    }
   }
-  for (i = 0; i < n->children; i++) {
-    ph_children(n)[i]->refs++;
+  for (; j < n->children; j++) {
+    if (j != skip_node && !ds_ref_retain(&ph_children(n)[j]->refs)) {
+      goto fail;
+    }
   }
+  return true;
+fail:
+  while (j > 0) {
+    if (--j != skip_node) {
+      ph_children(n)[j]->refs--;
+    }
+  }
+  while (i > 0) {
+    if (--i != skip_leaf) {
+      ph_leaves(n)[i]->refs--;
+    }
+  }
+  return false;
 }
 
 /* new node of the same shape as n, everything retained */
-static ph_node_t *ph_clone(ph_cfg_t *cfg, const ph_node_t *n) {
+static ph_node_t *ph_clone(ph_cfg_t *cfg, const ph_node_t *n,
+                           ds_status_t *err) {
   ph_node_t *m = ph_alloc(cfg, n->leaves, n->children);
   if (m == NULL) {
     return NULL;
@@ -129,8 +262,12 @@ static ph_node_t *ph_clone(ph_cfg_t *cfg, const ph_node_t *n) {
   m->nodemap = n->nodemap;
   m->collision = n->collision;
   memcpy(ph_leaves(m), ph_cleaves(n),
-         (n->leaves + n->children) * sizeof(void *));
-  ph_retain_all(m);
+         (n->leaves + n->children) * sizeof(ph_leaf_t *));
+  if (!ph_retain_slots(m, PH_NONE, PH_NONE)) {
+    ds_context_free(cfg->context, m);
+    *err = DS_ERR_OVERFLOW;
+    return NULL;
+  }
   return m;
 }
 
@@ -193,6 +330,7 @@ static ds_status_t ph_put(ph_cfg_t *cfg, ph_node_t *n, bool owned,
   size_t i, idx, cidx;
   unsigned long bit;
   ph_node_t *m;
+  ds_status_t err = DS_ERR_ALLOC;
   if (n->collision) {
     for (i = 0; i < n->leaves; i++) {
       if (ph_equal(cfg, ph_leaves(n)[i], leaf->hash, leaf->key)) {
@@ -200,30 +338,38 @@ static ds_status_t ph_put(ph_cfg_t *cfg, ph_node_t *n, bool owned,
       }
     }
     if (i < n->leaves) {
+      ds_status_t st = ph_share_fields(cfg, ph_leaves(n)[i], leaf);
+      if (st != DS_OK) {
+        return st;
+      }
       if (owned) {
         ph_leaf_release(cfg, ph_leaves(n)[i]);
         ph_leaves(n)[i] = leaf;
         *out = n;
         return DS_EXISTS;
       }
-      m = ph_clone(cfg, n);
+      m = ph_clone(cfg, n, &err);
       if (m == NULL) {
-        return DS_ERR_ALLOC;
+        return err;
       }
       ph_leaf_release(cfg, ph_leaves(m)[i]);
       ph_leaves(m)[i] = leaf;
       *out = m;
       return DS_EXISTS;
     }
+    if (n->leaves >= ((size_t)-1 - ph_header()) / sizeof(ph_leaf_t *)) {
+      return DS_ERR_OVERFLOW;
+    }
     m = ph_alloc(cfg, n->leaves + 1, 0);
     if (m == NULL) {
       return DS_ERR_ALLOC;
     }
     m->collision = 1;
-    memcpy(ph_leaves(m), ph_leaves(n), n->leaves * sizeof(void *));
+    memcpy(ph_leaves(m), ph_leaves(n), n->leaves * sizeof(ph_leaf_t *));
     ph_leaves(m)[n->leaves] = leaf;
-    for (i = 0; i < n->leaves; i++) {
-      ph_leaves(m)[i]->refs++;
+    if (!ph_retain_slots(m, n->leaves, PH_NONE)) {
+      ds_context_free(cfg->context, m);
+      return DS_ERR_OVERFLOW;
     }
     if (owned) {
       ph_release(cfg, n);
@@ -238,15 +384,19 @@ static ds_status_t ph_put(ph_cfg_t *cfg, ph_node_t *n, bool owned,
     idx = ph_index(n->datamap, bit);
     e = ph_leaves(n)[idx];
     if (ph_equal(cfg, e, leaf->hash, leaf->key)) {
+      ds_status_t st = ph_share_fields(cfg, e, leaf);
+      if (st != DS_OK) {
+        return st;
+      }
       if (owned) {
         ph_leaves(n)[idx] = leaf;
         ph_leaf_release(cfg, e);
         *out = n;
         return DS_EXISTS;
       }
-      m = ph_clone(cfg, n);
+      m = ph_clone(cfg, n, &err);
       if (m == NULL) {
-        return DS_ERR_ALLOC;
+        return err;
       }
       ph_leaf_release(cfg, e);
       ph_leaves(m)[idx] = leaf;
@@ -254,39 +404,33 @@ static ds_status_t ph_put(ph_cfg_t *cfg, ph_node_t *n, bool owned,
       return DS_EXISTS;
     }
     /* push the resident entry and the new one down a level */
+    if (!ds_ref_retain(&e->refs)) {
+      return DS_ERR_OVERFLOW;
+    }
     sub = ph_merge(cfg, e, leaf, shift + PH_BITS);
     if (sub == NULL) {
+      e->refs--;
       return DS_ERR_ALLOC;
     }
-    e->refs++; /* sub's reference */
     m = ph_alloc(cfg, n->leaves - 1, n->children + 1);
     if (m == NULL) {
-      e->refs--;
-      /* sub's leaves are e and leaf; free shells only */
-      while (sub != NULL) {
-        ph_node_t *next = sub->children > 0 ? ph_children(sub)[0] : NULL;
-        ds_context_free(cfg->context, sub);
-        sub = next;
-      }
+      ph_release(cfg, sub);
       return DS_ERR_ALLOC;
     }
     m->datamap = n->datamap & ~bit;
     m->nodemap = n->nodemap | bit;
     cidx = ph_index(m->nodemap, bit);
-    memcpy(ph_leaves(m), ph_leaves(n), idx * sizeof(void *));
+    memcpy(ph_leaves(m), ph_leaves(n), idx * sizeof(ph_leaf_t *));
     memcpy(ph_leaves(m) + idx, ph_leaves(n) + idx + 1,
-           (n->leaves - idx - 1) * sizeof(void *));
-    memcpy(ph_children(m), ph_children(n), cidx * sizeof(void *));
+           (n->leaves - idx - 1) * sizeof(ph_leaf_t *));
+    memcpy(ph_children(m), ph_children(n), cidx * sizeof(ph_leaf_t *));
     ph_children(m)[cidx] = sub;
     memcpy(ph_children(m) + cidx + 1, ph_children(n) + cidx,
-           (n->children - cidx) * sizeof(void *));
-    for (i = 0; i < m->leaves; i++) {
-      ph_leaves(m)[i]->refs++;
-    }
-    for (i = 0; i < m->children; i++) {
-      if (i != cidx) {
-        ph_children(m)[i]->refs++;
-      }
+           (n->children - cidx) * sizeof(ph_leaf_t *));
+    if (!ph_retain_slots(m, PH_NONE, cidx)) {
+      ph_release(cfg, sub);
+      ds_context_free(cfg->context, m);
+      return DS_ERR_OVERFLOW;
     }
     if (owned) {
       ph_release(cfg, n);
@@ -313,12 +457,12 @@ static ds_status_t ph_put(ph_cfg_t *cfg, ph_node_t *n, bool owned,
       *out = n;
       return st;
     }
-    m = ph_clone(cfg, n);
+    m = ph_clone(cfg, n, &err);
     if (m == NULL) {
       /* nc is a fresh path; the caller's guard reference keeps the leaf
        * (and the caller's key and value) alive while it goes away */
       ph_release(cfg, nc);
-      return DS_ERR_ALLOC;
+      return err;
     }
     ph_release(cfg, ph_children(m)[cidx]);
     ph_children(m)[cidx] = nc;
@@ -332,18 +476,14 @@ static ds_status_t ph_put(ph_cfg_t *cfg, ph_node_t *n, bool owned,
   }
   m->datamap = n->datamap | bit;
   m->nodemap = n->nodemap;
-  memcpy(ph_leaves(m), ph_leaves(n), idx * sizeof(void *));
+  memcpy(ph_leaves(m), ph_leaves(n), idx * sizeof(ph_leaf_t *));
   ph_leaves(m)[idx] = leaf;
   memcpy(ph_leaves(m) + idx + 1, ph_leaves(n) + idx,
-         (n->leaves - idx) * sizeof(void *));
-  memcpy(ph_children(m), ph_children(n), n->children * sizeof(void *));
-  for (i = 0; i < m->leaves; i++) {
-    if (i != idx) {
-      ph_leaves(m)[i]->refs++;
-    }
-  }
-  for (i = 0; i < m->children; i++) {
-    ph_children(m)[i]->refs++;
+         (n->leaves - idx) * sizeof(ph_leaf_t *));
+  memcpy(ph_children(m), ph_children(n), n->children * sizeof(ph_leaf_t *));
+  if (!ph_retain_slots(m, idx, PH_NONE)) {
+    ds_context_free(cfg->context, m);
+    return DS_ERR_OVERFLOW;
   }
   if (owned) {
     ph_release(cfg, n);
@@ -354,7 +494,7 @@ static ds_status_t ph_put(ph_cfg_t *cfg, ph_node_t *n, bool owned,
 
 /* n without leaf slot idx (bitmap: bit cleared) */
 static ph_node_t *ph_drop_leaf(ph_cfg_t *cfg, const ph_node_t *n, size_t idx,
-                               unsigned long bit) {
+                               unsigned long bit, ds_status_t *err) {
   ph_node_t *m = ph_alloc(cfg, n->leaves - 1, n->children);
   if (m == NULL) {
     return NULL;
@@ -362,11 +502,15 @@ static ph_node_t *ph_drop_leaf(ph_cfg_t *cfg, const ph_node_t *n, size_t idx,
   m->collision = n->collision;
   m->datamap = n->datamap & ~bit;
   m->nodemap = n->nodemap;
-  memcpy(ph_leaves(m), ph_cleaves(n), idx * sizeof(void *));
+  memcpy(ph_leaves(m), ph_cleaves(n), idx * sizeof(ph_leaf_t *));
   memcpy(ph_leaves(m) + idx, ph_cleaves(n) + idx + 1,
-         (n->leaves - idx - 1) * sizeof(void *));
-  memcpy(ph_children(m), ph_cchildren(n), n->children * sizeof(void *));
-  ph_retain_all(m);
+         (n->leaves - idx - 1) * sizeof(ph_leaf_t *));
+  memcpy(ph_children(m), ph_cchildren(n), n->children * sizeof(ph_leaf_t *));
+  if (!ph_retain_slots(m, PH_NONE, PH_NONE)) {
+    ds_context_free(cfg->context, m);
+    *err = DS_ERR_OVERFLOW;
+    return NULL;
+  }
   return m;
 }
 
@@ -383,9 +527,9 @@ static bool ph_singleton(const ph_node_t *n) {
 static void ph_drop_inplace(ph_cfg_t *cfg, ph_node_t *n, size_t idx,
                             unsigned long bit) {
   ph_leaf_t *leaf = ph_leaves(n)[idx];
-  void **slots = (void **)(void *)ph_leaves(n);
+  ph_leaf_t **slots = ph_leaves(n);
   memmove(slots + idx, slots + idx + 1,
-          (n->leaves + n->children - idx - 1) * sizeof(void *));
+          (n->leaves + n->children - idx - 1) * sizeof(ph_leaf_t *));
   n->leaves--;
   n->datamap &= ~bit;
   ph_leaf_release(cfg, leaf);
@@ -393,35 +537,36 @@ static void ph_drop_inplace(ph_cfg_t *cfg, ph_node_t *n, size_t idx,
 
 /*
  * Bitmap node without child slot cidx (bit), gaining leaf (when not NULL)
- * at that bit. Leaf references are retained; the dropped child is not
- * touched. In place when m == n (slots never grow: datamap and nodemap are
+ * at that bit. Transfer the single leaf reference from the child.
+ * In place when m == n (slots never grow: datamap and nodemap are
  * disjoint, so a bitmap node holds at most 32 slots).
  */
 static void ph_fill_inline(const ph_node_t *n, ph_node_t *m, unsigned long bit,
                            size_t cidx, ph_leaf_t *leaf) {
-  void *tmp[32];
+  ph_leaf_t *leaves[32];
+  ph_node_t *children[32];
   size_t idx = ph_index(n->datamap, bit), k = 0, i, L = n->leaves,
          C = n->children;
   for (i = 0; i < idx; i++) {
-    tmp[k++] = ph_cleaves(n)[i];
+    leaves[k++] = ph_cleaves(n)[i];
   }
   if (leaf != NULL) {
-    tmp[k++] = leaf;
-    leaf->refs++;
+    leaves[k++] = leaf;
   }
   for (i = idx; i < L; i++) {
-    tmp[k++] = ph_cleaves(n)[i];
+    leaves[k++] = ph_cleaves(n)[i];
   }
   for (i = 0; i < C; i++) {
     if (i != cidx) {
-      tmp[k++] = ph_cchildren(n)[i];
+      children[i < cidx ? i : i - 1] = ph_cchildren(n)[i];
     }
   }
   m->datamap = leaf != NULL ? (n->datamap | bit) : n->datamap;
   m->nodemap = n->nodemap & ~bit;
   m->leaves = L + (leaf != NULL ? 1U : 0U);
   m->children = C - 1;
-  memcpy(ph_leaves(m), tmp, k * sizeof(void *));
+  memcpy(ph_leaves(m), leaves, k * sizeof(*leaves));
+  memcpy(ph_children(m), children, m->children * sizeof(*children));
 }
 
 /*
@@ -437,6 +582,7 @@ static ds_status_t ph_remove(ph_cfg_t *cfg, ph_node_t *n, bool owned,
   size_t i, idx, cidx;
   unsigned long bit;
   ph_node_t *m;
+  ds_status_t err = DS_ERR_ALLOC;
   if (n->collision) {
     for (i = 0; i < n->leaves; i++) {
       if (ph_equal(cfg, ph_leaves(n)[i], hash, key)) {
@@ -451,9 +597,9 @@ static ds_status_t ph_remove(ph_cfg_t *cfg, ph_node_t *n, bool owned,
       *out = n;
       return DS_OK;
     }
-    m = ph_drop_leaf(cfg, n, i, 0);
+    m = ph_drop_leaf(cfg, n, i, 0, &err);
     if (m == NULL) {
-      return DS_ERR_ALLOC;
+      return err;
     }
     *out = m;
     return DS_OK;
@@ -476,9 +622,9 @@ static ds_status_t ph_remove(ph_cfg_t *cfg, ph_node_t *n, bool owned,
       *out = n;
       return DS_OK;
     }
-    m = ph_drop_leaf(cfg, n, idx, bit);
+    m = ph_drop_leaf(cfg, n, idx, bit, &err);
     if (m == NULL) {
-      return DS_ERR_ALLOC;
+      return err;
     }
     *out = m;
     return DS_OK;
@@ -503,10 +649,10 @@ static ds_status_t ph_remove(ph_cfg_t *cfg, ph_node_t *n, bool owned,
         *out = n;
         return DS_OK;
       }
-      m = ph_clone(cfg, n);
+      m = ph_clone(cfg, n, &err);
       if (m == NULL) {
         ph_release(cfg, nc);
-        return DS_ERR_ALLOC;
+        return err;
       }
       ph_release(cfg, ph_children(m)[cidx]);
       ph_children(m)[cidx] = nc;
@@ -529,7 +675,8 @@ static ds_status_t ph_remove(ph_cfg_t *cfg, ph_node_t *n, bool owned,
         ph_release(cfg, child); /* this node's reference to it */
       }
       ph_fill_inline(n, n, bit, cidx, nc != NULL ? ph_leaves(nc)[0] : NULL);
-      ph_release(cfg, nc);
+      /* A nonempty singleton returned by recursion is fresh or unique. */
+      ds_context_free(cfg->context, nc);
       *out = n;
       return DS_OK;
     }
@@ -539,15 +686,13 @@ static ds_status_t ph_remove(ph_cfg_t *cfg, ph_node_t *n, bool owned,
       return DS_ERR_ALLOC;
     }
     ph_fill_inline(n, m, bit, cidx, nc != NULL ? ph_leaves(nc)[0] : NULL);
-    for (i = 0; i < m->leaves; i++) {
-      if (nc == NULL || ph_leaves(m)[i] != ph_leaves(nc)[0]) {
-        ph_leaves(m)[i]->refs++;
-      }
+    idx = nc != NULL ? ph_index(m->datamap, bit) : PH_NONE;
+    if (!ph_retain_slots(m, idx, PH_NONE)) {
+      ds_context_free(cfg->context, m);
+      ph_release(cfg, nc);
+      return DS_ERR_OVERFLOW;
     }
-    for (i = 0; i < m->children; i++) {
-      ph_children(m)[i]->refs++;
-    }
-    ph_release(cfg, nc);
+    ds_context_free(cfg->context, nc);
     *out = m;
     return DS_OK;
   }
@@ -563,27 +708,27 @@ void ds_phamt_config_init(ds_phamt_config_t *config) {
   DS_RESET_OBJECT(ds_phamt_config_t, *config);
 }
 
-void ds_phamt_init(ds_phamt_t *map, const ds_phamt_config_t *config) {
-  if (map == NULL) {
-    return;
+ds_status_t ds_phamt_init(ds_phamt_t *map, const ds_phamt_config_t *config) {
+  if (map == NULL || config == NULL || config->hash == NULL) {
+    return DS_ERR_NULL;
   }
   map->root = NULL;
   map->size = 0;
   map->config = config;
+  return DS_OK;
 }
 
-void ds_phamt_copy(const ds_phamt_t *map, ds_phamt_t *out) {
-  if (map == NULL || out == NULL) {
-    return;
+ds_status_t ds_phamt_copy(const ds_phamt_t *map, ds_phamt_t *out) {
+  if (map == NULL || out == NULL || map->config == NULL) {
+    return DS_ERR_NULL;
   }
-  if (map->root != NULL) {
-    map->root->refs++;
-  }
-  if (out != map) {
+  if (map != out) {
+    if (map->root != NULL && !ds_ref_retain(&map->root->refs)) {
+      return DS_ERR_OVERFLOW;
+    }
     *out = *map;
-  } else if (map->root != NULL) {
-    map->root->refs--;
   }
+  return DS_OK;
 }
 
 void ds_phamt_release(ds_phamt_t *map) {
@@ -612,16 +757,18 @@ ds_status_t ds_phamt_put(const ds_phamt_t *map, void *key, void *value,
   cfg = map->config;
   old = map->root;
   size = map->size;
+  if (key != NULL && key == value && cfg->destroy_key != NULL &&
+      cfg->destroy_value != NULL) {
+    return DS_ERR_INVALID;
+  }
+  if (size == (size_t)-1 && !ds_phamt_contains(map, key)) {
+    return DS_ERR_OVERFLOW;
+  }
   owned = out == map && old != NULL && old->refs == 1;
-  leaf = (ph_leaf_t *)ds_context_alloc(cfg->context, sizeof(ph_leaf_t));
+  leaf = ph_new_leaf(cfg, key, value);
   if (leaf == NULL) {
     return DS_ERR_ALLOC;
   }
-  leaf->refs = 2; /* the structure's reference plus a guard against
-                     failure paths releasing the caller's key/value */
-  leaf->hash = cfg->hash(key, cfg->user);
-  leaf->key = key;
-  leaf->value = value;
   if (old == NULL) {
     root = ph_alloc(cfg, 1, 0);
     if (root == NULL) {
@@ -634,7 +781,7 @@ ds_status_t ds_phamt_put(const ds_phamt_t *map, void *key, void *value,
   } else {
     st = ph_put(cfg, old, owned, leaf, 0, &root);
     if (DS_FAILED(st)) {
-      ds_context_free(cfg->context, leaf);
+      ph_abandon(cfg, leaf);
       return st;
     }
   }
@@ -680,8 +827,8 @@ ds_status_t ds_phamt_remove(const ds_phamt_t *map, const void *key,
       return st;
     }
   }
-  ds_phamt_copy(map, out);
-  return st;
+  st = ds_phamt_copy(map, out);
+  return st == DS_OK ? DS_NOT_FOUND : st;
 }
 
 static const ph_leaf_t *ph_find(const ds_phamt_t *map, const void *key) {
@@ -721,7 +868,7 @@ static const ph_leaf_t *ph_find(const ds_phamt_t *map, const void *key) {
 ds_status_t ds_phamt_get(const ds_phamt_t *map, const void *key,
                          void **out_value) {
   const ph_leaf_t *l;
-  if (map == NULL) {
+  if (map == NULL || map->config == NULL || map->config->hash == NULL) {
     return DS_ERR_NULL;
   }
   l = ph_find(map, key);
@@ -807,6 +954,11 @@ bool ds_phamt_equals(const ds_phamt_t *a, const ds_phamt_t *b,
   }
   if (a->root == NULL || b->root == NULL) {
     return a->root == b->root;
+  }
+  if (a->config->hash != b->config->hash ||
+      a->config->equal != b->config->equal ||
+      a->config->user != b->config->user) {
+    return false;
   }
   return ph_nodes_equal(a->config, a->root, b->root, value_equal, user);
 }

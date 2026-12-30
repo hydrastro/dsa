@@ -97,14 +97,15 @@ ds_status_t ds_meldable_heap_init(ds_meldable_heap_t *heap,
                                   const ds_meldable_heap_policy_t *policy,
                                   void *policy_state);
 
-void ds_meldable_heap_push(ds_meldable_heap_t *heap,
-                           ds_meldable_heap_node_t *node);
+ds_status_t ds_meldable_heap_push(ds_meldable_heap_t *heap,
+                                  ds_meldable_heap_node_t *node);
 ds_meldable_heap_node_t *ds_meldable_heap_peek(const ds_meldable_heap_t *heap);
 ds_meldable_heap_node_t *ds_meldable_heap_pop(ds_meldable_heap_t *heap);
-/* Move every node of `other` into `heap`; other is left empty. Both heaps
- * must use the same comparator and policy. */
-void ds_meldable_heap_meld(ds_meldable_heap_t *heap,
-                           ds_meldable_heap_t *other);
+/* Transfer all nodes. Require the same comparator and user pointer and
+ * the same policy and policy state.
+ * A failed transfer leaves both heaps unchanged. */
+ds_status_t ds_meldable_heap_meld(ds_meldable_heap_t *heap,
+                                  ds_meldable_heap_t *other);
 void ds_meldable_heap_decrease(ds_meldable_heap_t *heap,
                                ds_meldable_heap_node_t *node);
 void ds_meldable_heap_update(ds_meldable_heap_t *heap,

@@ -22,13 +22,14 @@ The source is deliberately small enough to read alongside its public headers.
 | [hash_table_config.c](hash_table_config.c) | Hashing, equality and ownership policies. |
 | [composed_callbacks.c](composed_callbacks.c) | Nullable hash/trie values and callback policies. |
 | [graph_queues.c](graph_queues.c) | Graph algorithms with different priority-queue backends. |
-| [meld_queues.c](meld_queues.c) | Memory/order policies and stable handles during meld. |
+| [meld_queues.c](meld_queues.c) | Keep handles during native meld or transfer jobs between different queue backends. |
 | [result_validation.c](result_validation.c) | Independent validation, typed payloads and selectable diagnostic logs. |
 | [result_ownership.c](result_ownership.c) | Shared subviews and preserving output on allocation failure. |
 | [module_diagnostics.c](module_diagnostics.c) | Typed module diagnostics, bounded buffers and explicit truncation. |
 | [error_causes.c](error_causes.c) | Owned native errors and preserved causes in a Result. |
 | [result_i18n.c](result_i18n.c) | Owned domain Results, accumulated diagnostics and rendering. |
 | [localized_catalog.c](localized_catalog.c) | Catalog import/export and explicit locale policies. |
+| [versioned_limits.c](versioned_limits.c) | Keep two sets of fan limits in one arena with checked red-black tree updates. |
 | [versioned_routes.c](versioned_routes.c) | Persistent trie versions with byte and radix backends. |
 | [history_catalog.c](history_catalog.c) | Keyed operation merge and portable file archives. |
 | [paged_catalog.c](paged_catalog.c) | A page-backed LSM tree with block reads. |
@@ -78,7 +79,8 @@ for its arguments. The other examples run without command-line arguments.
 | [shared_routes](shared_routes.c) | [signed_datasets](signed_datasets.c) | [sstable_reader](sstable_reader.c) |
 | [storage_stack](storage_stack.c) | [string_map](string_map.c) | [succinct_structures](succinct_structures.c) |
 | [succinct_trees](succinct_trees.c) | [text_editing](text_editing.c) | [text_index](text_index.c) |
-| [versioned_routes](versioned_routes.c) | [word_sets](word_sets.c) | [worst_case_heap](worst_case_heap.c) |
+| [versioned_limits](versioned_limits.c) | [versioned_routes](versioned_routes.c) | [word_sets](word_sets.c) |
+| [worst_case_heap](worst_case_heap.c) | | |
 
 - [allocation_errors.c](allocation_errors.c): carry a container allocation failure
   into an owned Result, then handle it at the application boundary.
