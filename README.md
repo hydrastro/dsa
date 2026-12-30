@@ -244,6 +244,13 @@ when you need a clone, which handles you own and how to release them.
 For branches, checkpoints, replay or retroactive edits, see the
 [history layer](docs/history.md).
 
+If a catalog grows larger than RAM, a [page-backed LSM tree](examples/paged_catalog.c)
+can read, flush and compact it in blocks. To give another program a read-only
+copy, [export the live keys](examples/snapshot_catalog.c) to an SSTable.
+The export includes pending edits and leaves the source open for use after
+the scan. The [storage guide](docs/contracts.md#streaming-sstables-and-lsm-trees)
+explains what stays in memory and how to handle an interrupted write.
+
 ## Explore the repository
 
 | Location | Contents |

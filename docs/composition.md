@@ -74,6 +74,15 @@ For an SSTable or LSM tree, initialize a native iterator first. The adapter
 borrows it exclusively and starts from the beginning on its first advance.
 Underlying reads can fail or need buffers. Destroy the generic cursor, then
 the native iterator. Use the native API directly to start at a lower bound.
+Both native cursors accept the current key or value as the next seek key.
+After a read error the LSM cursor drops its current view and `next` repeats
+the error until `first` or `seek` repositions it.
+
+To save the same live entries in key order, pass an append callback to
+[`ds_lsm_export_sstable`](../examples/snapshot_catalog.c). It consumes the
+merged view directly, including pending replacements and omitting deleted
+keys. See [streaming storage](contracts.md#streaming-sstables-and-lsm-trees)
+for memory costs and cleanup after a failed write.
 
 For the low-level map walk, initialize `ds_map_cursor_t` with
 `DS_MAP_CURSOR_INIT`. Each coordinate has a full `size_t`. Pass its address

@@ -89,6 +89,7 @@ ds_amq_bloom
 ds_amq_build
 ds_amq_builtin
 ds_amq_bytes
+ds_amq_check_ops
 ds_amq_contains
 ds_amq_cuckoo
 ds_amq_destroy
@@ -2127,6 +2128,7 @@ ds_lsm_compact_all
 ds_lsm_config_init
 ds_lsm_delete
 ds_lsm_destroy
+ds_lsm_export_sstable
 ds_lsm_flush
 ds_lsm_get
 ds_lsm_init
@@ -3449,14 +3451,21 @@ ds_sstable_iter_valid
 ds_sstable_may_contain
 ds_sstable_merge
 ds_sstable_merge_opts
+ds_sstable_merge_to
 ds_sstable_open
 ds_sstable_open_cmp
 ds_sstable_open_ex
 ds_sstable_open_reader
 ds_sstable_options_init
 ds_sstable_set_key_hash
+ds_sstable_sink_init
 ds_sstable_source_init
 ds_sstable_verify
+ds_sstable_writer_add
+ds_sstable_writer_add_tombstone
+ds_sstable_writer_create
+ds_sstable_writer_destroy
+ds_sstable_writer_finish
 ds_stable_partition
 ds_stack_clone
 ds_stack_clone_with

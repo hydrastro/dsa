@@ -17,10 +17,9 @@
  * Backends:
  *   ds_amq_bloom()     Bloom filter, k = fp_bits probes by double hashing
  *                      (about 1.44 fp_bits bits per key)
- *   ds_amq_cuckoo()    dsa/structures/cuckoo_filter.h (16-bit fingerprints,
- * deletes) ds_amq_quotient()  dsa/structures/quotient_filter.h (deletes,
- * enumerable) ds_amq_xor()       dsa/structures/xor_filter.h, static (build
- * only, smallest)
+ *   ds_amq_cuckoo()    16-bit fingerprints, deletes
+ *   ds_amq_quotient()  deletable, enumerable
+ *   ds_amq_xor()       static, build only
  *
  * Semantics of the operations, per backend:
  *
@@ -150,6 +149,15 @@ typedef struct ds_amq {
   void *impl;
   ds_context_t *context;
 } ds_amq_t;
+
+/* Check a borrowed operations table without allocating. NULL selects Bloom.
+ * A backend needs nonzero instance_size, init, destroy, build, contains and
+ * bytes. DYNAMIC requires insert, DELETE requires remove. Images require
+ * both save and load and a nonzero octet id. Keep ops alive and unchanged
+ * while it is in use. Status callbacks return DS_OK or a negative error,
+ * except remove may also return DS_NOT_FOUND. A failed init or load must
+ * clean up its own resources. */
+ds_status_t ds_amq_check_ops(const ds_amq_ops_t *ops);
 
 /* ops NULL selects the Bloom filter */
 ds_status_t ds_amq_init(ds_amq_t *f, const ds_amq_ops_t *ops, size_t capacity,

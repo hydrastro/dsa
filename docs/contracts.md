@@ -396,7 +396,8 @@ says what remains:
 | `dsa/structures/ordered_iface.h` (a,b)-tree backend | split and join are the tree's own, all or nothing; they move nodes, so the two contexts must be compatible (`DS_ERR_INVALID` otherwise, with nothing moved) |
 | `dsa/algorithms/rdf_canon.h` | adding a quad or parsing a document changes nothing when it fails (a syntax error adds no quad and names the line); a canonicalization that fails (memory, a poison-dataset limit) leaves its result empty |
 | `dsa/algorithms/parallel_sim.h` | every call takes its memory before the first round; on failure the outputs are untouched |
-| `dsa/structures/lsm_tree.h` with a page store | an update whose log record cannot be buffered changes nothing; a flush or merge whose tables cannot be written changes nothing in memory; a failed publish keeps every update in the log; a publish that fails after its slot write began leaves the tree broken (`DS_ERR_STATE` for updates) until it is reopened, which recovers it |
+| SSTable writers, merges to a sink and LSM exports | A failed write may leave a prefix in the destination. Discard it. Only success returns the final length. |
+| `dsa/structures/lsm_tree.h` with a page store | An update that cannot be buffered leaves the tree unchanged. Automatic maintenance may fail after applying the update. A failed merge leaves its inputs readable. Retry a failed flush unless slot publication left the tree broken, in which case reopen it. |
 | `dsa/structures/amq_iface.h` images | a load checks the whole image, including a quotient filter's slot structure, so a loaded filter is one its backend could have built; images from another word width are `DS_ERR_UNSUPPORTED` |
 | `dsa/structures/wal_store.h` | a failed write or truncation changes nothing; a failed sync leaves its commit pending, and the next write, truncation or sync completes it first (failing, with nothing else changed, while it cannot); a failed checkpoint leaves the log as it was, and a log restart that fails is pending in the same way; after a crash the store opens as of the last completed sync (or the one under way, if its commit record landed) |
 | `dsa/structures/fault_store.h` | an injected failure changes nothing; a base-store failure during sync keeps the operations not yet applied for the next sync |
@@ -455,9 +456,10 @@ A short buffer returns `DS_ERR_RANGE` before any write to that buffer.
 | priority-queue handles | their item is popped or removed | |
 | priority-queue item pointers (`top`, `item`) | the item leaves; for `DS_PQ_MOVING_ITEMS` backends (packed, weak, hollow), the next modification | |
 | ordered-map cursors | the next modification | `ds_ordered_for_each` walks in linear time without allocating a cursor per step |
-| SSTable iterators | the table bytes are freed | they borrow the bytes |
+| SSTable iterators | table close or release of its source | Destroy iterators before closing the table. Cursor views expire when the cursor moves. |
 | SSTables opened with `ds_sstable_open_ex` | `ds_sstable_close` | the loaded AMQ filter is owned by the table |
-| LSM iterators and returned values | the next modification | |
+| LSM iterators | the next modification or destruction | Cursor views also expire when the cursor moves. |
+| Values from `ds_lsm_get` | mutation or destruction | In out-of-core mode the next lookup also ends the borrow. |
 | (a,b)-tree item pointers and cursors | the next insert, remove, split or join | items move within and between leaves; finger searches start from any valid cursor |
 | RDF dataset term strings | `ds_rdf_dataset_clear` or destroy | strings live in chunks that never move; the quad array itself may move when it grows |
 | RDFC results (canonical form, identifier map) | `ds_rdfc_result_destroy` | copies: the dataset may be destroyed first |
@@ -581,10 +583,14 @@ A short buffer returns `DS_ERR_RANGE` before any write to that buffer.
   total. Past a limit the result is `DS_ERR_RANGE`.
 - **Persistent LSM tree.** A sync writes the pending log records (about
   one page per page of records, plus the partly filled page) and syncs
-  once; a flush also writes the new tables and a manifest and syncs twice.
-  Recovery replays the log, then flushes what it replayed. In-memory mode
-  loads the tables; `out_of_core` retains their indexes and filters and reads
-  data blocks through the pager (see below).
+  once. A flush that publishes tables writes a manifest and syncs twice.
+  Recovery decodes the log page by page and flushes the recovered memtable.
+  With `out_of_core`, writes and reads stream table data in blocks. Opening
+  a newly written run reads it back to check its checksum.
+- **Merging sorted tables.** A tournament selects the next key among k
+  sources. A full scan or compaction of m stored records takes
+  O(k + m log(k + 1)) key comparisons and one cursor per input. The count
+  includes entries hidden by newer updates and deletion markers.
 - **Write-ahead-logged store.** A write costs one log page (plus a header
   page per (page size - 48) / 16 entries) and a sync one header write and
   one log sync. Reads cost an index lookup and one page read; logged pages
@@ -694,35 +700,81 @@ The shadow backend scans its logarithmic shadow for top; its cost metadata
 conservatively allows logarithmic-squared folding during removal. Array growth
 can make a push linear. See `examples/addressable_schedulers.c`.
 
-## Callback-backed SSTables and LSM reads
+## Streaming SSTables and LSM trees
 
-`ds_sstable_open_reader` accepts an immutable byte source with an exact-read
-callback. Opening verifies the existing checksum in chunks, then retains only
-the index and filter region. Each active iterator owns a reusable block buffer
-and a decoded key; the table owns a separate iterator for point lookups.
-Metadata and block limits are independently configurable. Zero means the format
-limit, not a promise of constant memory. A single oversized record can require
-a large block; metadata scales with the number of blocks and filter size.
-Checksum verification still reads the entire table during open.
+### Write an immutable table
 
-A callback lookup's value lasts until that table's next get or close. Iterator
-views last until that iterator's next positioning call. Positioning stages its
-input key, so a current key/value may be supplied as a new search key. Read
-failures propagate; positive callback statuses become `DS_ERR_CALLBACK`.
-Independent iterators do not share block buffers. A callback table may move
-by value only when no external iterator refers to its old address; shallow
-copies borrow its reader and must not close it.
+Use `ds_sstable_writer_create` when you have keys in strictly increasing order.
+Add each key and its value or a tombstone, call `ds_sstable_writer_finish`
+once, then destroy the writer on either outcome. For existing sorted tables,
+`ds_sstable_merge_to` takes the inputs newest first. An equal key in a newer
+table hides every older copy. Drop tombstones only when there are no older
+tables left to consult.
 
-`ds_lsm_config_t.out_of_core` selects this path and requires a page store. Each
-table owns a pager with configurable frame count, page-map backend and eviction
-policy. Retiring the table retires its cache, preventing stale pages when an
-extent is reused. Newly flushed and compacted tables also switch to callback
-reads after their bytes are stored. An LSM lookup's value is conservatively
-borrowed until the next get, mutation or destruction. In-memory mode
-is the default. Flush and compaction output are still assembled in memory;
-this option bounds retained table data during reads, not write-side building.
-See
-`examples/sstable_reader.c` and `examples/paged_catalog.c`.
+The [file example](../examples/sstable_reader.c) writes to an unpublished
+file. The sink's `write` callback borrows a span of octets for one call.
+Append all of them and return `DS_OK`, or return a negative error. A positive
+status becomes `DS_ERR_CALLBACK`. The first encoding or delivery error sticks.
+Discard the partial image and start over with a fresh writer. A successful
+finish supplies the image length. The caller still has to flush, sync as
+needed and publish the destination.
+
+The writer retains one data block, restart offsets, the previous key and the
+index. Filters add one hash per entry and the backend's construction space.
+`max_block_bytes` includes the restart directory. A block can close early,
+and each record must fit a block on its own. `max_metadata_bytes` covers the
+encoded index and filter together, excluding the footer. Zero selects the
+format limit. One encoded table can hold at most `DS_SSTABLE_MAX_LEN`
+octets (2,147,483,647), subject to the target's `size_t` range. Neither
+setting caps all allocation requests or total memory.
+
+For a custom filter, `ds_amq_check_ops` checks the required functions, declared
+traits and image callbacks without allocating. SSTables require both save
+and load and a nonzero octet id. Keep the operations table alive and
+unchanged while any writer, filter or tree uses it.
+
+### Read by block
+
+`ds_sstable_open_reader` takes an immutable source with an exact-read callback.
+Opening reads the entire image in chunks to verify its checksum, then retains
+the index and filter. Each cursor owns its block buffer and decoded key.
+A table has a separate cursor for point lookups. A returned value lasts until
+the next lookup or close. A cursor view lasts until that cursor moves or is
+destroyed. A cursor can seek using its own current key or value. A shallow
+copy borrows the reader and must not close it.
+
+### Store a mutable catalog
+
+Set `ds_lsm_config_t.out_of_core` and supply a page store as in the
+[paged catalog](../examples/paged_catalog.c). Each table has its own pager
+with a configurable frame count, map and eviction policy. Flushes and
+compactions write completed blocks to unused pages. The tree opens the
+new run with the configured read limits before replacing its inputs.
+The manifest becomes durable according to the store's sync guarantee.
+
+`max_table_block_bytes` rejects a record too large for a block before it
+enters the log. `max_table_metadata_bytes` applies to a whole run, so a flush
+or compaction can reach this limit even if each record fits. Size it for
+the largest merged table. The tree checks the `memtable_bytes` threshold
+after each update against both the live memtable and the pending log.
+Recovery carries an unfinished record across page boundaries and ignores an
+incomplete final record. Budget separately for the recovered memtable, extent
+list, indexes, filters, pager frames and active cursors.
+
+If automatic maintenance fails, the update can already be visible. After a
+transient error, retry the failed sync or flush. A successful log sync can
+make the updates durable while a table still awaits publication. Retry the
+flush even if the memtable is now empty. If a slot write may have taken
+effect, `broken` is set and further writes return `DS_ERR_STATE`. Destroy
+and reopen the tree to recover the published state.
+
+To hand another reader a standalone copy, use
+[`ds_lsm_export_sstable`](../examples/snapshot_catalog.c). It includes pending
+updates and skips deleted keys without syncing or flushing the source.
+Keep the tree unchanged throughout the scan and use a separate destination.
+Passing `NULL` for the options inherits the tree's encoding and filter.
+Explicit options can change the encoding and filter while keeping the tree's
+order. The destination sink supplies its own size limits.
 
 ## Persistent trie storage
 

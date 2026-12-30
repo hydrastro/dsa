@@ -30,7 +30,7 @@
  * value may be a tombstone (a deletion marker for merging).
  *
  * Format versions: version 3 adds the filter kind and is written for
- * tables with an AMQ filter; other tables are still written as version 2
+ * tables with an AMQ filter or a keyed Bloom filter. Other tables use version 2
  * (CRC-32C over the data and the footer fields), which older readers
  * understand; version 1 tables (FNV-1a over the data only, bytewise keys)
  * are still read.
@@ -62,7 +62,8 @@
  * can only give wrong answers, not unsafe reads.
  *
  * ds_sstable_builder_t writes a table into memory from keys added in
- * strictly increasing order; ds_sstable_t reads one in place (zero-copy)
+ * strictly increasing order. ds_sstable_writer_t streams the same encoding
+ * to an append callback. ds_sstable_t reads an image in place (zero-copy)
  * with point lookups, a filter probe and iterators with seek;
  * ds_sstable_merge compacts several tables (newest first: on equal keys
  * the newest entry wins) into one, optionally dropping tombstones, as an
@@ -212,6 +213,49 @@ ds_status_t ds_sstable_builder_add_tombstone(ds_sstable_builder_t *b,
  * ds_context_free) and its length. The builder is spent afterwards. */
 ds_status_t ds_sstable_builder_finish(ds_sstable_builder_t *b,
                                       unsigned char **out, size_t *out_len);
+
+/* Sequential output. write receives a borrowed, nonempty span of octets.
+ * Append all of it and return DS_OK, or return a negative error. Positive
+ * statuses become DS_ERR_CALLBACK. A sink can receive a prefix even when
+ * an operation fails. Write to an unpublished destination and discard it
+ * on error. The caller handles final flush, sync, publication and cleanup.
+ *
+ * Zero limits select the format limits. max_block_bytes counts an encoded
+ * data block including restarts. Blocks close early to fit. Every record
+ * must fit as the first entry in its own block. max_metadata_bytes counts
+ * the encoded index and filter together, excluding the footer. These limits
+ * govern the image, not total working memory or allocator capacity. */
+typedef struct ds_sstable_sink {
+  ds_status_t (*write)(void *user, const void *data, size_t count);
+  void *user;
+  size_t max_metadata_bytes;
+  size_t max_block_bytes;
+} ds_sstable_sink_t;
+
+typedef struct ds_sstable_writer ds_sstable_writer_t;
+
+void ds_sstable_sink_init(ds_sstable_sink_t *sink);
+/* A writer copies the sink and builder options. Keep the context, callback
+ * state and filter operations alive until destroy. *out is NULL on failure.
+ * Memory includes the current block, restart offsets, previous key, index
+ * and, when enabled, one hash per entry and filter construction storage.
+ * Keys must increase strictly. Inputs are borrowed only during each call.
+ * The first error during encoding or delivery is sticky. A successful
+ * finish writes the footer, publishes the length and spends the writer.
+ * Destroy on either outcome. Destruction alone never writes to the sink.
+ * Recursive operations on an active writer return DS_ERR_STATE. */
+ds_status_t ds_sstable_writer_create(const ds_sstable_options_t *options,
+                                     const ds_sstable_sink_t *sink,
+                                     ds_context_t *context,
+                                     ds_sstable_writer_t **out);
+ds_status_t ds_sstable_writer_add(ds_sstable_writer_t *writer,
+                                  const void *key, size_t key_len,
+                                  const void *value, size_t value_len);
+ds_status_t ds_sstable_writer_add_tombstone(ds_sstable_writer_t *writer,
+                                            const void *key, size_t key_len);
+ds_status_t ds_sstable_writer_finish(ds_sstable_writer_t *writer,
+                                     size_t *out_len);
+ds_status_t ds_sstable_writer_destroy(ds_sstable_writer_t *writer);
 
 /* Immutable byte source. read must fill the complete requested range or
  * return an error. Positive statuses become DS_ERR_CALLBACK. The source and
@@ -365,6 +409,17 @@ ds_status_t ds_sstable_merge_opts(const ds_sstable_t *tables, size_t n,
                                   const ds_sstable_options_t *options,
                                   unsigned char **out, size_t *out_len,
                                   ds_context_t *context);
+
+/* Same ordering and precedence as merge_opts. Output goes to a separate
+ * append-only sink. Only DS_OK sets *out_len. Drop the entire destination
+ * on error. The inputs and their sources must stay unchanged.
+ * Merging k tables uses one cursor per input and a stable tournament
+ * for O(k + m log(k + 1)) comparisons over m input records. */
+ds_status_t ds_sstable_merge_to(const ds_sstable_t *tables, size_t n,
+                                bool drop_tombstones,
+                                const ds_sstable_options_t *options,
+                                const ds_sstable_sink_t *sink, size_t *out_len,
+                                ds_context_t *context);
 
 /* Borrow an initialized cursor. The first step positions it at the
  * first entry. item.node points to the cursor (including tombstone).

@@ -20,15 +20,12 @@
  *              past memtable_bytes * l0_tables * fanout^(i-1) bytes it is
  *              merged into level i+1
  *
- * Merges use ds_sstable_merge (newest wins on equal keys); tombstones are
- * dropped only when merging into the deepest occupied level. A lookup
- * checks the memtable, then each table newest to oldest, consulting the
- * table's filter first: the built-in Bloom filter (bits_per_key, or
- * DS_LSM_NO_FILTER for none) or an AMQ filter from the backend in
- * config.filter (cuckoo, quotient, xor or any backend with images, see
- * dsa/structures/amq_iface.h), loaded when the table is opened.
- * Iterators merge every source in key order with the same precedence and
- * skip deleted keys.
+ * Compaction and iteration merge sorted inputs with stable tournaments.
+ * A newer source wins a tie. Compaction retains deletion markers until
+ * it reaches the deepest occupied level. Iterators skip deleted keys.
+ * A lookup checks the memtable and then each table newest first. Each
+ * table can use the built-in Bloom filter, an AMQ backend with images
+ * (dsa/structures/amq_iface.h), or no filter (DS_LSM_NO_FILTER).
  *
  * Key order: config.comparator (NULL: bytewise) orders the memtable, the
  * merges and the iterators, and is recorded in every table it writes (see
@@ -38,52 +35,47 @@
  * config.key_hash, a hash consistent with it (copied the same way into
  * lsm->key_hash).
  *
- * Budgets are in bytes: memtable_bytes counts each entry's key, value and
- * entry header (not the skip-list links), and level i > 0 may hold
- * memtable_bytes * l0_tables * fanout^(i-1) bytes of table data; level 0
- * is bounded by its table count, l0_tables.
+ * The memtable flush threshold counts keys, values and entry headers.
+ * Skip-list links are separate. Level i > 0 has a target size of
+ * memtable_bytes * l0_tables * fanout^(i-1). Level zero uses a table count.
  *
- * Persistence (config.store, a dsa/structures/pager.h page store; NULL keeps
- * everything in memory): every table is also written to a run of pages, a
- * manifest lists the tables, and a write-ahead log keeps the updates since the
- * last flush, so ds_lsm_init on a store that holds a tree recovers it. log
- * each put and delete is appended to the log; ds_lsm_sync writes the pending
- * records and syncs the store (sync_every N does it after every N updates). A
- * log page is never overwritten in place while it holds synced records: the
- * page being filled alternates between two locations, with a version and a
- * checksum, and full pages are sealed, so a torn or lost write costs at most
- * the records after the last sync flush     writes the new tables (from the
- * flush and the compactions it triggers), then a new manifest, syncs, and only
- * then publishes it by writing one of two alternating slot pages (pages 0 and
- * 1, with a sequence number and checksum) and syncing again; the log restarts
- * empty space pages referenced by the published manifest or by the one before
- * it (the fallback if the newest slot is torn) are never reused; other pages
- * are reused first fit, and the store is truncated past the last page in use
- * recovery ds_lsm_init reads both slots, takes the newest whose manifest
- * checks out, loads its tables and replays the log up to the first page that
- * is missing, torn or not sealed before a later one; replayed updates are
- * flushed into a table at once. The result is the state after some prefix of
- * the updates, including every update before the last completed ds_lsm_sync or
- * flush Read failures from the page store abort recovery; only invalid on-disk
- * images trigger fallback to an older slot or truncate the recovered log.
- * Overlapping page runs and cyclic log chains are rejected. Log page versions
- * seal before their 32-bit field wraps; exhausting a sequence or page-index
- * field returns DS_ERR_OVERFLOW instead of wrapping. After a failed log sync,
- * a retry completes the store sync before another log version may reuse the
- * location of the last successfully synced image. Durability is only as good
- * as the store's sync (dsa/structures/pager.h's DS_PAGE_STORE_DURABLE_SYNC
- * trait: the stdio file store's sync is fflush, which survives a crash of the
- * process, not of the machine). An empty store starts a new tree: an
- * initialization marker goes to slot 0's page first, so a store where that
- * start was cut short (an identifiable marker and no valid slot: nothing
- * committed) starts over, while a store with neither is DS_ERR_INVALID, never
- * overwritten. A torn marker whose complete magic did not land, including an
- * all-zero page, is unidentifiable and is refused; recovery cannot distinguish
- * it from a foreign file. By default tables are loaded into memory. With
- * out_of_core, opening streams checksum verification and retains only
- * metadata; lookups and iterators read blocks through per-table pagers.
- * Flush/compaction output is still built in memory. Updates since the last
- * sync are lost at ds_lsm_destroy unless synced first.
+ * Persistence
+ *
+ * With a page store, immutable tables occupy contiguous runs. An alternating
+ * pair of slot pages names the manifest and the start of the update log.
+ * Without a store the tree stays in memory.
+ *
+ * ds_lsm_sync writes pending log records and syncs the store. A partial
+ * log page alternates between two locations with versions and checksums.
+ * Full pages are sealed. A retry of a failed sync completes that sync
+ * before reusing a location that can still hold a synced record. Pages
+ * seal before their version wraps. Sequence and index exhaustion return
+ * DS_ERR_OVERFLOW.
+ *
+ * A flush writes tables and a fresh manifest, syncs them, writes the
+ * alternate slot, and syncs again. This starts an empty log. The allocator
+ * excludes live extents during staging. Only complete runs can enter a
+ * manifest. A failure during slot publication requires reopening the tree.
+ * Durability depends on the page store's DS_PAGE_STORE_DURABLE_SYNC trait.
+ * The stdio store uses fflush. Destroy does not sync pending updates.
+ *
+ * Recovery tries the newest valid slot first. I/O failures propagate.
+ * The log is replayed page by page, retaining an incomplete record across
+ * pages and discarding an incomplete final record. The recovered memtable
+ * is flushed after replay. Overlapping extents and cyclic chains are invalid.
+ * An empty store starts with an initialization marker. An identifiable
+ * interrupted initialization can restart. A nonempty store with neither a
+ * valid slot nor an identifiable marker is refused.
+ *
+ * Out-of-core operation
+ *
+ * With out_of_core enabled, the reader retains indexes and filters and
+ * reads blocks through a pager per table. Flush and compaction send each
+ * completed block directly to free pages. Before publication the reader
+ * checks the new image using the same limits as during recovery. The log
+ * buffer also triggers a flush at memtable_bytes, even on repeated updates
+ * of one key. The threshold is checked after an update. Budget separately
+ * for the memtable, metadata, filter hashes, active input blocks and caches.
  *
  * Values returned by get last until mutation, and in out_of_core mode until
  * the next get. Iterator views last until that iterator moves or the tree is
@@ -133,10 +125,9 @@ typedef struct ds_lsm_config {
    * flushes) */
   ds_page_store_t *store;
   size_t sync_every;
-  /* Opt-in bounded data reads. Requires store. Retains table metadata and
-   * reads blocks through a per-table pager; zero frames means two. The
-   * map/replacement capabilities default to Robin Hood/LRU. Per-table caches
-   * cannot retain stale pages after a retired extent is reused. */
+  /* Stream data blocks in both directions. Requires a page store. Zero
+   * frames means two. The pager defaults to Robin Hood hashing and LRU.
+   * Limits apply to each encoded table, including new output. */
   bool out_of_core;
   size_t read_cache_frames;
   const ds_map_ops_t *read_cache_map;
@@ -219,12 +210,15 @@ typedef struct ds_lsm_iter {
 } ds_lsm_iter_t;
 
 void ds_lsm_config_init(ds_lsm_config_t *config);
-/* DS_ERR_INVALID for an unknown memtable kind, an invalid comparator, or
- * both bits_per_key and filter; DS_ERR_UNSUPPORTED for a filter backend
- * without images */
+/* DS_ERR_INVALID for an unknown memtable kind, an invalid comparator,
+ * incomplete filter operations or setting both bits_per_key and filter.
+ * A filter backend without image support gives DS_ERR_UNSUPPORTED. */
 ds_status_t ds_lsm_init(ds_lsm_t *lsm, const ds_lsm_config_t *config);
 void ds_lsm_destroy(ds_lsm_t *lsm);
-/* Persistence errors from an automatic flush or sync are returned. The
+/* An out-of-core record too large for a block on its own is rejected with
+ * DS_ERR_OVERFLOW before logging. An aggregate metadata limit can still
+ * cause a later flush to fail. The next update may trigger maintenance.
+ * Persistence errors from an automatic flush or sync are returned. The
  * update may already be visible in memory: an error is not a rollback.
  * Retry sync/flush unless broken is set; an ambiguous manifest publication
  * marks the tree broken and requires destroy/reopen before more writes.
@@ -237,9 +231,9 @@ ds_status_t ds_lsm_delete(ds_lsm_t *lsm, const void *key, size_t key_len);
  * on the same tree require external synchronization. */
 ds_status_t ds_lsm_get(ds_lsm_t *lsm, const void *key, size_t key_len,
                        const unsigned char **out_value, size_t *out_len);
-/* move the memtable into level 0 (and compact as needed); with a store,
- * also publishes the new tables (see above). Retrying after an unpublished
- * flush also works when its memtable has already moved into level 0. */
+/* Move the memtable to level zero, compact as needed and publish to the
+ * store. A failed compaction leaves its inputs readable. A retry resumes
+ * pending work even after the memtable moved or a log sync succeeded. */
 ds_status_t ds_lsm_flush(ds_lsm_t *lsm);
 /* with a store: write the log records not yet written and sync, so every
  * update so far is covered by the store's sync guarantee; DS_OK without a
@@ -249,6 +243,24 @@ ds_status_t ds_lsm_sync(ds_lsm_t *lsm);
 ds_status_t ds_lsm_compact_all(ds_lsm_t *lsm);
 size_t ds_lsm_table_count(const ds_lsm_t *lsm);
 
+/* Stream the current live entries, including unflushed updates, into an
+ * independent SSTable. This scans the tree without flushing, syncing or
+ * changing its logical contents. Keep the tree unchanged for the duration.
+ * NULL options inherit the tree's table settings. Explicit options select
+ * the output encoding and filter, with the same ordering as the tree.
+ * The sink supplies its own size limits. Use a separate destination and
+ * discard partial output on error. Only DS_OK sets *out_len. */
+ds_status_t ds_lsm_export_sstable(ds_lsm_t *lsm,
+                                  const ds_sstable_options_t *options,
+                                  const ds_sstable_sink_t *sink,
+                                  size_t *out_len);
+
+/* The memtable alone needs no cursor allocation. With tables, a winner tree
+ * selects heads in O(log k) per consumed record for k sources. Seek accepts
+ * the current key or value as input. On a read error the current view is
+ * cleared and next repeats the error until first or seek repositions.
+ * Movement on an active cursor returns DS_ERR_STATE. Destroy it only when
+ * idle. The tree and all underlying sources must remain unchanged. */
 ds_status_t ds_lsm_iter_init(ds_lsm_iter_t *it, ds_lsm_t *lsm);
 void ds_lsm_iter_destroy(ds_lsm_iter_t *it);
 ds_status_t ds_lsm_iter_first(ds_lsm_iter_t *it);

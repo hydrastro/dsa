@@ -1,3 +1,4 @@
+#include "core/callback.h"
 #include "core/requests.h"
 #include "core/reset.h"
 #include "core/image.h"
@@ -157,12 +158,14 @@ static void bl_destroy(void *p) {
   b->bits = NULL;
 }
 
+/* Let the usual arithmetic conversions widen the hash for the modulus.
+ * Narrowing a size_t bit count to unsigned long can turn it into zero. */
 static ds_status_t bl_insert(void *p, unsigned long hash) {
   amq_bloom_t *b = (amq_bloom_t *)p;
   unsigned long h1 = amq_mix(hash), h2 = amq_mix(h1 ^ 0x9E3779B9UL) | 1UL;
   unsigned i;
   for (i = 0; i < b->k; i++) {
-    size_t bit = (size_t)((h1 + (unsigned long)i * h2) % (unsigned long)b->m);
+    size_t bit = (size_t)((h1 + (unsigned long)i * h2) % b->m);
     b->bits[bit / AMQ_W] |= 1UL << (bit % AMQ_W);
   }
   return DS_OK;
@@ -177,7 +180,7 @@ static bool bl_contains(const void *p, unsigned long hash) {
   unsigned long h1 = amq_mix(hash), h2 = amq_mix(h1 ^ 0x9E3779B9UL) | 1UL;
   unsigned i;
   for (i = 0; i < b->k; i++) {
-    size_t bit = (size_t)((h1 + (unsigned long)i * h2) % (unsigned long)b->m);
+    size_t bit = (size_t)((h1 + (unsigned long)i * h2) % b->m);
     if (!((b->bits[bit / AMQ_W] >> (bit % AMQ_W)) & 1UL)) {
       return false;
     }
@@ -710,6 +713,21 @@ const ds_amq_ops_t *ds_amq_builtin(unsigned id) {
   }
 }
 
+ds_status_t ds_amq_check_ops(const ds_amq_ops_t *ops) {
+  if (ops == NULL) {
+    return DS_OK;
+  }
+  if (ops->instance_size == 0 || ops->init == NULL || ops->destroy == NULL ||
+      ops->build == NULL || ops->contains == NULL || ops->bytes == NULL ||
+      ((ops->traits & DS_AMQ_DYNAMIC) != 0 && ops->insert == NULL) ||
+      ((ops->traits & DS_AMQ_DELETE) != 0 && ops->remove == NULL) ||
+      (ops->save == NULL) != (ops->load == NULL) ||
+      (ops->save != NULL && (ops->id == 0 || ops->id > 255))) {
+    return DS_ERR_INVALID;
+  }
+  return DS_OK;
+}
+
 ds_status_t ds_amq_init(ds_amq_t *f, const ds_amq_ops_t *ops, size_t capacity,
                         unsigned fp_bits, ds_context_t *context) {
   ds_status_t alloc_status;
@@ -720,12 +738,16 @@ ds_status_t ds_amq_init(ds_amq_t *f, const ds_amq_ops_t *ops, size_t capacity,
   if (ops == NULL) {
     ops = ds_amq_bloom();
   }
-  f->ops = NULL;
+  DS_RESET_OBJECT(ds_amq_t, *f);
+  st = ds_amq_check_ops(ops);
+  if (st != DS_OK) {
+    return st;
+  }
   f->impl = ds_request_array(&alloc_status, context, ops->instance_size, 1);
   if (alloc_status != DS_OK) {
     return alloc_status;
   }
-  st = ops->init(f->impl, capacity, fp_bits, context);
+  st = ds_callback_status(ops->init(f->impl, capacity, fp_bits, context));
   if (st != DS_OK) {
     ds_context_free(context, f->impl);
     f->impl = NULL;
@@ -750,14 +772,17 @@ ds_status_t ds_amq_insert(ds_amq_t *f, unsigned long hash) {
   if (f == NULL || f->ops == NULL) {
     return DS_ERR_NULL;
   }
-  return f->ops->insert(f->impl, hash);
+  if (f->ops->insert == NULL) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  return ds_callback_status(f->ops->insert(f->impl, hash));
 }
 
 ds_status_t ds_amq_build(ds_amq_t *f, const unsigned long *hashes, size_t n) {
   if (f == NULL || f->ops == NULL || (hashes == NULL && n > 0)) {
     return DS_ERR_NULL;
   }
-  return f->ops->build(f->impl, hashes, n);
+  return ds_callback_status(f->ops->build(f->impl, hashes, n));
 }
 
 bool ds_amq_contains(const ds_amq_t *f, unsigned long hash) {
@@ -768,10 +793,15 @@ bool ds_amq_contains(const ds_amq_t *f, unsigned long hash) {
 }
 
 ds_status_t ds_amq_remove(ds_amq_t *f, unsigned long hash) {
+  ds_status_t st;
   if (f == NULL || f->ops == NULL) {
     return DS_ERR_NULL;
   }
-  return f->ops->remove(f->impl, hash);
+  if (f->ops->remove == NULL) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  st = f->ops->remove(f->impl, hash);
+  return st == DS_NOT_FOUND ? st : ds_callback_status(st);
 }
 
 size_t ds_amq_bytes(const ds_amq_t *f) {
@@ -786,8 +816,8 @@ size_t ds_amq_bytes(const ds_amq_t *f) {
 ds_status_t ds_amq_save(const ds_amq_t *f, void *out, size_t cap,
                         size_t *out_len) {
   unsigned char *p = (unsigned char *)out;
-  size_t plen;
-  size_t plen2;
+  size_t plen = 0;
+  size_t plen2 = 0;
   size_t total;
   ds_status_t st;
   if (f == NULL || f->ops == NULL || out_len == NULL) {
@@ -799,7 +829,7 @@ ds_status_t ds_amq_save(const ds_amq_t *f, void *out, size_t cap,
   if (f->ops->save == NULL || f->ops->id == 0 || f->ops->id > 255) {
     return DS_ERR_UNSUPPORTED;
   }
-  st = f->ops->save(f->impl, NULL, 0, &plen);
+  st = ds_callback_status(f->ops->save(f->impl, NULL, 0, &plen));
   if (st != DS_OK) {
     return st;
   }
@@ -819,7 +849,7 @@ ds_status_t ds_amq_save(const ds_amq_t *f, void *out, size_t cap,
   p[6] = (unsigned char)AMQ_W;
   p[7] = 0;
   amq_put_size(p + 8, total);
-  st = f->ops->save(f->impl, p + AMQ_HEADER, plen, &plen2);
+  st = ds_callback_status(f->ops->save(f->impl, p + AMQ_HEADER, plen, &plen2));
   if (st != DS_OK) {
     return st;
   }
@@ -866,11 +896,13 @@ ds_status_t ds_amq_load_with(ds_amq_t *f, const ds_amq_ops_t *ops,
   ds_status_t alloc_status;
   ds_amq_image_t info;
   ds_status_t st;
-  if (f == NULL || in == NULL) {
+  if (f == NULL) {
     return DS_ERR_NULL;
   }
-  f->ops = NULL;
-  f->impl = NULL;
+  DS_RESET_OBJECT(ds_amq_t, *f);
+  if (in == NULL) {
+    return DS_ERR_NULL;
+  }
   st = ds_amq_image_info(in, len, &info);
   if (st != DS_OK) {
     return st;
@@ -892,12 +924,17 @@ ds_status_t ds_amq_load_with(ds_amq_t *f, const ds_amq_ops_t *ops,
   if (ops->load == NULL) {
     return DS_ERR_UNSUPPORTED;
   }
+  st = ds_amq_check_ops(ops);
+  if (st != DS_OK) {
+    return st;
+  }
   f->impl = ds_request_array(&alloc_status, context, ops->instance_size, 1);
   if (alloc_status != DS_OK) {
     return alloc_status;
   }
-  st = ops->load(f->impl, (const unsigned char *)in + info.payload_offset,
-                 info.payload_length, context);
+  st = ds_callback_status(ops->load(
+      f->impl, (const unsigned char *)in + info.payload_offset,
+      info.payload_length, context));
   if (st != DS_OK) {
     ds_context_free(context, f->impl);
     f->impl = NULL;

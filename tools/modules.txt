@@ -181,7 +181,7 @@ structures/link_cut_tree core/checked core/context
 structures/list core/context core/iter
 structures/louds core/checked core/context structures/rank_select
 structures/lru_cache core/context structures/rh_map
-structures/lsm_tree algorithms/crc32c core/checked core/context core/iter core/stage structures/pager structures/sstable
+structures/lsm_tree algorithms/crc32c algorithms/kway_merge core/checked core/context core/iter core/stage structures/amq_iface structures/pager structures/sstable
 structures/map_iface core/context core/iter structures/coalesced_map structures/cuckoo_map structures/extendible_hash structures/linear_hash_map structures/open_map structures/rh_map structures/swiss_map
 structures/meldable_heap
 structures/merkle_tree structures/vec
@@ -238,7 +238,7 @@ structures/sparse_set core/context
 structures/sparse_table core/context
 structures/spiral_storage core/context
 structures/splay_tree core/context
-structures/sstable algorithms/crc32c core/checked core/context core/iter core/stage structures/amq_iface
+structures/sstable algorithms/crc32c algorithms/kway_merge core/checked core/context core/iter core/stage structures/amq_iface
 structures/stack core/context
 structures/str core/context
 structures/str_io algorithms/str_algo structures/str

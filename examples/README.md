@@ -37,8 +37,9 @@ The source is deliberately small enough to read alongside its public headers.
 | [versioned_limits.c](versioned_limits.c) | Keep two sets of fan limits in one arena with checked red-black tree updates. |
 | [versioned_routes.c](versioned_routes.c) | Persistent trie versions with byte and radix backends. |
 | [history_catalog.c](history_catalog.c) | Keyed operation merge and portable file archives. |
-| [paged_catalog.c](paged_catalog.c) | A page-backed LSM tree with block reads. |
-| [sstable_reader.c](sstable_reader.c) | SSTable callbacks and independent block iterators. |
+| [paged_catalog.c](paged_catalog.c) | Flush, compact and reopen a page-backed LSM tree. |
+| [snapshot_catalog.c](snapshot_catalog.c) | Export the current live keys and read them after releasing the tree. |
+| [sstable_reader.c](sstable_reader.c) | Stream sorted records to a file and read them back by block. |
 | [interference_patterns.c](interference_patterns.c) | Bounded classical quantum-algorithm simulations. |
 
 ## File examples
@@ -86,9 +87,9 @@ for its arguments. The other examples run without command-line arguments.
 | [search_index](search_index.c) | [search_outcomes](search_outcomes.c) | [sensor_window](sensor_window.c) |
 | [sequence_containers](sequence_containers.c) | [sequence_policies](sequence_policies.c) | [set_families](set_families.c) |
 | [shared_projects](shared_projects.c) | [shared_routes](shared_routes.c) | [signal_bands](signal_bands.c) |
-| [signed_datasets](signed_datasets.c) | [sparse_wavelet](sparse_wavelet.c) | [sstable_reader](sstable_reader.c) |
-| [stable_merge](stable_merge.c) | [storage_stack](storage_stack.c) | [stream_totals](stream_totals.c) |
-| [string_map](string_map.c) | [succinct_structures](succinct_structures.c) | [succinct_trees](succinct_trees.c) |
-| [symbol_sort](symbol_sort.c) | [text_editing](text_editing.c) | [text_index](text_index.c) |
-| [versioned_limits](versioned_limits.c) | [versioned_routes](versioned_routes.c) | [word_sets](word_sets.c) |
-| [worker_reports](worker_reports.c) | [worst_case_heap](worst_case_heap.c) |  |
+| [signed_datasets](signed_datasets.c) | [snapshot_catalog](snapshot_catalog.c) | [sparse_wavelet](sparse_wavelet.c) |
+| [sstable_reader](sstable_reader.c) | [stable_merge](stable_merge.c) | [storage_stack](storage_stack.c) |
+| [stream_totals](stream_totals.c) | [string_map](string_map.c) | [succinct_structures](succinct_structures.c) |
+| [succinct_trees](succinct_trees.c) | [symbol_sort](symbol_sort.c) | [text_editing](text_editing.c) |
+| [text_index](text_index.c) | [versioned_limits](versioned_limits.c) | [versioned_routes](versioned_routes.c) |
+| [word_sets](word_sets.c) | [worker_reports](worker_reports.c) | [worst_case_heap](worst_case_heap.c) |
