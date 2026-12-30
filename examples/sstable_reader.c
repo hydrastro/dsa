@@ -34,9 +34,7 @@ int main(int argc, char **argv) {
   ds_sstable_iter_t it = {0};
   catalog_file_t file = {0};
   unsigned char *image = NULL;
-  size_t length = 0, i, value_len;
-  const unsigned char *value;
-  bool tombstone;
+  size_t length = 0, i;
   ds_status_t st;
   char key[32], item[64];
   if (argc != 2) {
@@ -85,17 +83,16 @@ int main(int argc, char **argv) {
   printf("Opened %lu-byte catalog: %lu blocks, checksum streamed\n",
          (unsigned long)length, (unsigned long)ds_sstable_blocks(&table));
   file.bytes = file.reads = 0;
-  st = ds_sstable_get(&table, "book/0042", 9, &value, &value_len, &tombstone,
-                      NULL);
+  st = ds_sstable_iter_init(&it, &table, NULL);
+  if (st == DS_OK) {
+    st = ds_sstable_iter_get(&it, "book/0042", 9);
+  }
   if (st != DS_OK) {
     goto done;
   }
-  printf("book/0042 = %.*s (%lu bytes read)\n", (int)value_len, value,
+  printf("book/0042 = %.*s (%lu bytes read)\n", (int)it.value_len, it.value,
          (unsigned long)file.bytes);
-  st = ds_sstable_iter_init(&it, &table, NULL);
-  if (st == DS_OK) {
-    st = ds_sstable_iter_seek(&it, "book/0117", 9);
-  }
+  st = ds_sstable_iter_seek(&it, "book/0117", 9);
   while (st == DS_OK && ds_sstable_iter_valid(&it)) {
     printf("%.*s: %.*s\n", (int)it.key_len, it.key, (int)it.value_len,
            it.value);

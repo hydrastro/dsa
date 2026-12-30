@@ -11,6 +11,7 @@
 #include <dsa/core/diagnostic.h>
 #include <dsa/core/diagnostic_log.h>
 #include <dsa/core/error.h>
+#include <dsa/core/executor.h>
 #include <dsa/core/iter.h>
 #include <dsa/core/platform.h>
 #include <dsa/core/result.h>
@@ -24,6 +25,8 @@
 #include <dsa/algorithms/elem.h>
 #include <dsa/algorithms/hash.h>
 #include <dsa/algorithms/numeric.h>
+#include <dsa/algorithms/parallel_sim.h>
+#include <dsa/algorithms/scan.h>
 #include <dsa/algorithms/sequence.h>
 
 #include <dsa/structures/ab_tree.h>
@@ -73,6 +76,7 @@
 #include <dsa/structures/stack.h>
 #include <dsa/structures/strict_fibonacci_heap.h>
 #include <dsa/structures/swiss_map.h>
+#include <dsa/structures/timer_wheel.h>
 #include <dsa/structures/vec.h>
 #include <dsa/structures/wavelet_matrix.h>
 #include <dsa/structures/wavelet_tree.h>

@@ -1,4 +1,5 @@
 #include "core/reset.h"
+#include "core/spatial_heap.h"
 #include "core/coordinates.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/platform.h>
@@ -91,6 +92,10 @@ static double bx_mindist2(const double *b, const double *p, size_t d) {
   return s;
 }
 
+/* The root can have a single child during an edit. Every other
+ * internal node has at least two children between edits. */
+#define RT_HEIGHT_LIMIT (DS_STORAGE_BITS(size_t) + 1)
+
 /* ---- node storage
  * -------------------------------------------------------------- */
 
@@ -125,7 +130,7 @@ typedef struct rt_edit {
   size_t height;
   size_t size;
   /* Each non-root node has at least two entries. */
-  unsigned char reinserted[DS_STORAGE_BITS(size_t) + 1];
+  unsigned char reinserted[RT_HEIGHT_LIMIT];
 } rt_edit_t;
 
 static void rt_begin(const ds_rtree_t *t, rt_edit_t *edit, bool removing) {
@@ -1021,42 +1026,53 @@ done:
   return rt_finish(t, &edit, st);
 }
 
-static ds_status_t rt_walk(ds_rtree_t *t, const double *q, bool point,
+/* Cursors belong to this call. Recover the path from parent links.
+ * Fan-out is at most 1024, so an unsigned short always holds the end. */
+static ds_status_t rt_walk(const ds_rtree_t *t, const double *q, bool point,
                            ds_rtree_visit_func_t visit, void *user) {
-  size_t top = 0;
-  size_t v;
+  unsigned short next[RT_HEIGHT_LIMIT];
+  size_t depth = 0;
+  size_t v = t->root;
   size_t i;
   size_t d = t->dim;
   double pb[2 * DS_RTREE_MAX_DIM];
-  ds_status_t st = rt_stack_need(t, t->nodes);
-  if (st != DS_OK) {
-    return st;
+  if (t->height == 0 || t->height > RT_HEIGHT_LIMIT) {
+    return DS_ERR_STATE;
   }
   if (point) {
     memcpy(pb, q, d * sizeof(double));
     memcpy(pb + d, q, d * sizeof(double));
     q = pb;
   }
-  t->stack[top++] = t->root;
-  while (top > 0) {
-    v = t->stack[--top];
-    for (i = 0; i < t->count[v]; i++) {
-      if (!bx_hit(rt_box(t, v, i), q, d)) {
-        continue;
+  next[0] = 0;
+  for (;;) {
+    if (next[depth] == t->count[v]) {
+      if (depth == 0) {
+        return DS_OK;
       }
-      if (t->leaf[v]) {
-        if (!visit(rt_box(t, v, i), *rt_ref(t, v, i), user)) {
-          return DS_STOP;
-        }
-      } else {
-        t->stack[top++] = *rt_ref(t, v, i);
+      v = t->parent[v];
+      --depth;
+      continue;
+    }
+    i = next[depth]++;
+    if (!t->leaf[v]) {
+      i = t->count[v] - 1 - i;
+    }
+    if (!bx_hit(rt_box(t, v, i), q, d)) {
+      continue;
+    }
+    if (t->leaf[v]) {
+      if (!visit(rt_box(t, v, i), *rt_ref(t, v, i), user)) {
+        return DS_STOP;
       }
+    } else {
+      v = *rt_ref(t, v, i);
+      next[++depth] = 0;
     }
   }
-  return DS_OK;
 }
 
-ds_status_t ds_rtree_query(ds_rtree_t *t, const double *box,
+ds_status_t ds_rtree_query(const ds_rtree_t *t, const double *box,
                            ds_rtree_visit_func_t visit, void *user) {
   if (t == NULL || box == NULL || visit == NULL) {
     return DS_ERR_NULL;
@@ -1064,7 +1080,7 @@ ds_status_t ds_rtree_query(ds_rtree_t *t, const double *box,
   return rt_walk(t, box, false, visit, user);
 }
 
-ds_status_t ds_rtree_query_point(ds_rtree_t *t, const double *point,
+ds_status_t ds_rtree_query_point(const ds_rtree_t *t, const double *point,
                                  ds_rtree_visit_func_t visit, void *user) {
   if (t == NULL || point == NULL || visit == NULL) {
     return DS_ERR_NULL;
@@ -1072,91 +1088,82 @@ ds_status_t ds_rtree_query_point(ds_rtree_t *t, const double *point,
   return rt_walk(t, point, true, visit, user);
 }
 
-ds_status_t ds_rtree_nearest(ds_rtree_t *t, const double *point, size_t k,
+static size_t rt_closest_child(const ds_rtree_t *t, size_t v,
+                               const double *point) {
+  size_t i;
+  size_t best = 0;
+  double min = DBL_MAX;
+  for (i = 0; i < t->count[v]; ++i) {
+    double d2 = bx_mindist2(rt_box(t, v, i), point, t->dim);
+    if (d2 < min) {
+      best = i;
+      min = d2;
+      if (min <= 0.0) {
+        break;
+      }
+    }
+  }
+  return best;
+}
+
+ds_status_t ds_rtree_nearest(const ds_rtree_t *t, const double *point, size_t k,
                              size_t *out_values, double *out_dist,
                              size_t *out_found) {
-  size_t top = 0;
+  unsigned short next[RT_HEIGHT_LIMIT];
+  unsigned short best[RT_HEIGHT_LIMIT];
+  size_t depth = 0;
   size_t found = 0;
   size_t v;
   size_t i;
-  size_t j;
-  size_t d;
-  double *dk;
-  size_t *vk;
-  double *nd; /* per stack entry: its min distance */
-  ds_status_t st;
   if (t == NULL || point == NULL || out_found == NULL ||
       (k > 0 && (out_values == NULL || out_dist == NULL))) {
     return DS_ERR_NULL;
+  }
+  if (t->height == 0 || t->height > RT_HEIGHT_LIMIT) {
+    return DS_ERR_STATE;
   }
   *out_found = 0;
   if (k == 0 || t->size == 0) {
     return DS_OK;
   }
-  d = t->dim;
-  st = rt_stack_need(t, t->nodes);
-  if (st != DS_OK) {
-    return st;
-  }
-  if (k > t->size) {
-    k = t->size;
-  }
-  dk = (double *)ds_context_alloc_array(t->context, k, sizeof(double));
-  vk = (size_t *)ds_context_alloc_array(t->context, k, sizeof(size_t));
-  nd = (double *)ds_context_alloc_array(t->context, t->nodes, sizeof(double));
-  if (dk == NULL || vk == NULL || nd == NULL) {
-    ds_context_free(t->context, dk);
-    ds_context_free(t->context, vk);
-    ds_context_free(t->context, nd);
-    return DS_ERR_ALLOC;
-  }
-  t->stack[top] = t->root;
-  nd[top++] = 0.0;
-  while (top > 0) {
-    size_t base;
-    top--;
-    v = t->stack[top];
-    if (found == k && nd[top] >= dk[k - 1]) {
+  v = t->root;
+  next[0] = 0;
+  for (;;) {
+    double d2;
+    if (next[depth] == t->count[v]) {
+      if (depth == 0) {
+        break;
+      }
+      v = t->parent[v];
+      --depth;
       continue;
     }
-    if (t->leaf[v]) {
-      for (i = 0; i < t->count[v]; i++) {
-        double s = bx_mindist2(rt_box(t, v, i), point, d);
-        if (found < k || s < dk[found - 1]) {
-          size_t pos = found < k ? found++ : k - 1;
-          while (pos > 0 && dk[pos - 1] > s) {
-            dk[pos] = dk[pos - 1];
-            vk[pos] = vk[pos - 1];
-            pos--;
-          }
-          dk[pos] = s;
-          vk[pos] = *rt_ref(t, v, i);
-        }
+    i = next[depth]++;
+    if (!t->leaf[v]) {
+      /* Visit the closest child first by exchanging it with slot zero. */
+      if (i == 0) {
+        best[depth] = (unsigned short)rt_closest_child(t, v, point);
+        i = best[depth];
+      } else if (i == best[depth]) {
+        i = 0;
       }
+    }
+    d2 = bx_mindist2(rt_box(t, v, i), point, t->dim);
+    if (found == k && d2 >= out_dist[0]) {
       continue;
     }
-    /* children pushed farthest first */
-    base = top;
-    for (i = 0; i < t->count[v]; i++) {
-      double s = bx_mindist2(rt_box(t, v, i), point, d);
-      size_t c = *rt_ref(t, v, i);
-      for (j = top; j > base && nd[j - 1] < s; j--) {
-        nd[j] = nd[j - 1];
-        t->stack[j] = t->stack[j - 1];
-      }
-      nd[j] = s;
-      t->stack[j] = c;
-      top++;
+    if (!t->leaf[v]) {
+      v = *rt_ref(t, v, i);
+      next[++depth] = 0;
+    } else {
+      spatial_offer(out_values, out_dist, &found, k, *rt_ref(t, v, i), d2);
     }
   }
-  for (i = 0; i < found; i++) {
-    out_values[i] = vk[i];
-    out_dist[i] = sqrt(dk[i]);
+  for (i = found; i > 0; --i) {
+    spatial_extract(out_values, out_dist, i);
+    out_dist[i - 1] = sqrt(out_dist[i - 1]);
   }
   *out_found = found;
-  ds_context_free(t->context, dk);
-  ds_context_free(t->context, vk);
-  ds_context_free(t->context, nd);
   return DS_OK;
 }
 

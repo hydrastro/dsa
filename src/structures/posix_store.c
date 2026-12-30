@@ -25,17 +25,13 @@ typedef struct px_store {
 
 /* Save native identity without allocation or strerror's shared buffer. */
 static ds_status_t px_error(ds_context_t *context, const char *id, int code) {
-  if (context == NULL) {
-    context = ds_default_context();
-  }
-  DS_CONTEXT_ERROR(context, DS_ERR_IO, id, "posix_store",
-                   "POSIX storage operation failed");
-  if ((context->flags & DS_CONTEXT_NO_LAST_ERROR) == 0U) {
-    context->last_error.category = DS_ERROR_IO;
-    context->last_error.native_domain = "posix.errno";
-    context->last_error.native_code = code;
-  }
-  return DS_ERR_IO;
+  ds_error_t error;
+  ds_error_set(&error, DS_ERR_IO, id, "posix_store",
+               "POSIX storage operation failed", __FILE__,
+               (unsigned long)__LINE__, DS_FUNCTION);
+  error.native_domain = "posix.errno";
+  error.native_code = code;
+  return ds_context_record_error(context, &error);
 }
 
 /* Prefer the value limit supplied by the platform. Checked doubling

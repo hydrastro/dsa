@@ -25,6 +25,7 @@ The source is deliberately small enough to read alongside its public headers.
 | [meld_queues.c](meld_queues.c) | Keep handles during native meld or transfer jobs between different queue backends. |
 | [result_validation.c](result_validation.c) | Independent validation, typed payloads and selectable diagnostic logs. |
 | [result_ownership.c](result_ownership.c) | Shared subviews and preserving output on allocation failure. |
+| [worker_reports.c](worker_reports.c) | Keep separate reports for two jobs and resume delivery when the display fills. |
 | [module_diagnostics.c](module_diagnostics.c) | Typed module diagnostics, bounded buffers and explicit truncation. |
 | [error_causes.c](error_causes.c) | Owned native errors and preserved causes in a Result. |
 | [result_i18n.c](result_i18n.c) | Owned domain Results, accumulated diagnostics and rendering. |
@@ -80,7 +81,7 @@ for its arguments. The other examples run without command-line arguments.
 | [storage_stack](storage_stack.c) | [string_map](string_map.c) | [succinct_structures](succinct_structures.c) |
 | [succinct_trees](succinct_trees.c) | [text_editing](text_editing.c) | [text_index](text_index.c) |
 | [versioned_limits](versioned_limits.c) | [versioned_routes](versioned_routes.c) | [word_sets](word_sets.c) |
-| [worst_case_heap](worst_case_heap.c) | | |
+| [worker_reports](worker_reports.c) | [worst_case_heap](worst_case_heap.c) | |
 
 - [allocation_errors.c](allocation_errors.c): carry a container allocation failure
   into an owned Result, then handle it at the application boundary.

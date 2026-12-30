@@ -6,8 +6,8 @@
  * previous round's arrays and writes fresh ones, as the synchronous
  * parallel machine does, and is cut into tasks handed to an executor
  * (dsa/core/executor.h): the caller's threads, a pool, OpenMP, or by default
- * one after another. Tasks never write the same memory (the EREW discipline,
- * with sums taken per task and then combined), so every executor gives the
+ * one after another. Shared reads are allowed, and tasks in a round
+ * have disjoint writes. Every successful execution gives the
  * same result and the same number of rounds. The `_on` functions take the
  * executor; the others run sequentially.
  *
@@ -40,6 +40,12 @@
  *
  * Lists are successor arrays (next[i], DS_PRAM_NONE at a tail); forests
  * are parent arrays (a root is its own parent or DS_PRAM_NONE).
+ * Validation rejects other cycles before scheduling a task. Contraction
+ * also requires at most one predecessor and has a linear fallback if
+ * the coin sequence makes insufficient progress. Empty lists and forests
+ * require no allocation or executor call. Inputs may also serve as the
+ * matching output array. Keep out_rounds separate. On failure all output
+ * values stay unchanged. Callbacks are responsible for their own effects.
  */
 
 #include <dsa/core/context.h>
@@ -78,7 +84,7 @@ typedef enum ds_pram_expr_op {
 } ds_pram_expr_op_t;
 
 /* A full binary tree: internal nodes have both children and an op, leaves
- * carry value[i]. */
+ * carry value[i]. Every node must be reachable exactly once. */
 ds_status_t ds_pram_expr_eval(const size_t *left, const size_t *right,
                               const ds_pram_expr_op_t *op, const double *value,
                               size_t n, size_t root, double *out_value,

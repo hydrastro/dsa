@@ -19,10 +19,13 @@ provides neither a snapshot nor automatic invalidation detection.
 | Jelly-fish | Successful assignment, insertion or deletion rebuilds the shape and invalidates all views. Failed rebuilds preserve old views. Value replacement retains addresses but changes bytes. |
 | Mutable tries | Structural edits may replace compressed/adaptive nodes. Keep keys separately when resuming; use the generic trie's documented preorder pruning protocol where applicable. |
 | Persistent versions | Keep the version alive and unchanged while using a borrowed view. Protect shared counts across versions. See [ownership](ownership.md#persistent-versions). |
-| SSTable callback reader | Each iterator owns its block. Advance/seek changes its views; point-get results last until that table's next get or close. Independent iterators do not share a block buffer. |
+| SSTable callback reader | `ds_sstable_iter_get`, seek and advance use private iterator buffers. Positioning invalidates that iterator's views. Serialize `ds_sstable_get` on a callback table through the last use of its result. |
+| R-trees, region trees and point quadtrees | Published, unchanged trees allow nested and concurrent queries. The visitor borrows a box or point during the call. Provide independent outputs and synchronize visitor state. |
+| Timing wheel | Keep a pending timer and its owner at stable addresses. The callback sees its own timer detached and can cancel or restart peers. Cancel a pending timer before transferring it. Clear detaches every pending timer without firing callbacks. |
+| `ds_map_t` | `DS_MAP_CONCURRENT_GET` permits concurrent lookups on a published, unmodified map with safe callbacks. Treat returned values as read-only. Serialize edits and destruction. |
 | LSM iterator | Keep the iterator and tree alive. Do not mutate the tree while walking. Borrowed key/value views are replaced on advance. |
 | History branches | Operation/payload views require their operation and history alive. Merge/replay/projection callbacks must not edit either participating history. |
-| i18n | Catalog callbacks borrow records. Catalog/locale mutation is forbidden during rendering/walk/export. Rendered text is separately owned and replaced only after successful rendering. |
+| i18n | Readers borrow a frozen owner at a stable address. Destroy them first. Catalog callbacks borrow records. Keep locale and entries unchanged during callbacks. Rendered text is separately owned. |
 
 A more permissive rule in a concrete public header takes precedence. These are
 conservative public contracts, not promises that every forbidden mutation would

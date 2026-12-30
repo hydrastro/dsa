@@ -94,6 +94,12 @@ ds_status_t ds_rrb_config_from_schema(ds_rrb_config_t *config,
                                       const ds_schema_t *schema);
 /* an empty version; the config must outlive every version built from it */
 ds_status_t ds_rrb_init(ds_rrb_t *vec, const ds_rrb_config_t *config);
+/* Initialize a fresh handle from count contiguous elements in O(count).
+ * One clone per element when configured. Allocate only the resulting
+ * nodes. A NULL array is accepted for an empty sequence. Failure leaves
+ * the output unchanged. The configuration must outlive the vector. */
+ds_status_t ds_rrb_from_array(ds_rrb_t *out, const ds_rrb_config_t *config,
+                              const void *items, size_t count);
 /* another handle on the same version */
 ds_status_t ds_rrb_copy(const ds_rrb_t *vec, ds_rrb_t *out);
 void ds_rrb_release(ds_rrb_t *vec);

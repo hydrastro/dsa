@@ -104,7 +104,8 @@ static ds_status_t log_rrb_append(const void *state,
   } else {
     log_rrb_release(s);
   }
-  return st;
+  /* The only clone callback retains a non-NULL snapshot. */
+  return st == DS_ERR_CALLBACK ? DS_ERR_OVERFLOW : st;
 }
 static ds_status_t log_rrb_concat(const void *left, const void *right,
                                   const ds_diagnostic_log_config_t *config,
@@ -126,7 +127,8 @@ static ds_status_t log_rrb_concat(const void *left, const void *right,
   } else {
     log_rrb_release(s);
   }
-  return st;
+  /* The only clone callback retains a non-NULL snapshot. */
+  return st == DS_ERR_CALLBACK ? DS_ERR_OVERFLOW : st;
 }
 static ds_status_t log_flat_retain(void *state) {
   log_flat_t *s = (log_flat_t *)state;
@@ -208,13 +210,14 @@ static ds_status_t log_flat_concat(const void *a, const void *b,
   return log_flat_build((const log_flat_t *)a, (const log_flat_t *)b, NULL,
                         config, out);
 }
-static ds_status_t log_rrb_walk(const void *state,
-                                ds_diagnostic_log_visit_fn visit, void *user) {
+static ds_status_t log_rrb_walk_from(const void *state, size_t start,
+                                     ds_diagnostic_log_visit_fn visit,
+                                     void *user) {
   ds_rrb_iter_t it;
   const void *item;
   ds_status_t st;
   ds_diagnostic_snapshot_t *snapshot;
-  ds_rrb_iter_init(&it, &((const log_rrb_t *)state)->vector, 0);
+  ds_rrb_iter_init(&it, &((const log_rrb_t *)state)->vector, start);
   while ((item = ds_rrb_iter_next(&it)) != NULL) {
     memcpy(&snapshot, item, sizeof(snapshot));
     st = visit(snapshot, user);
@@ -223,6 +226,10 @@ static ds_status_t log_rrb_walk(const void *state,
     }
   }
   return DS_OK;
+}
+static ds_status_t log_rrb_walk(const void *state,
+                                ds_diagnostic_log_visit_fn visit, void *user) {
+  return log_rrb_walk_from(state, 0, visit, user);
 }
 static ds_status_t log_flat_walk(const void *state,
                                  ds_diagnostic_log_visit_fn visit,
@@ -284,13 +291,17 @@ ds_status_t ds_diagnostic_log_init(ds_diagnostic_log_t *log,
   return DS_OK;
 }
 void ds_diagnostic_log_destroy(ds_diagnostic_log_t *log) {
+  void *state;
+  void (*release)(void *);
   if (log == NULL) {
     return;
   }
-  if (log->state != NULL) {
-    log->config.ops.release(log->state);
-  }
+  state = log->state;
+  release = log->config.ops.release;
   DS_RESET_OBJECT(ds_diagnostic_log_t, *log);
+  if (state != NULL) {
+    release(state);
+  }
 }
 static void log_replace(ds_diagnostic_log_t *out, ds_diagnostic_log_t *value) {
   ds_diagnostic_log_destroy(out);
@@ -361,15 +372,90 @@ ds_status_t ds_diagnostic_log_append(const ds_diagnostic_log_t *src,
   }
   return st;
 }
-static bool log_compatible(const ds_diagnostic_log_t *a,
-                           const ds_diagnostic_log_t *b) {
-  const ds_diagnostic_log_ops_t *x = &a->config.ops, *y = &b->config.ops;
+static bool log_ops_match(const ds_diagnostic_log_ops_t *x,
+                          const ds_diagnostic_log_ops_t *y) {
   return x->retain == y->retain && x->release == y->release &&
          x->count == y->count && x->at == y->at && x->append == y->append &&
-         x->concat == y->concat && x->walk == y->walk &&
+         x->concat == y->concat && x->walk == y->walk;
+}
+
+static bool log_compatible(const ds_diagnostic_log_t *a,
+                           const ds_diagnostic_log_t *b) {
+  return log_ops_match(&a->config.ops, &b->config.ops) &&
          a->config.context == b->config.context &&
          a->config.bits == b->config.bits && a->config.user == b->config.user;
 }
+
+static ds_status_t log_rrb_extend(const ds_diagnostic_log_t *src,
+                                  const ds_diagnostics_t *batch,
+                                  ds_diagnostic_log_t *tmp) {
+  const log_rrb_t *left = (const log_rrb_t *)src->state;
+  log_rrb_t *s = NULL;
+  ds_status_t st = log_rrb_new(&src->config, &s);
+  if (st != DS_OK) {
+    return st;
+  }
+  st = ds_rrb_from_array(&s->vector, &s->config, batch->snapshots, batch->size);
+  if (st == DS_OK && left != NULL) {
+    ds_rrb_t view = left->vector;
+    view.config = &s->config;
+    st = ds_rrb_concat(&view, &s->vector, &s->vector);
+  }
+  if (st != DS_OK) {
+    log_rrb_release(s);
+    return st == DS_ERR_CALLBACK ? DS_ERR_OVERFLOW : st;
+  }
+  tmp->state = s;
+  return DS_OK;
+}
+
+ds_status_t ds_diagnostic_log_extend(const ds_diagnostic_log_t *src,
+                                     const ds_diagnostics_t *batch,
+                                     ds_diagnostic_log_t *out) {
+  ds_diagnostic_log_t tmp;
+  ds_status_t st;
+  size_t i;
+  if (src == NULL || batch == NULL || out == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (src->config.ops.append == NULL || batch->busy) {
+    return DS_ERR_STATE;
+  }
+  if (batch->status != DS_OK) {
+    return batch->status;
+  }
+  if (batch->size == 0) {
+    return ds_diagnostic_log_copy(src, out);
+  }
+  if (batch->size == 1) {
+    return ds_diagnostic_log_append(src, batch->snapshots[0], out);
+  }
+  if (batch->size > (size_t)-1 - ds_diagnostic_log_count(src)) {
+    return DS_ERR_OVERFLOW;
+  }
+  tmp.config = src->config;
+  tmp.state = NULL;
+  if (log_ops_match(&src->config.ops, &flat_ops)) {
+    log_flat_t tail;
+    tail.count = batch->size;
+    tail.items = batch->snapshots;
+    st = log_flat_build((const log_flat_t *)src->state, &tail, NULL,
+                        &tmp.config, &tmp.state);
+  } else if (log_ops_match(&src->config.ops, &rrb_ops)) {
+    st = log_rrb_extend(src, batch, &tmp);
+  } else {
+    st = ds_diagnostic_log_append(src, batch->snapshots[0], &tmp);
+    for (i = 1; st == DS_OK && i < batch->size; ++i) {
+      st = ds_diagnostic_log_append(&tmp, batch->snapshots[i], &tmp);
+    }
+  }
+  if (st == DS_OK) {
+    log_replace(out, &tmp);
+  }
+  ds_diagnostic_log_destroy(&tmp);
+  return st;
+}
+
 typedef struct log_walk {
   ds_diagnostic_log_visit_fn visit;
   void *user;
@@ -394,6 +480,13 @@ static ds_status_t log_visit(ds_diagnostic_snapshot_t *record, void *user) {
 ds_status_t ds_diagnostic_log_walk(const ds_diagnostic_log_t *log,
                                    ds_diagnostic_log_visit_fn visit,
                                    void *user) {
+  return ds_diagnostic_log_walk_from(log, 0, visit, user);
+}
+
+ds_status_t ds_diagnostic_log_walk_from(const ds_diagnostic_log_t *log,
+                                        size_t start,
+                                        ds_diagnostic_log_visit_fn visit,
+                                        void *user) {
   size_t i, count;
   ds_status_t st;
   log_walk_t w;
@@ -403,29 +496,36 @@ ds_status_t ds_diagnostic_log_walk(const ds_diagnostic_log_t *log,
   if (log->config.ops.append == NULL) {
     return DS_ERR_STATE;
   }
+  count = ds_diagnostic_log_count(log);
+  if (start > count) {
+    return DS_ERR_RANGE;
+  }
   if (log->state == NULL) {
     return DS_OK;
   }
-  count = ds_diagnostic_log_count(log);
   w.visit = visit;
   w.user = user;
-  w.remaining = count;
+  w.remaining = count - start;
   w.status = DS_OK;
-  if (log->config.ops.walk != NULL) {
+  if (log->config.ops.walk == log_rrb_walk) {
+    st = log_rrb_walk_from(log->state, start, log_visit, &w);
+  } else if (start == 0 && log->config.ops.walk != NULL) {
     st = ds_callback_status(log->config.ops.walk(log->state, log_visit, &w));
-    if (w.status != DS_OK) {
-      return w.status;
+  } else {
+    for (i = start; i < count; ++i) {
+      st = log_visit(log->config.ops.at(log->state, i), &w);
+      if (st != DS_OK) {
+        return st;
+      }
     }
-    return st == DS_OK && w.remaining != 0 ? DS_ERR_CALLBACK : st;
+    return DS_OK;
   }
-  for (i = 0; i < count; ++i) {
-    st = log_visit(log->config.ops.at(log->state, i), &w);
-    if (st != DS_OK) {
-      return st;
-    }
+  if (w.status != DS_OK) {
+    return w.status;
   }
-  return DS_OK;
+  return st == DS_OK && w.remaining != 0 ? DS_ERR_CALLBACK : st;
 }
+
 static ds_status_t log_import(ds_diagnostic_snapshot_t *snapshot, void *user) {
   ds_diagnostic_log_t *log = (ds_diagnostic_log_t *)user;
   return ds_diagnostic_log_append(log, snapshot, log);

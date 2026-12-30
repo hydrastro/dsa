@@ -64,20 +64,30 @@ if (DS_FAILED(status)) {
 
 ## Context errors
 
-`ds_context_t` stores the last primary error. This is useful for diagnostics and
-human-readable reporting, but it should not replace the returned status value.
-The status remains the authoritative control-flow result.
+The process default starts with `DS_CONTEXT_NO_LAST_ERROR`. A context
+created with `ds_context_init` starts with recording enabled. Read its
+borrowed error through `ds_context_last_error`. To retain the details across
+other calls, take an error snapshot. `ds_context_record_error` copies a
+borrowed view, including the native domain and code. Its strings still
+belong to the producer.
 
-Give each worker an explicit context if it reads its last error. To share
-the default context without writing that field, compile the library with
-`CPPFLAGS=-DDS_NO_DEFAULT_LAST_ERROR` in a fresh build directory. This sets
-`DS_CONTEXT_NO_LAST_ERROR` on the process default. Explicit contexts still
-start with recording enabled. While the flag is set, recording and clearing
-leave the field alone. Status returns and diagnostic emission still work.
+For independent workers, a context per worker is usually enough. To share
+an allocator while routing reports separately, set up a `ds_reporter_t` for
+each task with `ds_reporter_init`. Register a provider once with
+`ds_context_set_reporter_provider`. The provider looks up the current
+reporter using your scheduler or thread-local storage. It must return
+stable storage without allocating or calling back into DSA.
 
-Configure shared contexts before starting workers. Their allocator and sink
-must support concurrent calls. Synchronize mutations of a shared container
-and reference counts on shared Result payloads and snapshots separately.
+A provider returning NULL leaves the task unbound. Error reads then return
+an empty `DS_OK` view, and writes and emissions do nothing. Removing the
+provider restores the built-in reporter, whose sink is configured by
+`ds_context_set_diagnostic_sink`. The context flag `DS_CONTEXT_NO_LAST_ERROR`
+disables recording and clearing on either route. Sink delivery still works.
+
+Configure a shared context before publishing it. Its allocator and callbacks
+must support concurrent calls. Synchronize container mutation and changes
+to shared reference counts separately. See the [cooperative scheduler
+example](../examples/worker_reports.c) for a single-threaded provider.
 
 Allocation through `ds_context_alloc`, `calloc` and `realloc` records nonzero
 allocation failures using stable `ds.alloc` IDs, without allocating or emitting
@@ -112,15 +122,34 @@ immutable event. Snapshot reference counts are not atomic.
 
 `ds_diagnostics_add`, `append` and `filter` report failures with a status and
 leave their destination sequence unchanged on failure. Check those returns.
-An emission through the void sink cannot return a failure; the collector
-records the first failure in `diagnostics.status`. Clearing the collector resets
-that status. Result construction refuses a collector with a recorded failure
-instead of silently treating a partial sequence as complete.
+A sink returns `DS_OK` after accepting a record. A negative error stops
+delivery. A positive status becomes `DS_ERR_CALLBACK`. A collector used as
+a sink also saves its first collection failure in `diagnostics.status`.
+Clear the collector before reusing it for a fresh batch. A Result refuses
+an incomplete collector with a recorded failure.
 
-`ds_diagnostics_emit` and `ds_result_drain_to` emit without clearing the source.
-Sink callbacks borrow each record for the callback's duration and must not
-mutate or release the source during emission. Initialize owning handles before
-use, release them explicitly, and do not duplicate them with struct assignment.
+### Resuming delivery
+
+`ds_diagnostics_emit` and `ds_result_drain_to` start at the beginning
+and leave the source intact. For a destination that can fill up, keep one
+`size_t next = 0` per destination. Pass its address to
+`ds_diagnostics_emit_from` or `ds_result_drain_from`. After a failure,
+`next` still points at the first unaccepted record. Retry with the same
+source and cursor after addressing the error. A cursor past the end returns
+`DS_ERR_RANGE`. A cursor at the end succeeds without invoking the sink.
+
+A sink should reject a record before producing side effects or make
+repeated delivery safe. The library cannot undo a partial write. A
+truncating collector accepts dropped records and counts them, so its
+cursor advances too.
+
+Sink callbacks borrow records for the duration of a call. Keep the source
+and cursor unchanged during delivery. An active collector rejects nested
+mutation, clear and destruction with `DS_ERR_STATE`. For a forwarding
+sink that could receive its own output, initialize a `ds_diagnostic_guard_t`
+with `ds_diagnostic_guard_init` and route through `&guard.sink`. A cycle
+then returns `DS_ERR_STATE`. Give each task a separate guard. The guard
+does not synchronize threads.
 
 ## Result and localization
 
@@ -219,7 +248,7 @@ zero admits no records. STRICT returns DS_ERR_RANGE on capacity exhaustion;
 TRUNCATE keeps the earliest records, drops the incoming suffix and returns DS_OK
 with an explicit dropped count. Count arithmetic never wraps. Allocation failures
 remain errors under either policy. Direct checked failures preserve the sequence;
-a void sink records its first failure in status. Clear resets status and drops.
+the collector sink also saves its first failure. Clear resets status and drops.
 
 `init_buffer` uses caller-owned record and snapshot-pointer arrays. Snapshots
 still allocate through the selected context; combine it with a caller-backed

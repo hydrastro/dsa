@@ -1038,18 +1038,25 @@ fail:
   return st;
 }
 
-void ds_sstable_close(ds_sstable_t *t) {
+ds_status_t ds_sstable_close(ds_sstable_t *t) {
+  struct ds_sstable_reader *r;
+  ds_amq_t filter;
   if (t == NULL) {
-    return;
+    return DS_OK;
   }
-  ds_amq_destroy(&t->amq);
-  if (t->reader != NULL) {
-    struct ds_sstable_reader *r = t->reader;
+  r = t->reader;
+  if (r != NULL && r->lookup.busy) {
+    return DS_ERR_STATE;
+  }
+  filter = t->amq;
+  DS_RESET_OBJECT(ds_sstable_t, *t);
+  ds_amq_destroy(&filter);
+  if (r != NULL) {
     ds_sstable_iter_destroy(&r->lookup);
     ds_context_free(r->context, r->metadata);
     ds_context_free(r->context, r);
   }
-  DS_RESET_OBJECT(ds_sstable_t, *t);
+  return DS_OK;
 }
 
 ds_status_t ds_sstable_set_key_hash(ds_sstable_t *t,
@@ -1261,9 +1268,6 @@ static ds_status_t sst_find_block(const ds_sstable_t *t,
   return DS_OK;
 }
 
-static ds_status_t sst_iter_seek(ds_sstable_iter_t *it, const void *key,
-                                 size_t key_len);
-
 ds_status_t ds_sstable_get(const ds_sstable_t *t, const void *key,
                            size_t key_len, const unsigned char **out_value,
                            size_t *out_value_len, bool *out_tombstone,
@@ -1271,18 +1275,14 @@ ds_status_t ds_sstable_get(const ds_sstable_t *t, const void *key,
   ds_sstable_iter_t local;
   ds_sstable_iter_t *it;
   ds_status_t st;
-  ds_stage_t arg;
   if (!sst_is_open(t) || (key == NULL && key_len > 0)) {
     return DS_ERR_NULL;
   }
-  if (!DS_OCTETS_FIT(key, key_len)) {
-    return DS_ERR_RANGE;
-  }
-  if (!ds_sstable_may_contain(t, key, key_len)) {
-    return DS_NOT_FOUND;
-  }
   if (t->reader != NULL) {
     it = &t->reader->lookup;
+    if (it->busy) {
+      return DS_ERR_STATE;
+    }
     it->table = t; /* an owning handle may have moved since the last get */
   } else {
     it = &local;
@@ -1291,35 +1291,21 @@ ds_status_t ds_sstable_get(const ds_sstable_t *t, const void *key,
       return st;
     }
   }
-  st = ds_stage_copy(&arg, it->context, true, key, key_len, NULL, 0);
-  if (st != DS_OK) {
-    if (t->reader == NULL) {
-      ds_sstable_iter_destroy(it);
-    }
-    return st;
-  }
-  key = arg.key;
-  st = sst_iter_seek(it, key, key_len);
+  st = ds_sstable_iter_get(it, key, key_len);
   if (st == DS_OK) {
-    if (!it->valid || sst_cmp(&t->cmp, it->key, it->key_len,
-                              (const unsigned char *)key, key_len) != 0) {
-      st = DS_NOT_FOUND;
-    } else {
-      if (out_value != NULL) {
-        *out_value = it->value;
-      }
-      if (out_value_len != NULL) {
-        *out_value_len = it->value_len;
-      }
-      if (out_tombstone != NULL) {
-        *out_tombstone = it->tombstone;
-      }
+    if (out_value != NULL) {
+      *out_value = it->value;
+    }
+    if (out_value_len != NULL) {
+      *out_value_len = it->value_len;
+    }
+    if (out_tombstone != NULL) {
+      *out_tombstone = it->tombstone;
     }
   }
   if (t->reader == NULL) {
     ds_sstable_iter_destroy(it);
   }
-  ds_stage_release(&arg);
   return st;
 }
 
@@ -1338,17 +1324,19 @@ ds_status_t ds_sstable_iter_init(ds_sstable_iter_t *it, const ds_sstable_t *t,
   return DS_OK;
 }
 
-void ds_sstable_iter_destroy(ds_sstable_iter_t *it) {
+ds_status_t ds_sstable_iter_destroy(ds_sstable_iter_t *it) {
   if (it == NULL) {
-    return;
+    return DS_OK;
   }
-  ds_context_free(it->context, it->key);
-  it->key = NULL;
-  it->key_cap = 0;
-  ds_context_free(it->context, it->block_data);
-  it->block_data = NULL;
-  it->block_cap = 0;
+  if (it->busy) {
+    return DS_ERR_STATE;
+  }
+  it->busy = true;
   it->valid = false;
+  ds_context_free(it->context, it->key);
+  ds_context_free(it->context, it->block_data);
+  DS_RESET_OBJECT(ds_sstable_iter_t, *it);
+  return DS_OK;
 }
 
 bool ds_sstable_iter_valid(const ds_sstable_iter_t *it) {
@@ -1472,21 +1460,7 @@ static ds_status_t sst_iter_block(ds_sstable_iter_t *it, size_t b) {
   return DS_OK;
 }
 
-ds_status_t ds_sstable_iter_first(ds_sstable_iter_t *it) {
-  if (it == NULL) {
-    return DS_ERR_NULL;
-  }
-  it->valid = false;
-  if (!sst_is_open(it->table)) {
-    return DS_ERR_STATE;
-  }
-  return sst_iter_block(it, 0);
-}
-
-ds_status_t ds_sstable_iter_next(ds_sstable_iter_t *it) {
-  if (it == NULL) {
-    return DS_ERR_NULL;
-  }
+static ds_status_t sst_iter_next(ds_sstable_iter_t *it) {
   if (!it->valid) {
     return DS_OK;
   }
@@ -1509,14 +1483,7 @@ static ds_status_t sst_iter_seek(ds_sstable_iter_t *it, const void *key,
   size_t i;
   bool bad = false;
   ds_status_t st;
-  if (it == NULL || (key == NULL && key_len > 0)) {
-    return DS_ERR_NULL;
-  }
   t = it->table;
-  it->valid = false;
-  if (!sst_is_open(t)) {
-    return DS_ERR_STATE;
-  }
   st = sst_find_block(t, (const unsigned char *)key, key_len, &b, &off, &size);
   if (st == DS_NOT_FOUND) {
     return DS_OK; /* past the end */
@@ -1555,29 +1522,95 @@ static ds_status_t sst_iter_seek(ds_sstable_iter_t *it, const void *key,
   while (st == DS_OK && it->valid &&
          sst_cmp(&t->cmp, it->key, it->key_len, (const unsigned char *)key,
                  key_len) < 0) {
-    st = ds_sstable_iter_next(it);
+    st = sst_iter_next(it);
   }
   return st;
 }
 
-ds_status_t ds_sstable_iter_seek(ds_sstable_iter_t *it, const void *key,
-                                 size_t key_len) {
+static ds_status_t sst_position(ds_sstable_iter_t *it, const void *key,
+                                size_t key_len, bool exact) {
   ds_stage_t arg;
   ds_status_t st;
-  if (it == NULL || (key == NULL && key_len != 0)) {
+  if (key == NULL && key_len != 0) {
     return DS_ERR_NULL;
   }
   if (!DS_OCTETS_FIT(key, key_len)) {
     return DS_ERR_RANGE;
   }
+  if (exact && !ds_sstable_may_contain(it->table, key, key_len)) {
+    return DS_NOT_FOUND;
+  }
+  /* The argument may refer to this iterator's decoded key or block.
+   * Keep it alive through the final equality check. */
   st = ds_stage_copy(&arg, it->context, true, key, key_len, NULL, 0);
   if (st != DS_OK) {
-    it->valid = false;
     return st;
   }
   st = sst_iter_seek(it, arg.key, key_len);
+  if (exact && st == DS_OK &&
+      (!it->valid || sst_cmp(&it->table->cmp, it->key, it->key_len,
+                             (const unsigned char *)arg.key, key_len) != 0)) {
+    st = DS_NOT_FOUND;
+  }
   ds_stage_release(&arg);
   return st;
+}
+
+typedef enum sst_action {
+  SST_FIRST,
+  SST_NEXT,
+  SST_SEEK,
+  SST_GET
+} sst_action_t;
+
+/* Hold the guard across filter, read, comparison and allocator callbacks.
+ * A rejected nested operation leaves the outer cursor entirely alone. */
+static ds_status_t sst_move(ds_sstable_iter_t *it, sst_action_t action,
+                            const void *key, size_t key_len) {
+  ds_status_t st;
+  if (it == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (it->busy) {
+    return DS_ERR_STATE;
+  }
+  it->busy = true;
+  if (!sst_is_open(it->table)) {
+    st = DS_ERR_STATE;
+  } else if (action == SST_NEXT) {
+    st = sst_iter_next(it);
+  } else {
+    it->valid = false;
+    if (action == SST_FIRST) {
+      st = sst_iter_block(it, 0);
+    } else {
+      st = sst_position(it, key, key_len, action == SST_GET);
+    }
+  }
+  if (st != DS_OK) {
+    it->valid = false;
+  }
+  it->error = st;
+  it->busy = false;
+  return st;
+}
+
+ds_status_t ds_sstable_iter_first(ds_sstable_iter_t *it) {
+  return sst_move(it, SST_FIRST, NULL, 0);
+}
+
+ds_status_t ds_sstable_iter_next(ds_sstable_iter_t *it) {
+  return sst_move(it, SST_NEXT, NULL, 0);
+}
+
+ds_status_t ds_sstable_iter_seek(ds_sstable_iter_t *it, const void *key,
+                                 size_t key_len) {
+  return sst_move(it, SST_SEEK, key, key_len);
+}
+
+ds_status_t ds_sstable_iter_get(ds_sstable_iter_t *it, const void *key,
+                                size_t key_len) {
+  return sst_move(it, SST_GET, key, key_len);
 }
 
 /* ---- verification

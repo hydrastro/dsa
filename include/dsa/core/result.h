@@ -32,7 +32,9 @@ typedef struct ds_result_value {
 
 /* Initialize handles before first use; do not copy owning handles with '='.
  * Values may be NULL. Ownership is independent of the result's branch.
- * Contexts/schema callback state must outlive every handle sharing them. */
+ * Contexts/schema callback state must outlive every handle sharing them.
+ * Handles are cleared before their destroy callbacks run. A destructor
+ * may inspect or destroy the cleared handle, but must not rebind it. */
 void ds_result_value_init(ds_result_value_t *value);
 void ds_result_value_release(ds_result_value_t *value);
 /* Rebinding to the same view or its non-NULL base preserves the owner. */
@@ -130,7 +132,9 @@ ds_status_t ds_result_with_diagnostics(const ds_result_t *source,
 /* Callback outputs arrive initialized and empty. Return DS_OK after filling
  * them. An operational failure is a negative status. A borrowed non-NULL
  * output matching an input view or its original base retains that owner.
- * Use ds_result_value_view for any other interior address. */
+ * Use ds_result_value_view for any other interior address. Callbacks
+ * may compose independent Results. Keep the public inputs and destination
+ * unchanged until return, including during cleanup of staged values. */
 typedef ds_status_t (*ds_result_map_fn)(const ds_result_value_t *value,
                                         void *user, ds_result_value_t *out);
 typedef ds_status_t (*ds_result_bind_fn)(const ds_result_value_t *value,
@@ -157,8 +161,15 @@ ds_status_t ds_result_zip(const ds_result_t *left, const ds_result_t *right,
                           ds_result_combine_fn combine_ok,
                           ds_result_combine_fn combine_error, void *user,
                           ds_result_t *out);
-/* Drain emits without clearing/mutating the result. A
- * sink must snapshot a record if it keeps it beyond the callback. */
+/* Drain borrows an unchanged Result and stops on the first sink error.
+ * No references are written. A sink must snapshot records it keeps and
+ * may not mutate or release the source. If the callback can replace the
+ * original handle, drain a separate copy. drain_from updates *next after
+ * each DS_OK. Retry on the same sequence with that index and a sink
+ * that commits only on success. A backend can fail after all deliveries.
+ * Keep next separate from the Result and the sink's callback state. */
+ds_status_t ds_result_drain_from(const ds_result_t *result,
+                                 ds_diagnostic_sink_t *sink, size_t *next);
 ds_status_t ds_result_drain_to(const ds_result_t *result,
                                ds_diagnostic_sink_t *sink);
 

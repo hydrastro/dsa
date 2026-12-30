@@ -33,7 +33,9 @@
  * (ds_rh_map_init_buffer, never allocates; DS_ERR_OVERFLOW beyond 7/8).
  *
  * Complexity: expected O(1) get, put, remove; O(capacity) iteration.
- * Concurrency: a map may be used by one thread at a time.
+ * Concurrency: get calls on a published, unmodified table can overlap
+ * with concurrency-safe callbacks. Treat returned values as read-only.
+ * Serialize all other access.
  */
 
 #include <dsa/core/common.h>

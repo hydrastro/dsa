@@ -64,7 +64,8 @@ static bool mi_rh_next(const void *map, size_t *cursor, const void **key,
 }
 
 static const ds_map_ops_t mi_rh_ops = {
-    "robin hood",  DS_MAP_EXPECTED_O1, sizeof(ds_rh_map_t), mi_rh_init,
+    "robin hood",  DS_MAP_EXPECTED_O1 | DS_MAP_CONCURRENT_GET,
+    sizeof(ds_rh_map_t), mi_rh_init,
     mi_rh_destroy, mi_rh_put,          mi_rh_get,           mi_rh_remove,
     mi_rh_size,    mi_rh_next};
 
@@ -114,7 +115,8 @@ static bool mi_sw_next(const void *map, size_t *cursor, const void **key,
 }
 
 static const ds_map_ops_t mi_sw_ops = {
-    "swiss table", DS_MAP_EXPECTED_O1, sizeof(ds_swiss_map_t),
+    "swiss table", DS_MAP_EXPECTED_O1 | DS_MAP_CONCURRENT_GET,
+    sizeof(ds_swiss_map_t),
     mi_sw_init,    mi_sw_destroy,      mi_sw_put,
     mi_sw_get,     mi_sw_remove,       mi_sw_size,
     mi_sw_next};
@@ -166,6 +168,7 @@ static bool mi_ck_next(const void *map, size_t *cursor, const void **key,
 
 static const ds_map_ops_t mi_ck_ops = {"cuckoo",
                                        DS_MAP_EXPECTED_O1 |
+                                           DS_MAP_CONCURRENT_GET |
                                            DS_MAP_WORST_O1_GET,
                                        sizeof(ds_cuckoo_map_t),
                                        mi_ck_init,
@@ -281,7 +284,8 @@ static bool mi_lh_next(const void *map, size_t *cursor, const void **key,
 }
 
 static const ds_map_ops_t mi_lh_ops = {
-    "linear hashing", DS_MAP_EXPECTED_O1, sizeof(ds_linear_hash_map_t),
+    "linear hashing", DS_MAP_EXPECTED_O1 | DS_MAP_CONCURRENT_GET,
+    sizeof(ds_linear_hash_map_t),
     mi_lh_init,       mi_lh_destroy,      mi_lh_put,
     mi_lh_get,        mi_lh_remove,       mi_lh_size,
     mi_lh_next};
@@ -349,7 +353,8 @@ static bool mi_eh_next(const void *map, size_t *cursor, const void **key,
 }
 
 static const ds_map_ops_t mi_eh_ops = {"extendible hashing",
-                                       DS_MAP_EXPECTED_O1,
+                                       DS_MAP_EXPECTED_O1 |
+                                           DS_MAP_CONCURRENT_GET,
                                        sizeof(ds_extendible_hash_t),
                                        mi_eh_init,
                                        mi_eh_destroy,
@@ -407,7 +412,8 @@ static bool mi_co_next(const void *map, size_t *cursor, const void **key,
 }
 
 static const ds_map_ops_t mi_co_ops = {
-    "coalesced hashing", DS_MAP_EXPECTED_O1, sizeof(ds_coalesced_map_t),
+    "coalesced hashing", DS_MAP_EXPECTED_O1 | DS_MAP_CONCURRENT_GET,
+    sizeof(ds_coalesced_map_t),
     mi_co_init,          mi_co_destroy,      mi_co_put,
     mi_co_get,           mi_co_remove,       mi_co_size,
     mi_co_next};
@@ -461,7 +467,8 @@ static bool mi_oa_next(const void *map, size_t *cursor, const void **key,
 }
 
 static const ds_map_ops_t mi_oa_ops = {
-    "open addressing", DS_MAP_EXPECTED_O1, sizeof(ds_open_map_t),
+    "open addressing", DS_MAP_EXPECTED_O1 | DS_MAP_CONCURRENT_GET,
+    sizeof(ds_open_map_t),
     mi_oa_init,        mi_oa_destroy,      mi_oa_put,
     mi_oa_get,         mi_oa_remove,       mi_oa_size,
     mi_oa_next};

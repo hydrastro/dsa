@@ -1,3 +1,4 @@
+#include "core/callback.h"
 #include "core/reset.h"
 #include "format.h"
 #include <dsa/core/checked.h>
@@ -5,8 +6,8 @@
 #include <dsa/core/diagnostic.h>
 #include <string.h>
 
-static void diagnostics_collector_emit(ds_diagnostic_sink_t *sink,
-                                       const ds_diagnostic_t *diagnostic);
+static ds_status_t diagnostics_collector_emit(
+    ds_diagnostic_sink_t *sink, const ds_diagnostic_t *diagnostic);
 
 const char *ds_diagnostic_level_name(ds_diagnostic_level_t level) {
   switch (level) {
@@ -31,25 +32,56 @@ const char *ds_diagnostic_level_name(ds_diagnostic_level_t level) {
   }
 }
 
-void ds_diagnostic_sink_emit(ds_diagnostic_sink_t *sink,
-                             const ds_diagnostic_t *diagnostic) {
-  if (sink == NULL || sink->emit == NULL || diagnostic == NULL) {
-    return;
+ds_status_t ds_diagnostic_sink_emit(ds_diagnostic_sink_t *sink,
+                                    const ds_diagnostic_t *diagnostic) {
+  if (sink == NULL || sink->emit == NULL || diagnostic == NULL ||
+      (diagnostic->arg_count != 0 && diagnostic->args == NULL)) {
+    return DS_ERR_NULL;
   }
-  sink->emit(sink, diagnostic);
+  if (diagnostic->level < DS_DIAG_DEBUG ||
+      diagnostic->level > DS_DIAG_EMERGENCY) {
+    return DS_ERR_INVALID;
+  }
+  return ds_callback_status(sink->emit(sink, diagnostic));
 }
 
-void ds_diagnostic_emit_desc(ds_diagnostic_sink_t *sink,
-                             const ds_diagnostic_desc_t *desc,
-                             const ds_diagnostic_arg_t *args, size_t arg_count,
-                             const char *file, unsigned long line,
-                             const char *function) {
-  ds_diagnostic_t diagnostic;
-
-  if (desc == NULL) {
-    return;
+static ds_status_t diag_guard_emit(ds_diagnostic_sink_t *sink,
+                                   const ds_diagnostic_t *diagnostic) {
+  ds_diagnostic_guard_t *guard = (ds_diagnostic_guard_t *)sink->user;
+  ds_status_t st;
+  if (guard->active) {
+    return DS_ERR_STATE;
   }
+  guard->active = true;
+  st = ds_diagnostic_sink_emit(guard->downstream, diagnostic);
+  guard->active = false;
+  return st;
+}
 
+ds_status_t ds_diagnostic_guard_init(ds_diagnostic_guard_t *guard,
+                                     ds_diagnostic_sink_t *downstream) {
+  if (guard == NULL || downstream == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (downstream == &guard->sink || downstream->emit == NULL) {
+    return DS_ERR_INVALID;
+  }
+  guard->sink.emit = diag_guard_emit;
+  guard->sink.user = guard;
+  guard->downstream = downstream;
+  guard->active = false;
+  return DS_OK;
+}
+
+ds_status_t ds_diagnostic_emit_desc(ds_diagnostic_sink_t *sink,
+                                    const ds_diagnostic_desc_t *desc,
+                                    const ds_diagnostic_arg_t *args,
+                                    size_t arg_count, const char *file,
+                                    unsigned long line, const char *function) {
+  ds_diagnostic_t diagnostic;
+  if (desc == NULL) {
+    return DS_ERR_NULL;
+  }
   diagnostic.id = desc->id;
   diagnostic.level = desc->level;
   diagnostic.module = desc->module;
@@ -60,7 +92,7 @@ void ds_diagnostic_emit_desc(ds_diagnostic_sink_t *sink,
   diagnostic.args = args;
   diagnostic.arg_count = arg_count;
 
-  ds_diagnostic_sink_emit(sink, &diagnostic);
+  return ds_diagnostic_sink_emit(sink, &diagnostic);
 }
 
 int ds_diagnostic_format(const ds_diagnostic_t *diagnostic, char *buffer,
@@ -235,11 +267,8 @@ void ds_diagnostics_init(ds_diagnostics_t *d) {
   ds_diagnostics_init_context(d, NULL);
 }
 
-void ds_diagnostics_clear(ds_diagnostics_t *d) {
+static void diag_clear(ds_diagnostics_t *d) {
   size_t i;
-  if (d == NULL) {
-    return;
-  }
   for (i = 0; i < d->size; i++) {
     ds_diagnostic_snapshot_release(d->snapshots[i]);
   }
@@ -248,11 +277,8 @@ void ds_diagnostics_clear(ds_diagnostics_t *d) {
   d->status = DS_OK;
 }
 
-void ds_diagnostics_destroy(ds_diagnostics_t *d) {
-  if (d == NULL) {
-    return;
-  }
-  ds_diagnostics_clear(d);
+static void diag_destroy(ds_diagnostics_t *d) {
+  diag_clear(d);
   if (!d->fixed_storage) {
     diag_free(d, d->items);
     diag_free(d, d->snapshots);
@@ -260,6 +286,32 @@ void ds_diagnostics_destroy(ds_diagnostics_t *d) {
   d->items = NULL;
   d->snapshots = NULL;
   d->capacity = 0;
+}
+
+ds_status_t ds_diagnostics_clear(ds_diagnostics_t *d) {
+  if (d == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (d->busy) {
+    return DS_ERR_STATE;
+  }
+  d->busy = true;
+  diag_clear(d);
+  d->busy = false;
+  return DS_OK;
+}
+
+ds_status_t ds_diagnostics_destroy(ds_diagnostics_t *d) {
+  if (d == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (d->busy) {
+    return DS_ERR_STATE;
+  }
+  d->busy = true;
+  diag_destroy(d);
+  d->busy = false;
+  return DS_OK;
 }
 
 static ds_status_t diag_reserve(ds_diagnostics_t *d, size_t need) {
@@ -318,7 +370,10 @@ ds_status_t ds_diagnostics_add(ds_diagnostics_t *d,
   if (d == NULL || item == NULL) {
     return DS_ERR_NULL;
   }
-  if ((item->arg_count != 0 && item->args == NULL)) {
+  if (d->busy) {
+    return DS_ERR_STATE;
+  }
+  if (item->arg_count != 0 && item->args == NULL) {
     return DS_ERR_NULL;
   }
   if (item->level < DS_DIAG_DEBUG || item->level > DS_DIAG_EMERGENCY) {
@@ -334,27 +389,25 @@ ds_status_t ds_diagnostics_add(ds_diagnostics_t *d,
     d->dropped++;
     return DS_OK;
   }
+  d->busy = true;
   st = ds_diagnostic_snapshot_create(&s, item, d->context);
-  if (st != DS_OK) {
-    return st;
+  if (st == DS_OK) {
+    st = diag_reserve(d, d->size + 1);
   }
-  st = diag_reserve(d, d->size + 1);
   if (st == DS_OK) {
     d->items[d->size] = *ds_diagnostic_snapshot_get(s);
     d->snapshots[d->size++] = s;
   } else {
     ds_diagnostic_snapshot_release(s);
   }
+  d->busy = false;
   return st;
 }
 
-ds_status_t ds_diagnostics_append(ds_diagnostics_t *d,
-                                  const ds_diagnostics_t *more) {
+static ds_status_t diag_append(ds_diagnostics_t *d,
+                               const ds_diagnostics_t *more) {
   size_t n, i, retained = 0, dropped;
   ds_status_t st = DS_OK;
-  if (d == NULL || more == NULL) {
-    return DS_ERR_NULL;
-  }
   if (more->status != DS_OK) {
     return more->status;
   }
@@ -396,16 +449,28 @@ ds_status_t ds_diagnostics_append(ds_diagnostics_t *d,
   return DS_OK;
 }
 
-ds_status_t ds_diagnostics_filter(const ds_diagnostics_t *source,
-                                  bool (*keep)(const ds_diagnostic_t *,
-                                               void *),
-                                  void *user, ds_diagnostics_t *out) {
+ds_status_t ds_diagnostics_append(ds_diagnostics_t *d, ds_diagnostics_t *more) {
+  ds_status_t st;
+  if (d == NULL || more == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (d->busy || more->busy) {
+    return DS_ERR_STATE;
+  }
+  d->busy = true;
+  more->busy = true;
+  st = diag_append(d, more);
+  d->busy = false;
+  more->busy = false;
+  return st;
+}
+
+static ds_status_t diag_filter(const ds_diagnostics_t *source,
+                               bool (*keep)(const ds_diagnostic_t *, void *),
+                               void *user, ds_diagnostics_t *out) {
   ds_diagnostics_t temp;
   ds_status_t st = DS_OK;
   size_t i;
-  if (source == NULL || keep == NULL || out == NULL) {
-    return DS_ERR_NULL;
-  }
   if (source->status != DS_OK) {
     return source->status;
   }
@@ -444,7 +509,7 @@ ds_status_t ds_diagnostics_filter(const ds_diagnostics_t *source,
   }
   if (st == DS_OK) {
     if (out->fixed_storage) {
-      ds_diagnostics_clear(out);
+      diag_clear(out);
       for (i = 0; i < temp.size; i++) {
         out->items[i] = temp.items[i];
         out->snapshots[i] = temp.snapshots[i];
@@ -455,7 +520,7 @@ ds_status_t ds_diagnostics_filter(const ds_diagnostics_t *source,
       ds_diagnostics_destroy(&temp);
       return DS_OK;
     }
-    ds_diagnostics_destroy(out);
+    diag_destroy(out);
     *out = temp;
     out->sink.user = out;
   } else {
@@ -464,37 +529,76 @@ ds_status_t ds_diagnostics_filter(const ds_diagnostics_t *source,
   return st;
 }
 
+ds_status_t ds_diagnostics_filter(ds_diagnostics_t *source,
+                                  bool (*keep)(const ds_diagnostic_t *, void *),
+                                  void *user, ds_diagnostics_t *out) {
+  ds_status_t st;
+  if (source == NULL || keep == NULL || out == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (source->busy || out->busy) {
+    return DS_ERR_STATE;
+  }
+  source->busy = true;
+  out->busy = true;
+  st = diag_filter(source, keep, user, out);
+  source->busy = false;
+  out->busy = false;
+  return st;
+}
+
 ds_diagnostic_sink_t *ds_diagnostics_sink(ds_diagnostics_t *d) {
   return d == NULL ? NULL : &d->sink;
 }
 
-void ds_diagnostics_emit(const ds_diagnostics_t *d,
-                         ds_diagnostic_sink_t *sink) {
-  size_t i, n;
-  if (d == NULL || sink == NULL || sink == &d->sink) {
-    return;
+ds_status_t ds_diagnostics_emit_from(ds_diagnostics_t *d,
+                                     ds_diagnostic_sink_t *sink, size_t *next) {
+  ds_status_t st = DS_OK;
+  if (d == NULL || sink == NULL || sink->emit == NULL || next == NULL) {
+    return DS_ERR_NULL;
   }
-  n = d->size;
-  for (i = 0; i < n; i++) {
-    ds_diagnostic_sink_emit(sink, &d->items[i]);
+  if (d->busy) {
+    return DS_ERR_STATE;
   }
+  if (sink->emit == diagnostics_collector_emit && sink->user == d) {
+    return DS_ERR_INVALID;
+  }
+  if (*next > d->size) {
+    return DS_ERR_RANGE;
+  }
+  d->busy = true;
+  while (*next < d->size) {
+    st = ds_diagnostic_sink_emit(sink, &d->items[*next]);
+    if (st != DS_OK) {
+      break;
+    }
+    ++*next;
+  }
+  d->busy = false;
+  return st;
 }
 
-static void diagnostics_collector_emit(ds_diagnostic_sink_t *sink,
-                                       const ds_diagnostic_t *diagnostic) {
-  ds_diagnostics_t *d;
+ds_status_t ds_diagnostics_emit(ds_diagnostics_t *d,
+                                ds_diagnostic_sink_t *sink) {
+  size_t next = 0;
+  return ds_diagnostics_emit_from(d, sink, &next);
+}
+
+static ds_status_t diagnostics_collector_emit(
+    ds_diagnostic_sink_t *sink, const ds_diagnostic_t *diagnostic) {
+  ds_diagnostics_t *d = (ds_diagnostics_t *)sink->user;
   ds_status_t st;
-  if (sink == NULL || diagnostic == NULL) {
-    return;
-  }
-  d = (ds_diagnostics_t *)sink->user;
   if (d == NULL) {
-    return;
+    return DS_ERR_NULL;
+  }
+  if (d->busy) {
+    return DS_ERR_STATE;
   }
   st = ds_diagnostics_add(d, diagnostic);
   if (d->status == DS_OK && st != DS_OK) {
     d->status = st;
   }
+  return st;
 }
 
 bool ds_diagnostic_matches(const ds_diagnostic_t *r, const char *id) {
@@ -608,6 +712,10 @@ ds_status_t ds_diagnostics_init_buffer(ds_diagnostics_t *d,
   ds_status_t st;
   if (capacity != 0 && (items == NULL || snapshots == NULL)) {
     return DS_ERR_NULL;
+  }
+  if (capacity > (size_t)-1 / sizeof(*items) ||
+      capacity > (size_t)-1 / sizeof(*snapshots)) {
+    return DS_ERR_OVERFLOW;
   }
   st = ds_diagnostics_init_bounded(d, capacity, policy, context);
   if (st != DS_OK) {

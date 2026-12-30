@@ -32,9 +32,17 @@ static void ctx_default_free(void *ptr, void *user) {
 
 /* A new context never inherits mutations of the process default. */
 #define CTX_INIT(options)                                                     \
-  { CTX_CALLBACKS, NULL, NULL,                                                \
-    {DS_OK, NULL, NULL, NULL, NULL, 0UL, NULL, DS_ERROR_UNCLASSIFIED, NULL, 0}, \
-    (options), CTX_RESOURCE }
+  { CTX_CALLBACKS, NULL,                                                     \
+    {NULL, {DS_OK, NULL, NULL, NULL, NULL, 0UL, NULL,                        \
+            DS_ERROR_UNCLASSIFIED, NULL, 0}},                                \
+    NULL, NULL, (options), CTX_RESOURCE }
+
+void ds_reporter_init(ds_reporter_t *reporter, ds_diagnostic_sink_t *sink) {
+  if (reporter != NULL) {
+    ds_error_clear(&reporter->last_error);
+    reporter->sink = sink;
+  }
+}
 
 void ds_context_init(ds_context_t *context) {
   static const ds_context_t initial = CTX_INIT(0U);
@@ -44,12 +52,17 @@ void ds_context_init(ds_context_t *context) {
 }
 
 ds_context_t *ds_default_context(void) {
-#ifdef DS_NO_DEFAULT_LAST_ERROR
   static ds_context_t context = CTX_INIT(DS_CONTEXT_NO_LAST_ERROR);
-#else
-  static ds_context_t context = CTX_INIT(0U);
-#endif
   return &context;
+}
+
+void ds_context_set_reporter_provider(ds_context_t *context,
+                                      ds_reporter_fn provider, void *user) {
+  if (context == NULL) {
+    context = ds_default_context();
+  }
+  context->reporter_provider = provider;
+  context->reporter_user = user;
 }
 
 void ds_context_set_diagnostic_sink(ds_context_t *context,
@@ -57,7 +70,7 @@ void ds_context_set_diagnostic_sink(ds_context_t *context,
   if (context == NULL) {
     context = ds_default_context();
   }
-  context->diagnostic_sink = sink;
+  context->reporter.sink = sink;
 }
 
 void *ds_context_alloc(ds_context_t *context, size_t size) {
@@ -216,59 +229,90 @@ void ds_context_free(ds_context_t *context, void *ptr) {
   context->free(ptr, context->user);
 }
 
-void ds_context_clear_error(ds_context_t *context) {
+static ds_reporter_t *ctx_reports(ds_context_t *context) {
   if (context == NULL) {
     context = ds_default_context();
   }
-  if ((context->flags & DS_CONTEXT_NO_LAST_ERROR) == 0U) {
-    ds_error_clear(&context->last_error);
+  if (context->reporter_provider != NULL) {
+    return context->reporter_provider(context->reporter_user);
   }
+  return &context->reporter;
+}
+
+static ds_error_t *ctx_error_slot(ds_context_t *context) {
+  ds_reporter_t *reports;
+  if (context == NULL) {
+    context = ds_default_context();
+  }
+  if ((context->flags & DS_CONTEXT_NO_LAST_ERROR) != 0U) {
+    return NULL;
+  }
+  reports = ctx_reports(context);
+  return reports != NULL ? &reports->last_error : NULL;
+}
+
+void ds_context_clear_error(ds_context_t *context) {
+  ds_error_clear(ctx_error_slot(context));
 }
 
 const ds_error_t *ds_context_last_error(const ds_context_t *context) {
+  static const ds_error_t empty = {0};
+  const ds_reporter_t *reports;
   if (context == NULL) {
     context = ds_default_context();
   }
-  return &context->last_error;
+  reports = context->reporter_provider != NULL
+                ? context->reporter_provider(context->reporter_user)
+                : &context->reporter;
+  return reports != NULL ? &reports->last_error : &empty;
+}
+
+ds_status_t ds_context_record_error(ds_context_t *context,
+                                    const ds_error_t *error) {
+  ds_error_t *slot;
+  if (error == NULL) {
+    return DS_ERR_NULL;
+  }
+  slot = ctx_error_slot(context);
+  if (slot != NULL) {
+    *slot = *error;
+  }
+  return error->status;
 }
 
 ds_status_t ds_context_set_error(ds_context_t *context, ds_status_t status,
                                  const char *id, const char *module,
                                  const char *message, const char *file,
                                  unsigned long line, const char *function) {
-  if (context == NULL) {
-    context = ds_default_context();
-  }
-  if ((context->flags & DS_CONTEXT_NO_LAST_ERROR) != 0U) {
-    return status;
-  }
-  return ds_error_set(&context->last_error, status, id, module, message, file,
-                      line, function);
+  return ds_error_set(ctx_error_slot(context), status, id, module, message,
+                      file, line, function);
 }
 
 ds_status_t ds_context_set_error_desc(ds_context_t *context,
                                       const ds_error_desc_t *desc,
                                       const char *file, unsigned long line,
                                       const char *function) {
-  if (context == NULL) {
-    context = ds_default_context();
-  }
-  if ((context->flags & DS_CONTEXT_NO_LAST_ERROR) != 0U) {
-    return desc != NULL ? desc->status : DS_ERR_INTERNAL;
-  }
-  return ds_error_set_desc(&context->last_error, desc, file, line, function);
+  return ds_error_set_desc(ctx_error_slot(context), desc, file, line, function);
 }
 
-void ds_context_emit_diagnostic(ds_context_t *context,
-                                const ds_diagnostic_desc_t *desc,
-                                const ds_diagnostic_arg_t *args,
-                                size_t arg_count, const char *file,
-                                unsigned long line, const char *function) {
-  if (context == NULL) {
-    context = ds_default_context();
+ds_status_t ds_context_emit_diagnostic(ds_context_t *context,
+                                       const ds_diagnostic_desc_t *desc,
+                                       const ds_diagnostic_arg_t *args,
+                                       size_t arg_count, const char *file,
+                                       unsigned long line, const char *function) {
+  ds_reporter_t *reports;
+  if (desc == NULL || (args == NULL && arg_count != 0)) {
+    return DS_ERR_NULL;
   }
-  ds_diagnostic_emit_desc(context->diagnostic_sink, desc, args, arg_count,
-                          file, line, function);
+  if (desc->level < DS_DIAG_DEBUG || desc->level > DS_DIAG_EMERGENCY) {
+    return DS_ERR_INVALID;
+  }
+  reports = ctx_reports(context);
+  if (reports == NULL || reports->sink == NULL) {
+    return DS_OK;
+  }
+  return ds_diagnostic_emit_desc(reports->sink, desc, args, arg_count,
+                                 file, line, function);
 }
 
 unsigned int ds_context_resource(const ds_context_t *context) {

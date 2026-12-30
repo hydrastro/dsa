@@ -161,25 +161,23 @@ function returns `DS_OK` and `ds_result_is_err(&result)` is true. If allocating
 the Result failed, the return status reports that failure and the destination
 keeps its previous value.
 
-These tools share the library's allocation contexts. A basic status or borrowed
-error view needs no allocation; copying an error into a snapshot or collecting
-diagnostics can fail. Check those returns too. When using a collector through
-a void diagnostic sink, inspect its `status` and dropped count for completeness.
-Initialize owning handles before use and release them explicitly rather than
-copying them with ordinary struct assignment.
+Start with the returned status. If you also want a message, pass a context
+initialized with `ds_context_init`. Read `ds_context_last_error(&ctx)`
+right after the failure. It can still describe an earlier call, and a nested
+call can replace it. The process default leaves error recording off.
 
-Use the returned status for control flow. A context's `last_error` can add
-detail, but successful calls can leave an older error in place. Give each
-worker a context of its own if it needs this information. The
-[diagnostic guide](docs/diagnostics.md#context-errors) explains how to turn
-off those writes for the default context.
+A diagnostic sink returns `DS_OK` when it accepts a record. If a display
+fills up halfway through a Result, `ds_result_drain_from` tells you where
+to resume. The [worker example](examples/worker_reports.c) shows two imports
+sharing one context, each with its own reports and progress.
 
-Messages can be localized at the point where they are displayed. Code can
-continue to identify errors by stable IDs rather than by their translated text.
-See the [error and diagnostic guide](docs/diagnostics.md),
-[Results and localization](docs/result-i18n.md), and the runnable
-[module diagnostics](examples/module_diagnostics.c) and
-[error causes](examples/error_causes.c) examples.
+Use stable IDs to identify errors. Choose the language when you display
+them. You can [share a frozen catalog](docs/result-i18n.md#sharing-a-catalog)
+with readers that use different locales.
+
+See the [diagnostic guide](docs/diagnostics.md), [Results and localization](docs/result-i18n.md),
+and the runnable [module diagnostics](examples/module_diagnostics.c)
+and [error causes](examples/error_causes.c) examples.
 
 ## Memory and composition
 

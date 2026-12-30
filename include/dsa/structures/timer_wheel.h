@@ -12,9 +12,9 @@
  *
  * Time is an unsigned long tick count chosen by the caller (milliseconds,
  * jiffies, loop iterations); now is the last tick processed, at first the
- * time given to init. ds_timer_wheel_advance(wheel, n) processes the n ticks
- * after now, and ds_timer_wheel_advance_to(wheel, t) the ticks up to t;
- * processing tick t makes it now and fires every timer whose expiry is t. A
+ * time given to init. advance(wheel, n, &count) processes the n
+ * ticks after now. advance_to(wheel, t, &count) processes ticks up to t.
+ * Processing tick t makes it now and fires every timer whose expiry is t. A
  * timer started with an expiry that is already reached (expires <= now)
  * fires on the next tick processed. Tick counts may wrap around: expiries
  * are compared modulo ULONG_MAX + 1, so a timer must not be scheduled more
@@ -24,12 +24,18 @@
  * resolves single ticks; timers further away sit in coarser levels and are
  * moved down ("cascaded") as time approaches. Timers beyond the last level's
  * range (2^24 ticks with the defaults) are parked in the last level and
- * re-cascaded until they come within range, so any delay works.
+ * re-cascaded until they come within range, within the half-range limit.
  *
  * Callbacks run with the timer already stopped and now set to the tick being
  * processed. A callback may start, restart or cancel any timer, including
  * its own: a periodic timer re-adds itself with
  * ds_timer_wheel_start_after(wheel, timer, period).
+ *
+ * A pending timer belongs to exactly one wheel. Cancel before moving it
+ * to another wheel. A foreign start returns DS_ERR_STATE and a foreign
+ * cancel returns false. Neither changes the timer. Keep pending timers
+ * and their wheel alive at stable addresses. Initialize each only when
+ * detached and idle. Recursive advance and clear return DS_ERR_STATE.
  *
  * Complexity: start, cancel O(1); advance O(ticks + timers fired + timers
  * cascaded); each timer cascades at most DS_TIMER_WHEEL_LEVELS - 1 times per
@@ -54,11 +60,13 @@ extern "C" {
 #define DS_TIMER_WHEEL_LEVELS 4
 
 struct ds_timer;
+struct ds_timer_wheel;
 typedef void (*ds_timer_callback_func_t)(struct ds_timer *timer, void *user);
 
 typedef struct ds_timer {
   struct ds_timer *next;
   struct ds_timer **pprev; /* NULL while the timer is not pending */
+  struct ds_timer_wheel *owner;
   unsigned long expires;
   ds_timer_callback_func_t callback;
   void *user;
@@ -68,21 +76,31 @@ typedef struct ds_timer_wheel {
   ds_timer_t *slots[DS_TIMER_WHEEL_LEVELS][DS_TIMER_WHEEL_SLOTS];
   unsigned long now;
   size_t pending;
+  bool advancing;
 } ds_timer_wheel_t;
 
 void ds_timer_wheel_init(ds_timer_wheel_t *wheel, unsigned long now);
+/* Detach all timers without firing or changing the clock. */
+ds_status_t ds_timer_wheel_clear(ds_timer_wheel_t *wheel);
 void ds_timer_init(ds_timer_t *timer, ds_timer_callback_func_t callback,
                    void *user);
 
 ds_status_t ds_timer_wheel_start(ds_timer_wheel_t *wheel, ds_timer_t *timer,
                                  unsigned long expires);
+/* A delay above ULONG_MAX / 2 returns DS_ERR_RANGE without rescheduling. */
 ds_status_t ds_timer_wheel_start_after(ds_timer_wheel_t *wheel,
                                        ds_timer_t *timer, unsigned long delay);
 bool ds_timer_wheel_cancel(ds_timer_wheel_t *wheel, ds_timer_t *timer);
 bool ds_timer_is_pending(const ds_timer_t *timer);
 
-size_t ds_timer_wheel_advance(ds_timer_wheel_t *wheel, unsigned long ticks);
-size_t ds_timer_wheel_advance_to(ds_timer_wheel_t *wheel, unsigned long time);
+/* out_fired is optional. If the count overflows, the advance still
+ * completes and returns DS_ERR_OVERFLOW with the count set to (size_t)-1.
+ * Other errors leave the clock and output unchanged. An absolute target
+ * outside the forward half range returns DS_ERR_RANGE. */
+ds_status_t ds_timer_wheel_advance(ds_timer_wheel_t *wheel, unsigned long ticks,
+                                   size_t *out_fired);
+ds_status_t ds_timer_wheel_advance_to(ds_timer_wheel_t *wheel,
+                                      unsigned long time, size_t *out_fired);
 unsigned long ds_timer_wheel_now(const ds_timer_wheel_t *wheel);
 size_t ds_timer_wheel_pending(const ds_timer_wheel_t *wheel);
 

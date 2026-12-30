@@ -275,8 +275,10 @@ ds_status_t ds_sstable_open_reader(ds_sstable_t *t,
                                    const ds_sstable_comparator_t *cmp,
                                    const ds_amq_ops_t *filter,
                                    ds_context_t *context);
-/* frees a loaded filter and callback-reader state; not the byte source */
-void ds_sstable_close(ds_sstable_t *t);
+/* Release any loaded filter and reader state. The caller owns the source.
+ * Never close during a read. Reentry from a cached reader lookup returns
+ * DS_ERR_STATE. Independent iterators cannot be tracked by the table. */
+ds_status_t ds_sstable_close(ds_sstable_t *t);
 /* attaches the key hash a keyed filter was built with (NULL detaches it);
  * it must be the builder's, or lookups may miss keys */
 ds_status_t ds_sstable_set_key_hash(ds_sstable_t *t,
@@ -298,7 +300,8 @@ bool ds_sstable_may_contain(const ds_sstable_t *t, const void *key,
  * Memory tables borrow the image. Callback tables cache one lookup iterator:
  * the value lasts until their next get or close, using the opening context
  * (the context argument here is for memory-table key decoding). Synchronize
- * gets on the same callback table. Separate iterators have separate buffers.
+ * gets on the same callback table. A nested cached get returns DS_ERR_STATE.
+ * Use ds_sstable_iter_get for independent concurrent lookups.
  */
 ds_status_t ds_sstable_get(const ds_sstable_t *t, const void *key,
                            size_t key_len, const unsigned char **out_value,
@@ -318,7 +321,8 @@ typedef struct ds_sstable_iter {
   size_t value_len;
   bool tombstone;
   bool valid;
-  ds_status_t error;
+  bool busy;
+  ds_status_t error; /* status of the last completed positioning call */
   ds_context_t *context;
   unsigned char *block_data; /* callback reader's owned current block */
   size_t block_cap;
@@ -326,11 +330,19 @@ typedef struct ds_sstable_iter {
 
 ds_status_t ds_sstable_iter_init(ds_sstable_iter_t *it, const ds_sstable_t *t,
                                  ds_context_t *context);
-void ds_sstable_iter_destroy(ds_sstable_iter_t *it);
+ds_status_t ds_sstable_iter_destroy(ds_sstable_iter_t *it);
 /* Iterator key/value views last until its next positioning call or destroy.
- * The table and immutable source must outlive it. No concurrent table close.
+ * Keep the table and immutable source alive at stable addresses. Each
+ * worker needs a separate iterator. Concurrent reads require a safe source,
+ * allocator, comparator, hash and filter. Serialize mutation and close.
+ * Nested positioning or destruction of an active iterator returns
+ * DS_ERR_STATE without disturbing it. Never reinitialize a live iterator.
  */
 ds_status_t ds_sstable_iter_first(ds_sstable_iter_t *it);
+/* Filtered exact lookup, including tombstones. DS_NOT_FOUND or an error
+ * leaves no current entry. The current key or value may serve as input. */
+ds_status_t ds_sstable_iter_get(ds_sstable_iter_t *it, const void *key,
+                                size_t key_len);
 /* The first entry with key >= the given key. */
 ds_status_t ds_sstable_iter_seek(ds_sstable_iter_t *it, const void *key,
                                  size_t key_len);

@@ -68,7 +68,7 @@ typedef struct ds_rtree {
   ds_context_t *context;
 } ds_rtree_t;
 
-/* max_entries >= 4 (0: 8). */
+/* max_entries in [4, 1024], or 0 for 8. */
 ds_status_t ds_rtree_init(ds_rtree_t *t, size_t dim, size_t max_entries,
                           ds_rtree_variant_t variant, ds_context_t *context);
 void ds_rtree_destroy(ds_rtree_t *t);
@@ -78,14 +78,19 @@ size_t ds_rtree_height(const ds_rtree_t *t);
  * condense. Private capacity may grow and backing arrays may move. */
 ds_status_t ds_rtree_insert(ds_rtree_t *t, const double *box, size_t value);
 ds_status_t ds_rtree_remove(ds_rtree_t *t, const double *box, size_t value);
-ds_status_t ds_rtree_query(ds_rtree_t *t, const double *box,
+/* Queries allocate no storage. Visitors may nest queries. Concurrent
+ * queries require a published tree, no updates or destruction, and safe
+ * access to visitor state. A visited box is borrowed for the call. */
+ds_status_t ds_rtree_query(const ds_rtree_t *t, const double *box,
                            ds_rtree_visit_func_t visit, void *user);
 /* Boxes containing the point. */
-ds_status_t ds_rtree_query_point(ds_rtree_t *t, const double *point,
+ds_status_t ds_rtree_query_point(const ds_rtree_t *t, const double *point,
                                  ds_rtree_visit_func_t visit, void *user);
 /* The k entries nearest to the point (distance to the box, 0 inside),
- * closest first. */
-ds_status_t ds_rtree_nearest(ds_rtree_t *t, const double *point, size_t k,
+ * closest first, with unspecified order for ties. Squared distances
+ * must fit in double. Supply disjoint output arrays of k entries, separate
+ * from the input. Maintaining the candidates costs O(log k) per change. */
+ds_status_t ds_rtree_nearest(const ds_rtree_t *t, const double *point, size_t k,
                              size_t *out_values, double *out_dist,
                              size_t *out_found);
 /* Parent boxes cover their children, levels are even, fill is legal. */

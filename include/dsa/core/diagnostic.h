@@ -93,10 +93,26 @@ ds_status_t ds_diagnostic_build(const ds_diagnostic_schema_t *schema,
 struct ds_diagnostic_sink;
 typedef struct ds_diagnostic_sink ds_diagnostic_sink_t;
 
+/* Emit synchronously. DS_OK accepts one record. A negative error stops
+ * delivery, and any positive result becomes DS_ERR_CALLBACK. A sink that
+ * can be retried must not commit a record it rejects. */
+typedef ds_status_t (*ds_diagnostic_emit_fn)(ds_diagnostic_sink_t *sink,
+                                             const ds_diagnostic_t *record);
 struct ds_diagnostic_sink {
-  void (*emit)(ds_diagnostic_sink_t *sink, const ds_diagnostic_t *diagnostic);
+  ds_diagnostic_emit_fn emit;
   void *user;
 };
+
+/* Optional per-worker adapter. Route all paths through guard.sink to
+ * break reporting cycles. Reentry returns DS_ERR_STATE. Keep the guard
+ * stationary and its downstream sink alive. No locking or allocation. */
+typedef struct ds_diagnostic_guard {
+  ds_diagnostic_sink_t sink;
+  ds_diagnostic_sink_t *downstream;
+  bool active;
+} ds_diagnostic_guard_t;
+ds_status_t ds_diagnostic_guard_init(ds_diagnostic_guard_t *guard,
+                                     ds_diagnostic_sink_t *downstream);
 
 struct ds_context;
 typedef struct ds_diagnostic_snapshot ds_diagnostic_snapshot_t;
@@ -129,18 +145,18 @@ typedef struct ds_diagnostics {
   ds_diagnostic_snapshot_t **snapshots;
   struct ds_context *context;
 
-  ds_status_t
-      status; /* first failure through the void sink; clear resets it */
+  ds_status_t status; /* first sink failure until clear */
+  bool busy; /* callback guard, not a lock */
 } ds_diagnostics_t;
 
 const char *ds_diagnostic_level_name(ds_diagnostic_level_t level);
-void ds_diagnostic_sink_emit(ds_diagnostic_sink_t *sink,
-                             const ds_diagnostic_t *diagnostic);
-void ds_diagnostic_emit_desc(ds_diagnostic_sink_t *sink,
-                             const ds_diagnostic_desc_t *desc,
-                             const ds_diagnostic_arg_t *args, size_t arg_count,
-                             const char *file, unsigned long line,
-                             const char *function);
+ds_status_t ds_diagnostic_sink_emit(ds_diagnostic_sink_t *sink,
+                                    const ds_diagnostic_t *diagnostic);
+ds_status_t ds_diagnostic_emit_desc(ds_diagnostic_sink_t *sink,
+                                    const ds_diagnostic_desc_t *desc,
+                                    const ds_diagnostic_arg_t *args,
+                                    size_t arg_count, const char *file,
+                                    unsigned long line, const char *function);
 /* No allocation. A nonempty buffer is always NUL terminated. Returns
  * the full length excluding the terminator, or -1 for a missing or
  * zero-size buffer or a length greater than INT_MAX. */
@@ -173,23 +189,30 @@ ds_status_t ds_diagnostics_add_schema(ds_diagnostics_t *diagnostics,
                                       const ds_diagnostic_arg_t *args,
                                       size_t count);
 
-void ds_diagnostics_destroy(ds_diagnostics_t *diagnostics);
-void ds_diagnostics_clear(ds_diagnostics_t *diagnostics);
+/* A collector is exclusive, including during callbacks. Guarded operations
+ * reject reentry with DS_ERR_STATE. Initialize a fresh collector once,
+ * leave its fields unchanged and synchronize access externally. */
+ds_status_t ds_diagnostics_destroy(ds_diagnostics_t *diagnostics);
+ds_status_t ds_diagnostics_clear(ds_diagnostics_t *diagnostics);
 ds_diagnostic_sink_t *ds_diagnostics_sink(ds_diagnostics_t *diagnostics);
 /* Checked collection. Failure leaves the sequence unchanged. Borrowed
  * input records may point into this collection: they are snapshotted first. */
 ds_status_t ds_diagnostics_add(ds_diagnostics_t *diagnostics,
                                const ds_diagnostic_t *diagnostic);
 ds_status_t ds_diagnostics_append(ds_diagnostics_t *diagnostics,
-                                  const ds_diagnostics_t *more);
-ds_status_t ds_diagnostics_filter(const ds_diagnostics_t *source,
+                                  ds_diagnostics_t *more);
+ds_status_t ds_diagnostics_filter(ds_diagnostics_t *source,
                                   bool (*keep)(const ds_diagnostic_t *,
                                                void *),
                                   void *user, ds_diagnostics_t *out);
-/* Emission does not clear the sequence. The sink sees records only for the
- * duration of emit; use a snapshot to retain one. */
-void ds_diagnostics_emit(const ds_diagnostics_t *diagnostics,
-                         ds_diagnostic_sink_t *sink);
+/* Delivery borrows records and leaves the sequence intact. emit starts
+ * at zero. emit_from advances *next after each accepted record. Retry
+ * with the same unchanged source. Keep next separate from both objects.
+ * A collector cannot emit to itself. */
+ds_status_t ds_diagnostics_emit(ds_diagnostics_t *diagnostics,
+                                ds_diagnostic_sink_t *sink);
+ds_status_t ds_diagnostics_emit_from(ds_diagnostics_t *diagnostics,
+                                     ds_diagnostic_sink_t *sink, size_t *next);
 
 /* Typed module facades. FIELDS(X) lists one or more X(TYPE, field_name),
  * where TYPE is CSTR, INT, UINT, SIZE, PTR, DOUBLE or BOOL. DECLARE goes in a

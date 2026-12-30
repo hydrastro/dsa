@@ -85,7 +85,10 @@ ds_status_t ds_scan_blelloch(const ds_monoid_t *m, void *data, size_t count,
                              void *out_total);
 /* Executor variants: each round is a barrier. combine/user must be safe for
  * simultaneous independent calls; monoid.scratch is not used. NULL executor
- * runs sequentially. Hillis-Steele uses the same caller scratch as above.
+ * runs sequentially. Executor failures preserve data and outputs. Scratch
+ * contents and callback side effects are outside that guarantee.
+ * Hillis-Steele uses the caller's scratch. For a custom executor and
+ * count > 2 it also stages count elements through m->context.
  * Blelloch stages a power-of-two padded tree plus per-task temporaries, O(n)
  * memory from m->context; allocation failure leaves data/out_total unchanged.
  * Blelloch has O(n) combine work and O(log n) rounds; noncommutative order is
@@ -99,9 +102,10 @@ ds_status_t ds_scan_blelloch_with(const ds_monoid_t *m, void *data,
 ds_status_t ds_reduce(const ds_monoid_t *m, const void *in, size_t count,
                       void *out);
 
-/* Inclusive prefix sums (out may equal in). Integer versions wrap like
- * the underlying unsigned arithmetic for unsigned types. */
-void ds_prefix_sums_long(const long *in, long *out, size_t count);
+/* Inclusive prefix sums (out may equal in). Unsigned sums wrap. The
+ * signed version returns DS_ERR_OVERFLOW before writing any output
+ * if a prefix would fall outside the range of long. */
+ds_status_t ds_prefix_sums_long(const long *in, long *out, size_t count);
 void ds_prefix_sums_ulong(const unsigned long *in, unsigned long *out,
                           size_t count);
 void ds_prefix_sums_size(const size_t *in, size_t *out, size_t count);

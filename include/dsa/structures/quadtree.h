@@ -15,7 +15,7 @@
  *                Points are d doubles plus a size_t value; buckets hold up
  *                to b points; insert, remove (collapsing cells that fit in
  *                one bucket again), box queries, nearest neighbours
- *                (best-first), counts.
+ *                (near cell first), counts.
  * ds_point_quadtree_t  the point quadtree of Finkel and Bentley: every
  *                node is a data point splitting the plane into four
  *                quadrants; insert, exact search, removal (the removed
@@ -26,8 +26,9 @@
  *                codes; box queries decompose the box into quadrant cells,
  *                i.e. code intervals found by binary search.
  *
- * Iterative traversals with explicit stacks; memory from the
- * ds_context_t.
+ * Region and point trees use parent links. Queries and removals require
+ * no allocation. Read-only queries may overlap on a published, unmodified
+ * tree. Keep callback state and output buffers separate between workers.
  */
 
 #include <dsa/core/context.h>
@@ -74,12 +75,11 @@ typedef struct ds_regtree {
   size_t point_capacity;
   size_t point_free;
   size_t size;
-  size_t *stack;
-  size_t stack_capacity;
   ds_context_t *context;
 } ds_regtree_t;
 
-/* lo/hi: the box covered (points outside are rejected). */
+/* The covered box must have finite bounds. Points outside are rejected.
+ * max_depth defaults to 32 and is capped at 200. */
 ds_status_t ds_regtree_init(ds_regtree_t *t, size_t dim,
                             ds_regtree_mode_t mode, const double *lo,
                             const double *hi, size_t bucket, size_t max_depth,
@@ -91,16 +91,19 @@ ds_status_t ds_regtree_insert(ds_regtree_t *t, const double *point,
 /* Removes one point equal to point with this value. */
 ds_status_t ds_regtree_remove(ds_regtree_t *t, const double *point,
                               size_t value);
-/* Points inside [qlo, qhi] (inclusive). */
-ds_status_t ds_regtree_query(ds_regtree_t *t, const double *qlo,
+/* Points inside [qlo, qhi] (inclusive). Region queries, counts and
+ * nearest lookups allocate no memory. A visitor may nest another query
+ * on the same unmodified tree. Keep visited points read-only. */
+ds_status_t ds_regtree_query(const ds_regtree_t *t, const double *qlo,
                              const double *qhi, ds_spatial_visit_func_t visit,
                              void *user);
 /* The k points nearest to q (Euclidean), closest first. out_points: k x
- * dim, out_values: k; *out_found <= k. */
-ds_status_t ds_regtree_nearest(ds_regtree_t *t, const double *q, size_t k,
+ * dim, out_values: k. Use distinct buffers separate from the query point.
+ * Squared distances must fit in double. Order within ties is unspecified. */
+ds_status_t ds_regtree_nearest(const ds_regtree_t *t, const double *q, size_t k,
                                double *out_points, size_t *out_values,
                                size_t *out_found);
-size_t ds_regtree_count(ds_regtree_t *t, const double *qlo, const double *qhi);
+size_t ds_regtree_count(const ds_regtree_t *t, const double *qlo, const double *qhi);
 size_t ds_regtree_leaves(const ds_regtree_t *t);
 
 typedef struct ds_point_quadtree {
@@ -113,8 +116,7 @@ typedef struct ds_point_quadtree {
   size_t capacity;
   size_t free_list;
   size_t size;
-  size_t *stack;
-  size_t stack_capacity;
+  size_t *parent;
   ds_context_t *context;
 } ds_point_quadtree_t;
 
@@ -122,17 +124,18 @@ ds_status_t ds_point_quadtree_init(ds_point_quadtree_t *t,
                                    ds_context_t *context);
 void ds_point_quadtree_destroy(ds_point_quadtree_t *t);
 size_t ds_point_quadtree_size(const ds_point_quadtree_t *t);
-/* Duplicate coordinates are kept (they go to the NE quadrant). */
+/* Finite coordinates only. Duplicates go to the NE quadrant. */
 ds_status_t ds_point_quadtree_insert(ds_point_quadtree_t *t, double x,
                                      double y, size_t value);
-ds_status_t ds_point_quadtree_find(ds_point_quadtree_t *t, double x, double y,
-                                   size_t *out_value);
+ds_status_t ds_point_quadtree_find(const ds_point_quadtree_t *t, double x,
+                                   double y, size_t *out_value);
 ds_status_t ds_point_quadtree_remove(ds_point_quadtree_t *t, double x,
                                      double y, size_t value);
-ds_status_t ds_point_quadtree_query(ds_point_quadtree_t *t, double xlo,
+ds_status_t ds_point_quadtree_query(const ds_point_quadtree_t *t, double xlo,
                                     double ylo, double xhi, double yhi,
                                     ds_spatial_visit_func_t visit, void *user);
-ds_status_t ds_point_quadtree_nearest(ds_point_quadtree_t *t, double x,
+/* Squared distances must fit in double. Any nearest point may win a tie. */
+ds_status_t ds_point_quadtree_nearest(const ds_point_quadtree_t *t, double x,
                                       double y, double *out_x, double *out_y,
                                       size_t *out_value);
 

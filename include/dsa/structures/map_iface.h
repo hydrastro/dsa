@@ -19,6 +19,10 @@
  *                         assumptions (a parent's bounds inherit this)
  *   DS_MAP_WORST_O1_GET   worst-case O(1) lookups
  *   DS_MAP_REQUIRES_REALLOC  backend needs general block resizing
+ *   DS_MAP_CONCURRENT_GET    simultaneous get on a published, unmodified
+ *                            table is safe with concurrency-safe callbacks.
+ *                            Lookups do not write table or context state.
+ *                            Keep returned values read-only while shared.
  *
  * ds_map_t pairs an ops table with an instance allocated from the
  * context. Backends: Robin Hood hashing (dsa/structures/rh_map.h), the Swiss
@@ -80,6 +84,7 @@ typedef bool (*ds_map_equal_fn)(const void *a, const void *b, void *user);
 #define DS_MAP_EXPECTED_O1 0x2u
 #define DS_MAP_WORST_O1_GET 0x4u
 #define DS_MAP_REQUIRES_REALLOC 0x8u
+#define DS_MAP_CONCURRENT_GET 0x10u
 
 /* the cursor value of an iteration ended by a position it cannot hold */
 #define DS_MAP_CURSOR_OVERFLOW ((size_t) - 1)

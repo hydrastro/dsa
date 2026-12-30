@@ -63,10 +63,23 @@ size_t ds_diagnostic_log_count(const ds_diagnostic_log_t *log);
 ds_status_t ds_diagnostic_log_walk(const ds_diagnostic_log_t *log,
                                    ds_diagnostic_log_visit_fn visit,
                                    void *user);
+/* Start at an index in [0, count]. Nonzero starts use an indexed
+ * traversal for custom backends. Neither walk changes reference counts. */
+ds_status_t ds_diagnostic_log_walk_from(const ds_diagnostic_log_t *log,
+                                        size_t start,
+                                        ds_diagnostic_log_visit_fn visit,
+                                        void *user);
 const ds_diagnostic_t *ds_diagnostic_log_at(const ds_diagnostic_log_t *log,
                                             size_t index);
 ds_status_t ds_diagnostic_log_append(const ds_diagnostic_log_t *source,
                                      ds_diagnostic_snapshot_t *record,
+                                     ds_diagnostic_log_t *out);
+/* Append all stored records atomically. Builtins build the batch in
+ * linear work and join it with the existing sequence. Custom backends
+ * receive ordered appends. A log contains records only. Use Result to
+ * also carry the collector's dropped count. The batch must be idle. */
+ds_status_t ds_diagnostic_log_extend(const ds_diagnostic_log_t *source,
+                                     const ds_diagnostics_t *batch,
                                      ds_diagnostic_log_t *out);
 /* Left policy determines the destination. Compatible backends may concatenate
  * structurally; otherwise snapshots are imported in left-to-right order.

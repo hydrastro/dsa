@@ -27,7 +27,9 @@
  *
  * Pointers returned by get/emplace stay valid until the next insertion or
  * removal. Complexity: get and remove O(ways * slots); put expected O(1).
- * Concurrency: a map may be used by one thread at a time.
+ * Concurrency: get calls on a published, unmodified table can overlap
+ * with concurrency-safe callbacks. Treat returned values as read-only.
+ * Serialize all other access.
  */
 
 #include <dsa/core/common.h>

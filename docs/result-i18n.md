@@ -86,9 +86,10 @@ string, signed/unsigned long, size, pointer, double and boolean.
 
 Collector append and filter retain snapshots. Result construction also retains
 them, so clearing or destroying the source collector does not invalidate a
-Result. Check direct collection return statuses. A collector used as a void
-sink records its first failure in `status`; constructing or appending a Result
-from that incomplete collector fails with that status. `clear` resets it.
+Result. Check direct collection return statuses. A collector used as a
+sink also records its first collection failure in `status`. Constructing
+or appending a Result from that incomplete collector fails with that status.
+`ds_diagnostics_clear` resets it.
 
 A Result copies its `ds_result_config_t`, including the diagnostic backend's
 operation table. A stack-local configuration can go out of scope after
@@ -114,6 +115,12 @@ context, branching and user state can use native concatenation. Otherwise the
 right log is imported by ordered appends into the **left** log's policy.
 An empty left log still determines that policy. Records retain their original
 snapshot owners; their contexts must remain alive after an import.
+
+A collector import with `ds_diagnostic_log_extend` builds the incoming RRB
+nodes from the leaves up, then joins the new tree to the existing log.
+The flat backend builds one combined array. Both retain the snapshots and
+preserve the previous version on failure. Custom backends receive ordered
+appends.
 
 A custom backend provides retain, release, count, indexed access and append.
 Concatenation and traversal are optional; ordered import and indexed traversal
@@ -154,10 +161,13 @@ inputs. [The ownership example](../examples/result_ownership.c) keeps a subobjec
 alive through a mapped Result and handles an exhausted allocation context without
 replacing an existing output.
 
-Callbacks invoked by emission or filtering must not mutate or release their
-source. Emission borrows each record only during the callback; retain a snapshot
-or add it to a collector to keep it. `ds_result_drain_to` returns a traversal
-status; a void sink records its own presentation failures if it needs to report them.
+Emission and filtering callbacks borrow the source. Keep it alive and
+unchanged throughout the call. `ds_result_drain_to` propagates delivery
+failures. To avoid replaying accepted records, use [a delivery
+cursor](diagnostics.md#resuming-delivery). Multiple readers may inspect a
+published, unchanged Result with the built-in backends. Protect all changes
+to ownership, including copying and releasing a shared Result. Custom
+backends and borrowed application values must also support concurrent reads.
 
 ## Catalog composition
 
@@ -191,14 +201,35 @@ output only on success; otherwise previous output remains available.
 
 Initialize `ds_i18n_text_t` with the desired output context, which may differ
 from the translator's catalog context. Destroy it with `ds_i18n_text_destroy`.
-Nested translation/provider calls have a configurable depth limit (32 by
-default); callbacks must not mutate the catalogs or locale or destroy the
-translator while rendering. Objects require external synchronization.
+Nested translation and provider calls have a configurable depth limit,
+32 by default. Rendering, filtering, walking, exporting and loading guard
+their callbacks against reentrant mutation or destruction. Serialize calls
+on any one translator.
+
+## Sharing a catalog
+
+1. Initialize an owner and register its entries. Call `ds_i18n_freeze`
+   before publishing the owner. Freezing entries is permanent and requires
+   the backend trait `DS_MAP_CONCURRENT_GET`.
+2. Initialize a separate `ds_i18n_config_t` per worker. Set its locale,
+   fallback, provider, sink and context as needed. Leave `map` unset.
+3. Call `ds_i18n_init_reader(&reader, &owner, &config)`. The reader borrows
+   the entries and formatter state. It has its own locale strings and depth
+   counter. Creating a reader takes constant work in the number of entries.
+4. Destroy the readers before moving or destroying the owner. Keep all
+   formatter state alive and safe for concurrent calls.
+
+Readers can change their own locale. Registering or importing new entries
+on a reader or frozen owner returns `DS_ERR_STATE`. To publish new text,
+build a separate owner and keep the original alive until its last reader
+finishes.
 
 ## Diagnostic presentation
 
 Ordinary missing entries emit `ds.i18n/missing_translation` at NOTICE, then
 render explicit fallback text, the key or empty text according to config.
+If the configured sink rejects the notice, the operation returns that error
+and keeps the prior output.
 Diagnostic rendering uses the `diagnostics` domain keyed by diagnostic ID;
 missing entries produce `[FALLBACK:LEVEL] id` without emitting another event.
 The `levels` domain localizes DEBUG through EMERGENCY, with quiet fallback to

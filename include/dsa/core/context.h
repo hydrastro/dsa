@@ -14,17 +14,12 @@ extern "C" {
  * A context bundles an allocator (alloc/calloc/realloc/free + user), a
  * diagnostic sink and the last error recorded by operations using it.
  *
- * Sharing: the last error is mutable state of the context. Containers that
- * share a context (in particular every container left on the default
- * context, ds_default_context()) also share it, so locking two containers
- * separately does not make concurrent use safe: give each thread (or each
- * independently locked container) its own context, or set
- * DS_CONTEXT_NO_LAST_ERROR so the context is never written by error
- * reporting (statuses are still returned and diagnostics still emitted).
- * DS_NO_DEFAULT_LAST_ERROR sets this flag on the process default at build
- * time. Explicitly initialized contexts still record errors. Clearing an
- * error is a no-op while the flag is set. The allocator and diagnostic
- * sink must be safe for however the context is shared.
+ * The process default starts with DS_CONTEXT_NO_LAST_ERROR. Operations
+ * on otherwise independent objects do not race to write a global error.
+ * Explicit contexts record errors. For concurrent use, give each worker
+ * a context, disable writes or route reporting to worker-owned storage.
+ * Set up shared contexts before use. Allocators and sinks must support
+ * the concurrency of their callers. These options do not lock containers.
  * Keep allocation callbacks, their user state and resource
  * traits unchanged while allocations using them remain live.
  */
@@ -48,20 +43,40 @@ extern "C" {
 #define DS_RESOURCE_HEAP                                                      \
   (DS_RESOURCE_REALLOC | DS_RESOURCE_FREE | DS_RESOURCE_FALLIBLE)
 
+/* A reporter belongs to a worker, task or request. A provider can look
+ * one up through the host's own scheduler or thread-local storage. Return
+ * NULL to suppress reporting for an unbound worker. The provider must be
+ * allocation-free, must not reenter DSA and must return stable storage. */
+typedef struct ds_reporter {
+  ds_diagnostic_sink_t *sink;
+  ds_error_t last_error;
+} ds_reporter_t;
+typedef ds_reporter_t *(*ds_reporter_fn)(void *user);
+
+void ds_reporter_init(ds_reporter_t *reporter, ds_diagnostic_sink_t *sink);
+
 typedef struct ds_context {
   void *(*alloc)(size_t size, void *user);
   void *(*calloc)(size_t count, size_t size, void *user);
   void *(*realloc)(void *ptr, size_t size, void *user);
   void (*free)(void *ptr, void *user);
   void *user;
-  ds_diagnostic_sink_t *diagnostic_sink;
-  ds_error_t last_error;
+  ds_reporter_t reporter;
+  ds_reporter_fn reporter_provider;
+  void *reporter_user;
   unsigned int flags;
   unsigned int resource; /* DS_RESOURCE_* traits */
 } ds_context_t;
 
 void ds_context_init(ds_context_t *context);
 ds_context_t *ds_default_context(void);
+/* A provider replaces the built-in reporter for reads, writes and
+ * diagnostic delivery. NULL restores the built-in reporter. The context
+ * flag NO_LAST_ERROR disables recording and clearing for either route.
+ * Set the built-in sink before sharing. Workers set their own sink when
+ * initializing their reporter. */
+void ds_context_set_reporter_provider(ds_context_t *context,
+                                      ds_reporter_fn provider, void *user);
 void ds_context_set_diagnostic_sink(ds_context_t *context,
                                     ds_diagnostic_sink_t *sink);
 /* Nonzero allocation failures record the ds.alloc namespace as DS_ERR_ALLOC.
@@ -113,6 +128,12 @@ ds_status_t ds_context_require(const ds_context_t *context,
  * nodes between containers; the contexts' error state and diagnostics
  * may differ. */
 bool ds_context_compatible(const ds_context_t *a, const ds_context_t *b);
+/* Record a borrowed error, including native metadata, in one operation.
+ * Strings must outlive the recorded view. Returns error->status even
+ * when recording is disabled. last_error always returns a non-NULL view,
+ * with status DS_OK when a provider returns NULL. */
+ds_status_t ds_context_record_error(ds_context_t *context,
+                                    const ds_error_t *error);
 void ds_context_clear_error(ds_context_t *context);
 const ds_error_t *ds_context_last_error(const ds_context_t *context);
 ds_status_t ds_context_set_error(ds_context_t *context, ds_status_t status,
@@ -123,11 +144,13 @@ ds_status_t ds_context_set_error_desc(ds_context_t *context,
                                       const ds_error_desc_t *desc,
                                       const char *file, unsigned long line,
                                       const char *function);
-void ds_context_emit_diagnostic(ds_context_t *context,
-                                const ds_diagnostic_desc_t *desc,
-                                const ds_diagnostic_arg_t *args,
-                                size_t arg_count, const char *file,
-                                unsigned long line, const char *function);
+/* No configured sink is a successful no-op. A configured sink's error
+ * is returned directly, without recursively reporting it. */
+ds_status_t ds_context_emit_diagnostic(ds_context_t *context,
+                                       const ds_diagnostic_desc_t *desc,
+                                       const ds_diagnostic_arg_t *args,
+                                       size_t arg_count, const char *file,
+                                       unsigned long line, const char *function);
 
 #define DS_CONTEXT_ERROR(ctx, status, id, module, message)                    \
   ds_context_set_error((ctx), (status), (id), (module), (message), __FILE__,  \

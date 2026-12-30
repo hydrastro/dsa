@@ -131,6 +131,7 @@ ds_status_t ds_error_snapshot_create(const ds_error_t *error,
                                      ds_error_snapshot_t **out) {
   ds_error_snapshot_t *s;
   ds_diagnostic_t d;
+  ds_error_t saved;
   ds_diagnostic_arg_t args[2];
   const ds_diagnostic_t *owned;
   ds_status_t st;
@@ -141,6 +142,9 @@ ds_status_t ds_error_snapshot_create(const ds_error_t *error,
       error->category > DS_ERROR_INTERNAL) {
     return DS_ERR_INVALID;
   }
+  /* Allocating a snapshot can itself report through this context. */
+  saved = *error;
+  error = &saved;
   if (cause != NULL && cause->refs == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
@@ -181,7 +185,12 @@ ds_status_t ds_error_snapshot_create(const ds_error_t *error,
   s->refs = 1;
   s->context = context != NULL ? context : ds_default_context();
   if (cause != NULL) {
-    cause->refs++;
+    st = ds_error_snapshot_retain(cause);
+    if (st != DS_OK) {
+      ds_diagnostic_snapshot_release(s->record);
+      ds_context_free(s->context, s);
+      return st;
+    }
   }
   *out = s;
   return DS_OK;

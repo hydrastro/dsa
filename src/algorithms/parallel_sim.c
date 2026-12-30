@@ -1,4 +1,5 @@
 #include "core/reset.h"
+#include <dsa/core/checked.h>
 #include <dsa/algorithms/parallel_sim.h>
 #include <dsa/core/boolean.h>
 #include <string.h>
@@ -6,21 +7,45 @@
 #define PR_NONE DS_PRAM_NONE
 
 static size_t pr_log_bound(size_t n) {
-  size_t r = 1;
-  size_t x = 1;
-  while (x < n) {
-    x <<= 1;
-    r++;
+  size_t r = 2;
+  while (n > 1) {
+    n = n / 2 + n % 2;
+    ++r;
   }
-  return r + 1;
+  return r;
 }
 
-static ds_status_t pr_check_next(const size_t *next, size_t n) {
+/* Follow each link at most twice. Reuse workspace before the first
+ * round. A cycle whose length is a power of two can otherwise become
+ * indistinguishable from self-rooted trees after pointer doubling. */
+static ds_status_t pr_validate(const size_t *next, size_t n, bool roots,
+                               unsigned char *state) {
   size_t i;
-  for (i = 0; i < n; i++) {
-    if (next[i] != PR_NONE && (next[i] >= n || next[i] == i)) {
-      return DS_ERR_INVALID;
+  memset(state, 0, n);
+  for (i = 0; i < n; ++i) {
+    size_t v = i;
+    while (v != PR_NONE) {
+      if (v >= n || state[v] == 1) {
+        return DS_ERR_INVALID;
+      }
+      if (state[v] == 2 || (roots && next[v] == v)) {
+        break;
+      }
+      state[v] = 1;
+      v = next[v];
     }
+    v = i;
+    while (v != PR_NONE && state[v] == 1) {
+      state[v] = 2;
+      v = next[v];
+    }
+  }
+  return DS_OK;
+}
+
+static ds_status_t pr_empty(size_t *out_rounds) {
+  if (out_rounds != NULL) {
+    *out_rounds = 0;
   }
   return DS_OK;
 }
@@ -94,64 +119,75 @@ static void pr_rank_task(size_t t, void *arg) {
   j->flag[t] = any;
 }
 
-ds_status_t ds_pram_list_rank_on(const ds_executor_t *ex, const size_t *next,
-                                 size_t n, size_t *rank, size_t *out_rounds,
-                                 ds_context_t *context) {
+static void pr_roots_task(size_t t, void *arg);
+
+static ds_status_t pr_jump_run(const ds_executor_t *executor,
+                               const size_t *next, size_t n, size_t *out,
+                               size_t *out_rounds, ds_context_t *context,
+                               bool roots) {
+  ds_task_fn task = roots ? pr_roots_task : pr_rank_task;
+  ds_executor_t ex;
   pr_jump_t j;
   size_t *buf;
   size_t rounds = 0;
-  size_t limit = pr_log_bound(n);
+  size_t bytes;
   ds_status_t st;
-  if (n > 0 && (next == NULL || rank == NULL)) {
+  if (n == 0) {
+    return pr_empty(out_rounds);
+  }
+  if (next == NULL || out == NULL) {
     return DS_ERR_NULL;
   }
-  st = pr_check_next(next, n);
-  if (st != DS_OK) {
-    return st;
-  }
-  if (n > ((size_t)-1) / (3 * sizeof(size_t)) - 1) {
+  ex = executor != NULL ? *executor : *ds_executor_sequential();
+  j.n = n;
+  j.tasks = ds_executor_tasks(&ex, n);
+  if (!ds_size_mul(n, roots ? 2 : 4, &bytes) ||
+      !ds_size_mul_add(bytes, sizeof(size_t), j.tasks, &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  j.n = n;
-  j.tasks = ds_executor_tasks(ex, n);
-  buf = (size_t *)ds_context_alloc(context, (3 * n + 1) * sizeof(size_t));
-  j.flag = (unsigned char *)ds_context_calloc(context, j.tasks, 1);
-  if (buf == NULL || j.flag == NULL) {
-    ds_context_free(context, buf);
-    ds_context_free(context, j.flag);
+  buf = (size_t *)ds_context_alloc(context, bytes);
+  if (buf == NULL) {
     return DS_ERR_ALLOC;
   }
+  st = pr_validate(next, n, roots, (unsigned char *)buf);
+  j.flag = (unsigned char *)buf + (bytes - j.tasks);
   j.next = next;
-  j.nx[0] = buf;
-  j.nx[1] = buf + n;
-  j.rk[0] = rank;
-  j.rk[1] = buf + 2 * n;
+  j.rk[0] = buf;
+  j.rk[1] = buf + n;
+  j.nx[0] = roots ? NULL : buf + 2 * n;
+  j.nx[1] = roots ? NULL : buf + 3 * n;
   j.cur = 0;
   j.init = 1;
-  ds_executor_run(ex, j.tasks, pr_rank_task, &j);
-  j.init = 0;
-  while (n > 0) {
-    memset(j.flag, 0, j.tasks);
-    ds_executor_run(ex, j.tasks, pr_rank_task, &j);
-    j.cur = 1 - j.cur;
-    rounds++;
-    if (!pr_any(j.flag, j.tasks)) {
-      break;
-    }
-    if (rounds > limit) {
-      st = DS_ERR_INVALID; /* a cycle */
-      break;
-    }
+  if (st == DS_OK) {
+    st = ds_executor_run(&ex, j.tasks, task, &j);
   }
-  if (st == DS_OK && j.rk[j.cur] != rank && n > 0) {
-    memcpy(rank, j.rk[j.cur], n * sizeof(size_t));
+  j.init = 0;
+  while (st == DS_OK) {
+    st = ds_executor_run(&ex, j.tasks, task, &j);
+    if (st != DS_OK) {
+      break;
+    }
+    j.cur = 1 - j.cur;
+    if (!pr_any(j.flag, j.tasks)) {
+      if (!roots) {
+        ++rounds;
+      }
+      memcpy(out, j.rk[j.cur], n * sizeof(size_t));
+      if (out_rounds != NULL) {
+        *out_rounds = rounds;
+      }
+      break;
+    }
+    ++rounds;
   }
   ds_context_free(context, buf);
-  ds_context_free(context, j.flag);
-  if (st == DS_OK && out_rounds != NULL) {
-    *out_rounds = rounds;
-  }
   return st;
+}
+
+ds_status_t ds_pram_list_rank_on(const ds_executor_t *ex, const size_t *next,
+                                 size_t n, size_t *rank, size_t *out_rounds,
+                                 ds_context_t *context) {
+  return pr_jump_run(ex, next, n, rank, out_rounds, context, false);
 }
 
 ds_status_t ds_pram_list_rank(const size_t *next, size_t n, size_t *rank,
@@ -201,70 +237,70 @@ ds_status_t ds_pram_list_scan_on(const ds_executor_t *ex, const size_t *next,
                                  void *user, void *out, size_t *out_rounds,
                                  ds_context_t *context) {
   pr_scan_t j;
+  ds_executor_t schedule;
   size_t *nbuf;
   unsigned char *vbuf;
-  size_t rounds = 0;
-  size_t limit = pr_log_bound(n);
+  size_t rounds = 0, indices, bytes;
   ds_status_t st;
-  if (n > 0 && (next == NULL || values == NULL || out == NULL || op == NULL)) {
-    return DS_ERR_NULL;
-  }
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
-  st = pr_check_next(next, n);
-  if (st != DS_OK) {
-    return st;
+  if (n == 0) {
+    return pr_empty(out_rounds);
   }
-  if (n > ((size_t)-1) / (2 * sizeof(size_t)) - 1 ||
-      n > ((size_t)-1) / elem_size - 1) {
+  if (next == NULL || values == NULL || out == NULL || op == NULL) {
+    return DS_ERR_NULL;
+  }
+  schedule = ex != NULL ? *ex : *ds_executor_sequential();
+  j.n = n;
+  j.tasks = ds_executor_tasks(&schedule, n);
+  if (!ds_size_mul(n, 2, &indices) ||
+      !ds_size_mul_add(indices, sizeof(size_t), j.tasks, &indices) ||
+      !ds_size_mul(n, elem_size, &bytes) || bytes > (size_t)-1 / 2) {
     return DS_ERR_OVERFLOW;
   }
-  j.n = n;
-  j.tasks = ds_executor_tasks(ex, n);
+  nbuf = (size_t *)ds_context_alloc(context, indices);
+  if (nbuf == NULL) {
+    return DS_ERR_ALLOC;
+  }
+  st = pr_validate(next, n, false, (unsigned char *)nbuf);
+  if (st != DS_OK) {
+    ds_context_free(context, nbuf);
+    return st;
+  }
+  vbuf = (unsigned char *)ds_context_alloc(context, 2 * bytes);
+  if (vbuf == NULL) {
+    ds_context_free(context, nbuf);
+    return DS_ERR_ALLOC;
+  }
+  j.flag = (unsigned char *)nbuf + (indices - j.tasks);
   j.es = elem_size;
   j.op = op;
   j.user = user;
-  nbuf = (size_t *)ds_context_alloc(context, (2 * n + 1) * sizeof(size_t));
-  vbuf = (unsigned char *)ds_context_alloc(context, (n + 1) * elem_size);
-  j.flag = (unsigned char *)ds_context_calloc(context, j.tasks, 1);
-  if (nbuf == NULL || vbuf == NULL || j.flag == NULL) {
-    ds_context_free(context, nbuf);
-    ds_context_free(context, vbuf);
-    ds_context_free(context, j.flag);
-    return DS_ERR_ALLOC;
-  }
   j.nx[0] = nbuf;
   j.nx[1] = nbuf + n;
-  j.v[0] = (unsigned char *)out;
-  j.v[1] = vbuf;
+  j.v[0] = vbuf;
+  j.v[1] = vbuf + bytes;
   j.cur = 0;
-  if (n > 0) {
-    memcpy(j.nx[0], next, n * sizeof(size_t));
-    memmove(out, values, n * elem_size);
-  }
-  while (n > 0) {
-    memset(j.flag, 0, j.tasks);
-    ds_executor_run(ex, j.tasks, pr_scan_task, &j);
+  memcpy(j.nx[0], next, n * sizeof(size_t));
+  memcpy(vbuf, values, bytes);
+  for (;;) {
+    st = ds_executor_run(&schedule, j.tasks, pr_scan_task, &j);
+    if (st != DS_OK) {
+      break;
+    }
     j.cur = 1 - j.cur;
     rounds++;
     if (!pr_any(j.flag, j.tasks)) {
+      memcpy(out, j.v[j.cur], bytes);
+      if (out_rounds != NULL) {
+        *out_rounds = rounds;
+      }
       break;
     }
-    if (rounds > limit) {
-      st = DS_ERR_INVALID;
-      break;
-    }
-  }
-  if (st == DS_OK && j.v[j.cur] != (unsigned char *)out && n > 0) {
-    memcpy(out, j.v[j.cur], n * elem_size);
   }
   ds_context_free(context, nbuf);
   ds_context_free(context, vbuf);
-  ds_context_free(context, j.flag);
-  if (st == DS_OK && out_rounds != NULL) {
-    *out_rounds = rounds;
-  }
   return st;
 }
 
@@ -303,62 +339,7 @@ static void pr_roots_task(size_t t, void *arg) {
 ds_status_t ds_pram_find_roots_on(const ds_executor_t *ex,
                                   const size_t *parent, size_t n, size_t *root,
                                   size_t *out_rounds, ds_context_t *context) {
-  pr_jump_t j;
-  size_t *buf;
-  size_t i;
-  size_t rounds = 0;
-  size_t limit = pr_log_bound(n);
-  ds_status_t st = DS_OK;
-  if (n > 0 && (parent == NULL || root == NULL)) {
-    return DS_ERR_NULL;
-  }
-  for (i = 0; i < n; i++) {
-    if (parent[i] != PR_NONE && parent[i] >= n) {
-      return DS_ERR_INVALID;
-    }
-  }
-  if (n > ((size_t)-1) / sizeof(size_t) - 1) {
-    return DS_ERR_OVERFLOW;
-  }
-  j.n = n;
-  j.tasks = ds_executor_tasks(ex, n);
-  buf = (size_t *)ds_context_alloc_array_extra(context, n, 1, sizeof(size_t));
-  j.flag = (unsigned char *)ds_context_calloc(context, j.tasks, 1);
-  if (buf == NULL || j.flag == NULL) {
-    ds_context_free(context, buf);
-    ds_context_free(context, j.flag);
-    return DS_ERR_ALLOC;
-  }
-  j.next = parent;
-  j.nx[0] = NULL;
-  j.nx[1] = NULL;
-  j.rk[0] = root;
-  j.rk[1] = buf;
-  j.cur = 0;
-  j.init = 1;
-  ds_executor_run(ex, j.tasks, pr_roots_task, &j);
-  j.init = 0;
-  while (n > 0) {
-    memset(j.flag, 0, j.tasks);
-    ds_executor_run(ex, j.tasks, pr_roots_task, &j);
-    j.cur = 1 - j.cur;
-    if (!pr_any(j.flag, j.tasks)) {
-      break;
-    }
-    if (++rounds > limit) {
-      st = DS_ERR_INVALID; /* a cycle without a root */
-      break;
-    }
-  }
-  if (st == DS_OK && j.rk[j.cur] != root && n > 0) {
-    memcpy(root, j.rk[j.cur], n * sizeof(size_t));
-  }
-  ds_context_free(context, buf);
-  ds_context_free(context, j.flag);
-  if (st == DS_OK && out_rounds != NULL) {
-    *out_rounds = rounds;
-  }
-  return st;
+  return pr_jump_run(ex, parent, n, root, out_rounds, context, true);
 }
 
 ds_status_t ds_pram_find_roots(const size_t *parent, size_t n, size_t *root,
@@ -447,34 +428,40 @@ ds_status_t ds_pram_list_contract_rank_on(const ds_executor_t *ex,
                                           size_t *out_rounds,
                                           ds_context_t *context) {
   pr_contract_t j;
+  ds_executor_t schedule;
   size_t *buf;
-  size_t *offsets; /* per task twice, then where each round's nodes start */
+  size_t *offsets;
   size_t *round_at;
-  size_t i;
+  size_t i, bytes, words;
   size_t rounds = 0;
-  size_t limit = 64 * pr_log_bound(n) + 64;
+  size_t limit;
   size_t tasks_max;
   ds_status_t st;
-  if (n > 0 && (next == NULL || rank == NULL)) {
+  if (n == 0) {
+    return pr_empty(out_rounds);
+  }
+  if (next == NULL || rank == NULL) {
     return DS_ERR_NULL;
   }
-  st = pr_check_next(next, n);
-  if (st != DS_OK) {
-    return st;
-  }
-  if (n > ((size_t)-1) / (9 * sizeof(size_t)) - 1) {
+  DS_RESET_OBJECT(pr_contract_t, j);
+  schedule = ex != NULL ? *ex : *ds_executor_sequential();
+  tasks_max = ds_executor_tasks(&schedule, n);
+  if (!ds_size_mul_add(pr_log_bound(n), 64, 64, &limit) ||
+      !ds_size_mul_add(tasks_max, 2, limit, &words) ||
+      !ds_size_mul_add(n, 8, words, &words) ||
+      !ds_size_mul(words, sizeof(size_t), &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  DS_RESET_OBJECT(pr_contract_t, j);
-  tasks_max = ds_executor_tasks(ex, n);
-  buf = (size_t *)ds_context_alloc(context, (8 * n + 1) * sizeof(size_t));
-  offsets = (size_t *)ds_context_alloc(context, (2 * tasks_max + limit + 2) *
-                                                    sizeof(size_t));
-  if (buf == NULL || offsets == NULL) {
-    ds_context_free(context, buf);
-    ds_context_free(context, offsets);
+  buf = (size_t *)ds_context_alloc(context, bytes);
+  if (buf == NULL) {
     return DS_ERR_ALLOC;
   }
+  st = pr_validate(next, n, false, (unsigned char *)buf);
+  if (st != DS_OK) {
+    ds_context_free(context, buf);
+    return st;
+  }
+  offsets = buf + 8 * n;
   j.seed = seed == 0 ? 2463534242UL : seed;
   j.succ = buf;
   j.pred = buf + n;
@@ -487,7 +474,8 @@ ds_status_t ds_pram_list_contract_rank_on(const ds_executor_t *ex,
   j.sel_at = offsets;
   j.keep_at = offsets + tasks_max;
   round_at = offsets + 2 * tasks_max;
-  j.rank = rank;
+  /* The predecessor table is dead by the time expansion starts. */
+  j.rank = j.pred;
   for (i = 0; i < n; i++) {
     j.pred[i] = PR_NONE;
   }
@@ -514,13 +502,37 @@ ds_status_t ds_pram_list_contract_rank_on(const ds_executor_t *ex,
     size_t keep = 0;
     size_t *tmp;
     if (rounds == limit) {
-      st = DS_ERR_INVALID; /* a cycle */
-      break;
+      /* A valid list can have unlucky deterministic coin flips. Finish
+       * in linear work rather than treating an exhausted budget as a
+       * malformed list. The predecessor table doubles as staged output. */
+      for (i = 0; i < n; ++i) {
+        j.pred[i] = PR_NONE;
+      }
+      for (i = 0; i < n; ++i) {
+        if (next[i] != PR_NONE) {
+          j.pred[next[i]] = i;
+        }
+      }
+      for (i = 0; i < n; ++i) {
+        if (next[i] == PR_NONE) {
+          size_t v = i;
+          size_t distance = 0;
+          while (v != PR_NONE) {
+            size_t previous = j.pred[v];
+            j.rank[v] = distance++;
+            v = previous;
+          }
+        }
+      }
+      goto contract_done;
     }
     j.round = ++rounds;
-    j.tasks = ds_executor_tasks(ex, j.ncand);
+    j.tasks = ds_executor_tasks(&schedule, j.ncand);
     j.phase = 0;
-    ds_executor_run(ex, j.tasks, pr_contract_task, &j);
+    st = ds_executor_run(&schedule, j.tasks, pr_contract_task, &j);
+    if (st != DS_OK) {
+      goto contract_done;
+    }
     for (t = 0; t < j.tasks; t++) { /* prefix sums: where each task writes */
       size_t s2 = j.sel_at[t];
       size_t k2 = j.keep_at[t];
@@ -530,14 +542,20 @@ ds_status_t ds_pram_list_contract_rank_on(const ds_executor_t *ex,
       keep += k2;
     }
     j.phase = 1;
-    ds_executor_run(ex, j.tasks, pr_contract_task, &j);
+    st = ds_executor_run(&schedule, j.tasks, pr_contract_task, &j);
+    if (st != DS_OK) {
+      goto contract_done;
+    }
     round_at[rounds - 1] = j.nremoved;
     j.from = j.nremoved;
     j.to = j.nremoved + sel;
     if (sel > 0) {
-      j.tasks = ds_executor_tasks(ex, sel);
+      j.tasks = ds_executor_tasks(&schedule, sel);
       j.phase = 2;
-      ds_executor_run(ex, j.tasks, pr_contract_task, &j);
+      st = ds_executor_run(&schedule, j.tasks, pr_contract_task, &j);
+      if (st != DS_OK) {
+        goto contract_done;
+      }
     }
     j.nremoved += sel;
     tmp = j.cand;
@@ -549,7 +567,7 @@ ds_status_t ds_pram_list_contract_rank_on(const ds_executor_t *ex,
     size_t r;
     /* survivors: tails rank 0, a head ranks its distance to its tail */
     for (i = 0; i < n; i++) {
-      rank[i] = j.succ[i] == PR_NONE ? 0 : j.w[i];
+      j.rank[i] = j.succ[i] == PR_NONE ? 0 : j.w[i];
     }
     /* expansion, round by round in reverse */
     j.phase = 3;
@@ -557,16 +575,22 @@ ds_status_t ds_pram_list_contract_rank_on(const ds_executor_t *ex,
       j.from = round_at[r];
       j.to = r + 1 < rounds ? round_at[r + 1] : j.nremoved;
       if (j.to > j.from) {
-        j.tasks = ds_executor_tasks(ex, j.to - j.from);
-        ds_executor_run(ex, j.tasks, pr_contract_task, &j);
+        j.tasks = ds_executor_tasks(&schedule, j.to - j.from);
+        st = ds_executor_run(&schedule, j.tasks, pr_contract_task, &j);
+        if (st != DS_OK) {
+          goto contract_done;
+        }
       }
     }
   }
-  ds_context_free(context, buf);
-  ds_context_free(context, offsets);
-  if (st == DS_OK && out_rounds != NULL) {
-    *out_rounds = rounds;
+contract_done:
+  if (st == DS_OK) {
+    memcpy(rank, j.rank, n * sizeof(size_t));
+    if (out_rounds != NULL) {
+      *out_rounds = rounds;
+    }
   }
+  ds_context_free(context, buf);
   return st;
 }
 
@@ -678,6 +702,9 @@ ds_status_t ds_pram_expr_eval_on(const ds_executor_t *ex, const size_t *left,
                                  double *out_value, size_t *out_rounds,
                                  ds_context_t *context) {
   pr_tree_t j;
+  ds_executor_t schedule;
+  ds_status_t st = DS_OK;
+  size_t bytes, values, visited = 0;
   size_t *stack;
   size_t *buf;
   size_t top = 0;
@@ -689,8 +716,20 @@ ds_status_t ds_pram_expr_eval_on(const ds_executor_t *ex, const size_t *left,
       out_value == NULL) {
     return n == 0 ? DS_ERR_INVALID : DS_ERR_NULL;
   }
-  if (root >= n || n > ((size_t)-1) / (7 * sizeof(size_t))) {
+  if (root >= n) {
     return DS_ERR_RANGE;
+  }
+  schedule = ex != NULL ? *ex : *ds_executor_sequential();
+  tasks_max = ds_executor_tasks(&schedule, n);
+  if (!ds_size_mul_add(n, 6, tasks_max, &bytes) ||
+      !ds_size_mul_add(bytes, sizeof(size_t), n, &bytes) ||
+      !ds_size_mul(n, 2, &values) ||
+      !ds_size_mul(values, sizeof(double), &values) ||
+      n > (size_t)-1 / sizeof(*op)) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (n % 2 == 0) {
+    return DS_ERR_INVALID;
   }
   for (i = 0; i < n; i++) {
     if (op[i] == DS_PRAM_LEAF) {
@@ -698,20 +737,20 @@ ds_status_t ds_pram_expr_eval_on(const ds_executor_t *ex, const size_t *left,
         return DS_ERR_INVALID;
       }
     } else if ((op[i] != DS_PRAM_ADD && op[i] != DS_PRAM_MUL) ||
-               left[i] >= n || right[i] >= n) {
+               left[i] >= n || right[i] >= n || left[i] == right[i]) {
       return DS_ERR_INVALID;
     }
   }
   DS_RESET_OBJECT(pr_tree_t, j);
-  tasks_max = ds_executor_tasks(ex, n);
-  buf = (size_t *)ds_context_alloc(context,
-                                   (6 * n + tasks_max + 1) * sizeof(size_t));
-  j.fa = (double *)ds_context_alloc_array(context, n, 2 * sizeof(double));
-  j.left_child = (unsigned char *)ds_context_calloc(context, n, 1);
-  if (buf == NULL || j.fa == NULL || j.left_child == NULL) {
+  buf = (size_t *)ds_context_alloc(context, bytes);
+  if (buf == NULL) {
+    return DS_ERR_ALLOC;
+  }
+  j.left_child = (unsigned char *)buf + (bytes - n);
+  memset(j.left_child, 0, n);
+  j.fa = (double *)ds_context_alloc(context, values);
+  if (j.fa == NULL) {
     ds_context_free(context, buf);
-    ds_context_free(context, j.fa);
-    ds_context_free(context, j.left_child);
     return DS_ERR_ALLOC;
   }
   j.l = buf;
@@ -736,16 +775,15 @@ ds_status_t ds_pram_expr_eval_on(const ds_executor_t *ex, const size_t *left,
   stack[top++] = root;
   while (top > 0) {
     v = stack[--top];
+    ++visited;
     if (op[v] == DS_PRAM_LEAF) {
       j.leaves[j.nl++] = v;
       continue;
     }
     if (j.par[j.l[v]] != PR_NONE || j.par[j.r[v]] != PR_NONE ||
         j.l[v] == root || j.r[v] == root || top + 2 > n) {
-      ds_context_free(context, buf);
-      ds_context_free(context, j.fa);
-      ds_context_free(context, j.left_child);
-      return DS_ERR_INVALID;
+      st = DS_ERR_INVALID;
+      goto tree_done;
     }
     j.par[j.l[v]] = v;
     j.par[j.r[v]] = v;
@@ -753,27 +791,43 @@ ds_status_t ds_pram_expr_eval_on(const ds_executor_t *ex, const size_t *left,
     stack[top++] = j.r[v];
     stack[top++] = j.l[v];
   }
+  if (visited != n) {
+    st = DS_ERR_INVALID;
+    goto tree_done;
+  }
   /* rake rounds: odd-numbered left leaves, then odd-numbered right leaves,
    * then the survivors compacted in order */
   while (j.nl > 1) {
     size_t t;
     size_t sum = 0;
     size_t *tmp;
-    j.tasks = ds_executor_tasks(ex, (j.nl + 1) / 2);
+    j.tasks = ds_executor_tasks(&schedule, (j.nl + 1) / 2);
     j.phase = 0;
-    ds_executor_run(ex, j.tasks, pr_tree_task, &j);
+    st = ds_executor_run(&schedule, j.tasks, pr_tree_task, &j);
+    if (st != DS_OK) {
+      goto tree_done;
+    }
     j.phase = 1;
-    ds_executor_run(ex, j.tasks, pr_tree_task, &j);
-    j.tasks = ds_executor_tasks(ex, j.nl);
+    st = ds_executor_run(&schedule, j.tasks, pr_tree_task, &j);
+    if (st != DS_OK) {
+      goto tree_done;
+    }
+    j.tasks = ds_executor_tasks(&schedule, j.nl);
     j.phase = 2;
-    ds_executor_run(ex, j.tasks, pr_tree_task, &j);
+    st = ds_executor_run(&schedule, j.tasks, pr_tree_task, &j);
+    if (st != DS_OK) {
+      goto tree_done;
+    }
     for (t = 0; t < j.tasks; t++) {
       size_t c = j.count[t];
       j.count[t] = sum;
       sum += c;
     }
     j.phase = 3;
-    ds_executor_run(ex, j.tasks, pr_tree_task, &j);
+    st = ds_executor_run(&schedule, j.tasks, pr_tree_task, &j);
+    if (st != DS_OK) {
+      goto tree_done;
+    }
     tmp = j.leaves;
     j.leaves = j.leaves2;
     j.leaves2 = tmp;
@@ -781,13 +835,13 @@ ds_status_t ds_pram_expr_eval_on(const ds_executor_t *ex, const size_t *left,
     rounds++;
   }
   *out_value = j.fa[j.root] * value[j.root] + j.fb[j.root];
-  ds_context_free(context, buf);
-  ds_context_free(context, j.fa);
-  ds_context_free(context, j.left_child);
   if (out_rounds != NULL) {
     *out_rounds = rounds;
   }
-  return DS_OK;
+tree_done:
+  ds_context_free(context, buf);
+  ds_context_free(context, j.fa);
+  return st;
 }
 
 ds_status_t ds_pram_expr_eval(const size_t *left, const size_t *right,

@@ -15,7 +15,8 @@ extern "C" {
 /* Locale/domain/key catalogs and diagnostic rendering. Text remains UTF-8
  * bytes; translation does not mutate the process locale. Registered strings
  * are owned copies. Formatter/provider user data is borrowed. A translator is
- * externally synchronized.
+ * exclusive during calls. Readers can share a frozen catalog. Each
+ * reader owns its locale, recursion depth and delivery state.
  *
  * Local entries override an optional provider; within a locale later sets
  * replace earlier ones (module catalogs first, application overrides last).
@@ -69,6 +70,8 @@ typedef struct ds_i18n_config {
 } ds_i18n_config_t;
 struct ds_i18n {
   ds_map_t catalog;
+  const ds_i18n_t *source; /* borrowed frozen owner for a reader */
+  bool frozen;
   ds_i18n_record_t *first;
   ds_context_t *context;
   char *locale;
@@ -91,7 +94,23 @@ typedef struct ds_i18n_text {
 void ds_i18n_config_init(ds_i18n_config_t *config);
 ds_status_t ds_i18n_init(ds_i18n_t *translator,
                          const ds_i18n_config_t *config);
-void ds_i18n_destroy(ds_i18n_t *translator);
+/* Freeze the local entries for sharing. This is permanent. The backend
+ * must advertise DS_MAP_CONCURRENT_GET. Initialize a separate reader
+ * per worker, then destroy readers before destroying the frozen owner.
+ * The owner must stay at the same address. No reader counts or locks.
+ * A reader borrows only the entries and their formatter state. Its config
+ * supplies independent settings (NULL gives the normal defaults). Leave
+ * config.map NULL or select the owner's backend. Call shared formatters
+ * only when their user data also permits concurrent calls.
+ *
+ * Frozen owners and readers reject changes to entries. Both can still
+ * select a locale. Destroying a translator during a callback returns
+ * DS_ERR_STATE. Always initialize fresh storage, never a live handle. */
+ds_status_t ds_i18n_freeze(ds_i18n_t *translator);
+ds_status_t ds_i18n_init_reader(ds_i18n_t *reader,
+                                const ds_i18n_t *frozen_catalog,
+                                const ds_i18n_config_t *config);
+ds_status_t ds_i18n_destroy(ds_i18n_t *translator);
 ds_status_t ds_i18n_set_locale(ds_i18n_t *translator, const char *locale);
 /* DS_OK on insertion, DS_EXISTS on replacement; failure changes nothing. */
 ds_status_t ds_i18n_set(ds_i18n_t *translator, const char *locale,
@@ -121,7 +140,7 @@ ds_status_t ds_i18n_has(ds_i18n_t *translator, const char *domain,
 /* Enumerates locally registered entries in reverse insertion order. The
  * callback must not modify the catalog; false stops with DS_STOP. */
 ds_status_t ds_i18n_catalog_walk(
-    const ds_i18n_t *translator,
+    ds_i18n_t *translator,
     bool (*visit)(const char *locale, const char *domain, const char *key,
                   const ds_i18n_message_t *message, void *user),
     void *user);
@@ -140,7 +159,8 @@ ds_status_t ds_i18n_interpolate(ds_i18n_writer_t *writer, const char *text,
                                 const ds_diagnostic_arg_t *args, size_t count);
 /* out must be initialized. DS_OK publishes complete text; a failure leaves
  * out unchanged. Missing entries emit NOTICE and render fallback, else key
- * or empty text according to config. Nested rendering has a depth limit. */
+ * or empty text according to config. A configured sink failure stops
+ * rendering and preserves out. Nested rendering has a depth limit. */
 ds_status_t ds_i18n_translate(ds_i18n_t *translator, const char *domain,
                               const char *key, const ds_diagnostic_arg_t *args,
                               size_t count, const char *fallback,

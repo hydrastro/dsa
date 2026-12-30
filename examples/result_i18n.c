@@ -70,19 +70,22 @@ static ds_status_t format_files(const ds_i18n_request_t *request,
   return ds_i18n_interpolate(writer, text, request->args, request->arg_count);
 }
 
-static void print_event(ds_diagnostic_sink_t *sink,
-                        const ds_diagnostic_t *event) {
+static ds_status_t print_event(ds_diagnostic_sink_t *sink,
+                               const ds_diagnostic_t *event) {
   ds_i18n_t *translator = (ds_i18n_t *)sink->user;
   ds_i18n_text_t text;
   ds_status_t st;
   ds_i18n_text_init(&text, NULL);
   st = ds_i18n_render_diagnostic(translator, event, &text);
   if (st == DS_OK) {
-    printf("  %s\n", ds_i18n_text_cstr(&text));
+    if (printf("  %s\n", ds_i18n_text_cstr(&text)) < 0) {
+      st = DS_ERR_IO;
+    }
   } else {
     fprintf(stderr, "diagnostic rendering failed: %d\n", (int)st);
   }
   ds_i18n_text_destroy(&text);
+  return st;
 }
 
 #define TRY(call)                                                             \
@@ -151,10 +154,10 @@ int main(void) {
   sink.emit = print_event;
   sink.user = &translator;
   puts("English:");
-  ds_result_drain_to(&accepted, &sink);
+  TRY(ds_result_drain_to(&accepted, &sink));
   TRY(ds_i18n_set_locale(&translator, "it"));
   puts("Italian (same result, rendered again):");
-  ds_result_drain_to(&accepted, &sink);
+  TRY(ds_result_drain_to(&accepted, &sink));
 
   formatter.text = NULL;
   formatter.format = format_files;

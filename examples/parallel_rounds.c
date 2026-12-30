@@ -25,8 +25,8 @@ static unsigned long step(unsigned long *seed) {
 }
 
 /* runs the tasks in a random order: a scheduler that promises nothing */
-static void scrambled_run(void *self, size_t tasks, ds_task_fn task,
-                          void *arg) {
+static ds_status_t scrambled_run(void *self, size_t tasks, ds_task_fn task,
+                                 void *arg) {
   scrambler_t *s = (scrambler_t *)self;
   size_t order[256], i;
   for (i = 0; i < tasks && i < 256; i++) {
@@ -42,6 +42,7 @@ static void scrambled_run(void *self, size_t tasks, ds_task_fn task,
   }
   s->steps++;
   s->tasks += tasks;
+  return DS_OK;
 }
 
 static size_t next_of[N], rank_a[N], rank_b[N], perm[N];

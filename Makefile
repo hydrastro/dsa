@@ -71,8 +71,9 @@ SUCCINCT_EXAMPLES := frame_checksum sparse_wavelet succinct_structures succinct_
 # Separate objects let an application build hosted and heap-free archives
 # together. The embedded target runs no target executable during the build.
 LIB_EMBEDDED := $(BUILD_DIR)/libdsa-embedded.a
-EMBEDDED_CORE := $(SUCCINCT_CORE) diagnostic_log iter result schema stage
-EMBEDDED_ALGO := $(SUCCINCT_ALGO) combinatorics elem hash numeric sequence
+EMBEDDED_CORE := $(SUCCINCT_CORE) diagnostic_log executor iter result schema stage
+EMBEDDED_ALGO := $(SUCCINCT_ALGO) combinatorics elem hash numeric \
+                 parallel_sim scan sequence
 EMBEDDED_STRUCTURES := $(SUCCINCT_STRUCTURES) aho_corasick array_deque \
                        circular_buffer deque dlist fenwick_tree list queue \
                        ring_list rrb_vector segment_tree stack vec \
@@ -83,7 +84,7 @@ EMBEDDED_STRUCTURES := $(SUCCINCT_STRUCTURES) aho_corasick array_deque \
                        persistent_trie persistent_vector binomial_heap \
                        fibonacci_heap hollow_heap meldable_heap min_max_heap \
                        pairing_heap pq_iface rank_pairing_heap shadow_heap \
-                       strict_fibonacci_heap
+                       strict_fibonacci_heap timer_wheel
 EMBEDDED_OBJ := $(addprefix $(BUILD_DIR)/embedded/obj/core/,$(addsuffix .o,$(EMBEDDED_CORE))) \
                 $(addprefix $(BUILD_DIR)/embedded/obj/algorithms/,$(addsuffix .o,$(EMBEDDED_ALGO))) \
                 $(addprefix $(BUILD_DIR)/embedded/obj/structures/,$(addsuffix .o,$(EMBEDDED_STRUCTURES)))

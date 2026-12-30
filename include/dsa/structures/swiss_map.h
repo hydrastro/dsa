@@ -34,7 +34,10 @@
  * Pointers and slot cursors expire on insertion, removal, clear, reserve,
  * compaction or destruction (including failed mutations, conservatively).
  * Complexity: expected O(1) get, put, remove; O(capacity) iteration and
- * rehash. Concurrency: a map may be used by one thread at a time.
+ * rehash.
+ * Concurrency: get calls on a published, unmodified table can overlap
+ * with concurrency-safe callbacks. Treat returned values as read-only.
+ * Serialize all other access.
  */
 
 #include <dsa/core/common.h>

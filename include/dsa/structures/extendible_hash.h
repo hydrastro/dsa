@@ -24,7 +24,9 @@
  *
  * Complexity: O(bucket_capacity) get, put, remove (plus an occasional
  * directory doubling or halving).
- * Concurrency: a map may be used by one thread at a time.
+ * Concurrency: get calls on a published, unmodified table can overlap
+ * with concurrency-safe callbacks. Treat returned values as read-only.
+ * Serialize all other access.
  */
 
 #include <dsa/core/common.h>

@@ -86,6 +86,9 @@ The archive also contains the seven hash-map backends, the four ordered
 backends, X-fast and Y-fast tries, and invertible Bloom lookup tables.
 You can also use the persistent vectors, HAMT, red-black tree, trie, finger
 tree and the priority queue interface with all 17 built-in backends.
+The timing wheel uses intrusive timers and fixed storage. Scans and PRAM
+operations use the same executor interface as the hosted library. Supply
+a context with storage for algorithms that need temporary arrays.
 Use this archive on its own. The objects in `build/embedded/obj` have their
 own compiler settings, so you can also build the full library in the same
 source tree.

@@ -18,13 +18,14 @@ static void concatenate(void *out, const void *left, const void *right,
 }
 /* A small deterministic executor runs each round in reverse task order.
  * A thread pool can implement the same interface, joining before return. */
-static void reverse_round(void *self, size_t tasks, ds_task_fn task,
-                          void *arg) {
+static ds_status_t reverse_round(void *self, size_t tasks, ds_task_fn task,
+                                 void *arg) {
   size_t *rounds = (size_t *)self;
   (*rounds)++;
   while (tasks > 0) {
     task(--tasks, arg);
   }
+  return DS_OK;
 }
 int main(void) {
   digits_t input[7], output[7], scratch[7], total;

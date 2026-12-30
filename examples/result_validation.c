@@ -65,10 +65,13 @@ static ds_status_t combine_issues(const ds_result_value_t *a,
   return ds_result_value_from_schema(out, &issues, &schema,
                                      (ds_context_t *)user);
 }
-static void print_record(ds_diagnostic_sink_t *sink,
-                         const ds_diagnostic_t *d) {
+static ds_status_t print_record(ds_diagnostic_sink_t *sink,
+                                const ds_diagnostic_t *d) {
   (void)sink;
-  printf("  %s: %s\n", d->id, ds_diagnostic_level_name(d->level));
+  if (printf("  %s: %s\n", d->id, ds_diagnostic_level_name(d->level)) < 0) {
+    return DS_ERR_IO;
+  }
+  return DS_OK;
 }
 static ds_status_t run(int age, int quota, bool flat, bool right_flat,
                        ds_context_t *context) {

@@ -63,10 +63,17 @@ unavailable. The adapter for a pair of allocation functions requires
 matching allocation and release functions. See [component contracts](contracts.md)
 for resource traits and rules for moving storage between owners.
 
-Containers and reference counts do not supply synchronization. Protect shared
-mutable containers, callback state and contexts as a whole, including lookup
-followed by use of a borrowed pointer. Independent explicit contexts avoid
-sharing the default context's diagnostic/error state.
+Protect shared mutable containers and reference counts, including lookup
+followed by use of a borrowed pointer. The default context leaves last-error
+recording off. Give each worker an explicit context, or use a
+[reporter provider](diagnostics.md#context-errors) with a shared context.
+
+A [custom executor](../include/dsa/core/executor.h) runs one round of
+independent tasks per call. Return `DS_OK` only after every task ran once.
+If submission fails, join all work already started before returning the
+error. Scans and PRAM operations preserve caller outputs on a failed round.
+Their scratch space may change. Combine functions and shared callback state
+must be safe to use concurrently. See [parallel rounds](../examples/parallel_rounds.c).
 
 ## Configure complex structures once
 

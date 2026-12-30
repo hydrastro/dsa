@@ -346,7 +346,7 @@ ds_status_t ds_i18n_catalog_load_memory(ds_i18n_t *t,
   if (t == NULL || (data == NULL && size != 0)) {
     return DS_ERR_NULL;
   }
-  if (t->catalog.ops == NULL || t->depth != 0) {
+  if (t->catalog.ops == NULL || t->frozen || t->depth != 0) {
     return DS_ERR_STATE;
   }
   if (format != DS_I18N_CATALOG_TSV && format != DS_I18N_CATALOG_JSON) {
@@ -409,7 +409,7 @@ ds_status_t ds_i18n_catalog_load(ds_i18n_t *t, ds_i18n_catalog_format_t format,
   if (t == NULL || read == NULL) {
     return DS_ERR_NULL;
   }
-  if (t->catalog.ops == NULL || t->depth != 0) {
+  if (t->catalog.ops == NULL || t->frozen || t->depth != 0) {
     return DS_ERR_STATE;
   }
   if (format != DS_I18N_CATALOG_TSV && format != DS_I18N_CATALOG_JSON) {
@@ -425,7 +425,9 @@ ds_status_t ds_i18n_catalog_load(ds_i18n_t *t, ds_i18n_catalog_format_t format,
   st = ds_vec_init(&bytes, 1, t->context);
   while (st == DS_OK) {
     size_t count = 0;
+    t->depth++;
     st = read(user, chunk, sizeof(chunk), &count);
+    t->depth--;
     if (st > DS_OK || count > sizeof(chunk)) {
       st = DS_ERR_CALLBACK;
     }
@@ -469,6 +471,7 @@ ds_status_t ds_i18n_catalog_file_write(void *stream, const void *buffer,
 }
 
 typedef struct ic_output {
+  ds_i18n_t *translator;
   ds_i18n_catalog_format_t format;
   const char *locale, *domain;
   ds_i18n_catalog_write_fn write;
@@ -479,7 +482,13 @@ typedef struct ic_output {
 
 static void ic_write(ic_output_t *s, const char *text, size_t count) {
   if (s->status == DS_OK && count != 0) {
+    /* The header and trailer are written outside the catalog walk. */
+    unsigned previous = s->translator->depth;
+    if (previous == 0) {
+      s->translator->depth = 1;
+    }
     s->status = s->write(s->user, text, count);
+    s->translator->depth = previous;
     if (s->status > DS_OK) {
       s->status = DS_ERR_CALLBACK;
     }
@@ -570,7 +579,7 @@ static bool ic_save_entry(const char *locale, const char *domain,
   return s->status == DS_OK;
 }
 
-ds_status_t ds_i18n_catalog_save(const ds_i18n_t *t,
+ds_status_t ds_i18n_catalog_save(ds_i18n_t *t,
                                  ds_i18n_catalog_format_t format,
                                  const char *locale, const char *domain,
                                  ds_i18n_catalog_write_fn write, void *user) {
@@ -578,7 +587,7 @@ ds_status_t ds_i18n_catalog_save(const ds_i18n_t *t,
   if (t == NULL || write == NULL) {
     return DS_ERR_NULL;
   }
-  if (t->catalog.ops == NULL) {
+  if ((t->catalog.ops == NULL && t->source == NULL) || t->depth != 0) {
     return DS_ERR_STATE;
   }
   if (format != DS_I18N_CATALOG_TSV && format != DS_I18N_CATALOG_JSON) {
@@ -588,6 +597,7 @@ ds_status_t ds_i18n_catalog_save(const ds_i18n_t *t,
     return DS_ERR_NULL;
   }
   DS_RESET_OBJECT(ic_output_t, s);
+  s.translator = t;
   s.format = format;
   s.locale = locale;
   s.domain = domain;

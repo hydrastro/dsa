@@ -66,7 +66,7 @@ ds_status_t ds_i18n_catalog_load(ds_i18n_t *translator,
  * Strings and iteration order follow the local catalog; output is UTF-8.
  * The writer must not mutate/destroy the translator. No implicit fflush/fsync.
  */
-ds_status_t ds_i18n_catalog_save(const ds_i18n_t *translator,
+ds_status_t ds_i18n_catalog_save(ds_i18n_t *translator,
                                  ds_i18n_catalog_format_t format,
                                  const char *locale, const char *domain,
                                  ds_i18n_catalog_write_fn write, void *user);

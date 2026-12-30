@@ -1,10 +1,23 @@
 #include "core/reset.h"
 #include "core/coordinates.h"
+#include "core/spatial_heap.h"
 #include <dsa/structures/quadtree.h>
-#include <math.h>
+#include <float.h>
 #include <string.h>
 
 #define QT_NONE ((size_t)-1)
+#define RT_DEPTH_LIMIT 200
+#define RT_CELL_WORDS 144
+
+static bool qt_finite(double x) { return x >= -DBL_MAX && x <= DBL_MAX; }
+
+/* Splitting a box with endpoints of opposite signs must not overflow. */
+static double rt_half(double lo, double hi) {
+  if (lo < 0.0 && hi > 0.0) {
+    return (hi + lo) / 2.0;
+  }
+  return lo + (hi - lo) / 2.0;
+}
 
 /* ---- region trees (PR quadtree, octree, bintree)
  * ----------------------------
@@ -27,7 +40,7 @@ ds_status_t ds_regtree_init(ds_regtree_t *t, size_t dim,
     return DS_ERR_INVALID;
   }
   for (a = 0; a < dim; a++) {
-    if (!(lo[a] < hi[a])) {
+    if (!qt_finite(lo[a]) || !qt_finite(hi[a]) || !(lo[a] < hi[a])) {
       return DS_ERR_INVALID;
     }
   }
@@ -36,7 +49,10 @@ ds_status_t ds_regtree_init(ds_regtree_t *t, size_t dim,
   t->mode = mode;
   t->fanout = mode == DS_REGTREE_ALL_AXES ? (size_t)1 << dim : 2;
   t->bucket = bucket;
-  t->max_depth = max_depth == 0 ? 32 : (max_depth > 200 ? 200 : max_depth);
+  t->max_depth = max_depth == 0 ? 32 : max_depth;
+  if (t->max_depth > RT_DEPTH_LIMIT) {
+    t->max_depth = RT_DEPTH_LIMIT;
+  }
   for (a = 0; a < dim; a++) {
     t->lo[a] = lo[a];
     t->hi[a] = hi[a];
@@ -48,8 +64,7 @@ ds_status_t ds_regtree_init(ds_regtree_t *t, size_t dim,
   t->child = (size_t *)ds_context_alloc(context, 16 * 4 * sizeof(size_t));
   t->depth = (unsigned char *)ds_context_alloc(context, 16);
   if (t->child == NULL || t->depth == NULL) {
-    ds_context_free(context, t->child);
-    ds_context_free(context, t->depth);
+    ds_regtree_destroy(t);
     return DS_ERR_ALLOC;
   }
   t->parent = t->child + 16;
@@ -74,12 +89,7 @@ void ds_regtree_destroy(ds_regtree_t *t) {
   ds_context_free(t->context, t->coord);
   ds_context_free(t->context, t->value);
   ds_context_free(t->context, t->pnext);
-  ds_context_free(t->context, t->stack);
-  t->child = t->parent = t->count = t->head = NULL;
-  t->depth = NULL;
-  t->coord = NULL;
-  t->value = t->pnext = t->stack = NULL;
-  t->nodes = t->points = t->size = 0;
+  DS_RESET_OBJECT(ds_regtree_t, *t);
 }
 
 size_t ds_regtree_size(const ds_regtree_t *t) {
@@ -148,7 +158,7 @@ static size_t rt_which(const ds_regtree_t *t, const double *p, double *lo,
   double mid;
   if (t->mode == DS_REGTREE_BINTREE) {
     a = dep % t->dim;
-    mid = lo[a] + (hi[a] - lo[a]) / 2.0;
+    mid = rt_half(lo[a], hi[a]);
     if (p[a] >= mid) {
       lo[a] = mid;
       return 1;
@@ -157,7 +167,7 @@ static size_t rt_which(const ds_regtree_t *t, const double *p, double *lo,
     return 0;
   }
   for (a = 0; a < t->dim; a++) {
-    mid = lo[a] + (hi[a] - lo[a]) / 2.0;
+    mid = rt_half(lo[a], hi[a]);
     if (p[a] >= mid) {
       c |= (size_t)1 << a;
       lo[a] = mid;
@@ -175,7 +185,7 @@ static void rt_child_box(const ds_regtree_t *t, size_t c, double *lo,
   double mid;
   if (t->mode == DS_REGTREE_BINTREE) {
     a = dep % t->dim;
-    mid = lo[a] + (hi[a] - lo[a]) / 2.0;
+    mid = rt_half(lo[a], hi[a]);
     if (c) {
       lo[a] = mid;
     } else {
@@ -184,7 +194,7 @@ static void rt_child_box(const ds_regtree_t *t, size_t c, double *lo,
     return;
   }
   for (a = 0; a < t->dim; a++) {
-    mid = lo[a] + (hi[a] - lo[a]) / 2.0;
+    mid = rt_half(lo[a], hi[a]);
     if ((c >> a) & 1u) {
       lo[a] = mid;
     } else {
@@ -203,6 +213,9 @@ static ds_status_t rt_point(ds_regtree_t *t, const double *p, size_t value,
     t->point_free = t->pnext[i];
   } else {
     if (t->points == t->point_capacity) {
+      if (t->point_capacity > (size_t)-1 / 2) {
+        return DS_ERR_OVERFLOW;
+      }
       cap = t->point_capacity < 16 ? 16 : t->point_capacity * 2;
       if (cap > ((size_t)-1) / (t->dim * sizeof(double))) {
         return DS_ERR_OVERFLOW;
@@ -247,6 +260,7 @@ ds_status_t ds_regtree_insert(ds_regtree_t *t, const double *point,
   size_t q;
   size_t nq;
   size_t c;
+  double saved[DS_REGTREE_MAX_DIM];
   ds_status_t st;
   if (t == NULL || point == NULL) {
     return DS_ERR_NULL;
@@ -258,6 +272,9 @@ ds_status_t ds_regtree_insert(ds_regtree_t *t, const double *point,
     lo[a] = t->lo[a];
     hi[a] = t->hi[a];
   }
+  /* A point borrowed from this tree can move when the pool grows. */
+  memcpy(saved, point, t->dim * sizeof(double));
+  point = saved;
   st = rt_point(t, point, value, &p);
   if (st != DS_OK) {
     return st;
@@ -304,26 +321,6 @@ ds_status_t ds_regtree_insert(ds_regtree_t *t, const double *point,
   return DS_OK;
 }
 
-static ds_status_t rt_stack(ds_regtree_t *t, size_t need) {
-  void *p;
-  size_t cap;
-  if (need <= t->stack_capacity) {
-    return DS_OK;
-  }
-  cap = t->stack_capacity < 64 ? 64 : t->stack_capacity;
-  while (cap < need) {
-    cap *= 2;
-  }
-  p = ds_context_resize_array(
-      t->context, t->stack, t->stack_capacity, cap, sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
-  }
-  t->stack = (size_t *)p;
-  t->stack_capacity = cap;
-  return DS_OK;
-}
-
 ds_status_t ds_regtree_remove(ds_regtree_t *t, const double *point,
                               size_t value) {
   double lo[DS_REGTREE_MAX_DIM];
@@ -333,8 +330,6 @@ ds_status_t ds_regtree_remove(ds_regtree_t *t, const double *point,
   size_t q;
   size_t prev = QT_NONE;
   size_t u;
-  size_t top;
-  ds_status_t st;
   if (t == NULL || point == NULL) {
     return DS_ERR_NULL;
   }
@@ -378,80 +373,36 @@ ds_status_t ds_regtree_remove(ds_regtree_t *t, const double *point,
   if (q == QT_NONE) {
     return DS_OK;
   }
-  /* gather the subtree's points into q, then release its blocks */
-  {
-    size_t *blocks;
-    size_t nb = 0;
-    size_t gathered = QT_NONE;
-    size_t i;
-    st = rt_stack(t, t->nodes + 1);
-    blocks = (size_t *)ds_context_alloc_array(
-        t->context, t->nodes, sizeof(size_t));
-    if (st != DS_OK || blocks == NULL) {
-      ds_context_free(t->context, blocks);
-      return DS_OK; /* still correct, just not collapsed */
+  /* Walk bottom-up. Release each sibling block only after the last
+   * child. The parent link is still available when leaving a block. */
+  v = q;
+  t->head[q] = QT_NONE;
+  for (;;) {
+    while (t->child[v] != QT_NONE) {
+      v = t->child[v];
     }
-    top = 0;
-    t->stack[top++] = q;
-    while (top > 0) {
-      size_t w = t->stack[--top];
-      size_t c;
-      size_t r;
-      size_t nr;
-      if (t->child[w] == QT_NONE) {
-        for (r = t->head[w]; r != QT_NONE; r = nr) {
-          nr = t->pnext[r];
-          t->pnext[r] = gathered;
-          gathered = r;
-        }
-        t->head[w] = QT_NONE;
-        continue;
+    while (t->head[v] != QT_NONE) {
+      size_t r = t->head[v];
+      t->head[v] = t->pnext[r];
+      t->pnext[r] = t->head[q];
+      t->head[q] = r;
+    }
+    while (v != q) {
+      size_t parent = t->parent[v];
+      size_t block = t->child[parent];
+      if (v - block + 1 < t->fanout) {
+        ++v;
+        break;
       }
-      blocks[nb++] = t->child[w];
-      for (c = 0; c < t->fanout; c++) {
-        t->stack[top++] = t->child[w] + c;
-      }
+      t->child[block] = t->node_free;
+      t->node_free = block;
+      v = parent;
     }
-    for (i = 0; i < nb; i++) {
-      t->child[blocks[i]] = t->node_free;
-      t->node_free = blocks[i];
+    if (v == q) {
+      break;
     }
-    ds_context_free(t->context, blocks);
-    t->child[q] = QT_NONE;
-    t->head[q] = gathered;
   }
-  return DS_OK;
-}
-
-/* Frames for box traversals: node index on t->stack, its box in a
- * parallel double array (2 * dim per frame). */
-typedef struct rt_frames {
-  double *box;
-  size_t cap;
-} rt_frames_t;
-
-static ds_status_t rt_frames_need(ds_regtree_t *t, rt_frames_t *f,
-                                  size_t need) {
-  void *p;
-  size_t cap;
-  ds_status_t st = rt_stack(t, need);
-  if (st != DS_OK) {
-    return st;
-  }
-  if (need <= f->cap) {
-    return DS_OK;
-  }
-  cap = f->cap < 64 ? 64 : f->cap;
-  while (cap < need) {
-    cap *= 2;
-  }
-  p = ds_context_resize_array(
-      t->context, f->box, f->cap, cap, 2 * t->dim * sizeof(double));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
-  }
-  f->box = (double *)p;
-  f->cap = cap;
+  t->child[q] = QT_NONE;
   return DS_OK;
 }
 
@@ -466,129 +417,6 @@ static bool rt_inside(const ds_regtree_t *t, const double *p,
   return true;
 }
 
-/* mode 0: visit, mode 1: count (using subtree counts) */
-static ds_status_t rt_box_walk(ds_regtree_t *t, const double *qlo,
-                               const double *qhi, int mode,
-                               ds_spatial_visit_func_t visit, void *user,
-                               size_t *count) {
-  rt_frames_t f;
-  size_t top = 0;
-  size_t d = t->dim;
-  size_t a;
-  size_t c;
-  ds_status_t st = DS_OK;
-  f.box = NULL;
-  f.cap = 0;
-  *count = 0;
-  st = rt_frames_need(t, &f, 1);
-  if (st != DS_OK) {
-    return st;
-  }
-  t->stack[0] = 0;
-  memcpy(f.box, t->lo, d * sizeof(double));
-  memcpy(f.box + d, t->hi, d * sizeof(double));
-  top = 1;
-  while (top > 0 && st == DS_OK) {
-    size_t v = t->stack[--top];
-    double *lo = f.box + top * 2 * d;
-    double *hi = lo + d;
-    bool disjoint = false;
-    bool contained = true;
-    for (a = 0; a < d; a++) {
-      if (hi[a] < qlo[a] || lo[a] > qhi[a]) {
-        disjoint = true;
-      }
-      if (lo[a] < qlo[a] || hi[a] > qhi[a]) {
-        contained = false;
-      }
-    }
-    if (disjoint || t->count[v] == 0) {
-      continue;
-    }
-    if (mode == 1 && contained) {
-      *count += t->count[v];
-      continue;
-    }
-    if (t->child[v] == QT_NONE) {
-      size_t q;
-      for (q = t->head[v]; q != QT_NONE; q = t->pnext[q]) {
-        if (rt_inside(t, rt_pt(t, q), qlo, qhi)) {
-          (*count)++;
-          if (mode == 0 && !visit(rt_pt(t, q), t->value[q], user)) {
-            st = DS_STOP;
-            break;
-          }
-        }
-      }
-      continue;
-    }
-    st = rt_frames_need(t, &f, top + t->fanout);
-    if (st != DS_OK) {
-      break;
-    }
-    lo = f.box + top * 2 * d; /* the buffer may have moved */
-    {
-      double plo[DS_REGTREE_MAX_DIM];
-      double phi[DS_REGTREE_MAX_DIM];
-      memcpy(plo, lo, d * sizeof(double));
-      memcpy(phi, lo + d, d * sizeof(double));
-      for (c = t->fanout; c-- > 0;) {
-        double *clo = f.box + top * 2 * d;
-        memcpy(clo, plo, d * sizeof(double));
-        memcpy(clo + d, phi, d * sizeof(double));
-        rt_child_box(t, c, clo, clo + d, t->depth[v]);
-        t->stack[top++] = t->child[v] + c;
-      }
-    }
-  }
-  ds_context_free(t->context, f.box);
-  return st;
-}
-
-ds_status_t ds_regtree_query(ds_regtree_t *t, const double *qlo,
-                             const double *qhi, ds_spatial_visit_func_t visit,
-                             void *user) {
-  size_t n;
-  if (t == NULL || qlo == NULL || qhi == NULL || visit == NULL) {
-    return DS_ERR_NULL;
-  }
-  return rt_box_walk(t, qlo, qhi, 0, visit, user, &n);
-}
-
-size_t ds_regtree_count(ds_regtree_t *t, const double *qlo,
-                        const double *qhi) {
-  size_t n = 0;
-  if (t == NULL || qlo == NULL || qhi == NULL) {
-    return 0;
-  }
-  (void)rt_box_walk(t, qlo, qhi, 1, NULL, NULL, &n);
-  return n;
-}
-
-size_t ds_regtree_leaves(const ds_regtree_t *t) {
-  size_t v;
-  size_t n = 0;
-  size_t f;
-  unsigned char *freed;
-  if (t == NULL) {
-    return 0;
-  }
-  freed = (unsigned char *)ds_context_calloc(t->context, t->nodes + 1, 1);
-  if (freed == NULL) {
-    return 0;
-  }
-  for (f = t->node_free; f != QT_NONE; f = t->child[f]) {
-    for (v = 0; v < t->fanout; v++) {
-      freed[f + v] = 1;
-    }
-  }
-  for (v = 0; v < t->nodes; v++) {
-    n += !freed[v] && t->child[v] == QT_NONE;
-  }
-  ds_context_free(t->context, freed);
-  return n;
-}
-
 static double rt_mindist2(const ds_regtree_t *t, const double *q,
                           const double *lo, const double *hi) {
   size_t a;
@@ -601,18 +429,196 @@ static double rt_mindist2(const ds_regtree_t *t, const double *q,
   return s;
 }
 
-ds_status_t ds_regtree_nearest(ds_regtree_t *t, const double *q, size_t k,
+typedef struct rt_request {
+  const double *lo; /* query point for nearest */
+  const double *hi;
+  ds_spatial_visit_func_t visit;
+  void *user;
+  size_t count;
+  size_t k; /* zero for a window query or count */
+  double *dist;
+  size_t *ids;
+} rt_request_t;
+
+static bool rt_skip(const ds_regtree_t *t, size_t v, const double *cell,
+                    rt_request_t *r) {
+  const double *hi = cell + t->dim;
+  bool covered = true;
+  size_t a;
+  if (t->count[v] == 0) {
+    return true;
+  }
+  if (r->k != 0) {
+    return r->count == r->k &&
+           rt_mindist2(t, r->lo, cell, hi) >= r->dist[0];
+  }
+  for (a = 0; a < t->dim; ++a) {
+    if (hi[a] < r->lo[a] || cell[a] > r->hi[a]) {
+      return true;
+    }
+    if (cell[a] < r->lo[a] || hi[a] > r->hi[a]) {
+      covered = false;
+    }
+  }
+  if (covered && r->visit == NULL) {
+    r->count += t->count[v];
+    return true;
+  }
+  return false;
+}
+
+static ds_status_t rt_report(const ds_regtree_t *t, size_t v,
+                             rt_request_t *r) {
+  size_t p;
+  for (p = t->head[v]; p != QT_NONE; p = t->pnext[p]) {
+    const double *point = rt_pt(t, p);
+    if (r->k != 0) {
+      double d2 = 0.0;
+      size_t a;
+      for (a = 0; a < t->dim; ++a) {
+        double delta = point[a] - r->lo[a];
+        d2 += delta * delta;
+      }
+      spatial_offer(r->ids, r->dist, &r->count, r->k, p, d2);
+    } else if (rt_inside(t, point, r->lo, r->hi)) {
+      ++r->count;
+      if (r->visit != NULL && !r->visit(point, t->value[p], r->user)) {
+        return DS_STOP;
+      }
+    }
+  }
+  return DS_OK;
+}
+
+/* A path contains at most 200 child numbers, each in [0,255]. Save
+ * complete cells at regular intervals and replay the intervening splits
+ * on ascent. With the default 2D depth, every parent cell is cached.
+ * Replaying the same midpoint operations preserves rounding at boundaries. */
+static ds_status_t rt_walk(const ds_regtree_t *t, rt_request_t *r) {
+  double saved[RT_CELL_WORDS];
+  double cell[2 * DS_REGTREE_MAX_DIM];
+  unsigned char path[RT_DEPTH_LIMIT];
+  unsigned char first[RT_DEPTH_LIMIT];
+  size_t v = 0;
+  size_t d = t->dim;
+  size_t width = 2 * d;
+  size_t dep = 0;
+  size_t next = 0;
+  size_t stride;
+  size_t axis;
+  if (t->nodes == 0 || d == 0 || t->max_depth == 0) {
+    return DS_ERR_STATE;
+  }
+  for (axis = 0; axis < d; ++axis) {
+    if (r->k == 0) {
+      if (!(r->lo[axis] <= r->hi[axis])) {
+        return DS_OK;
+      }
+    } else if (!qt_finite(r->lo[axis])) {
+      return DS_ERR_RANGE;
+    }
+  }
+  stride = 1 + (t->max_depth - 1) / (RT_CELL_WORDS / width);
+  memcpy(cell, t->lo, d * sizeof(double));
+  memcpy(cell + d, t->hi, d * sizeof(double));
+  for (;;) {
+    if (next == 0) {
+      if (rt_skip(t, v, cell, r)) {
+        next = t->fanout;
+      } else if (t->child[v] == QT_NONE) {
+        ds_status_t st = rt_report(t, v, r);
+        if (st != DS_OK) {
+          return st;
+        }
+        next = t->fanout;
+      } else {
+        if (dep % stride == 0) {
+          memcpy(saved + (dep / stride) * width, cell, width * sizeof(double));
+        }
+        first[dep] = 0;
+        if (r->k != 0) {
+          double copy[2 * DS_REGTREE_MAX_DIM];
+          memcpy(copy, cell, width * sizeof(double));
+          first[dep] = (unsigned char)rt_which(t, r->lo, copy, copy + d, dep);
+        }
+      }
+    }
+    /* XOR visits the query's own cell first, then each sibling once. */
+    while (next < t->fanout &&
+           t->count[t->child[v] + (next ^ first[dep])] == 0) {
+      ++next;
+    }
+    if (next < t->fanout) {
+      size_t c = next ^ first[dep];
+      path[dep] = (unsigned char)c;
+      rt_child_box(t, c, cell, cell + d, dep);
+      v = t->child[v] + c;
+      ++dep;
+      next = 0;
+    } else {
+      size_t i;
+      if (dep == 0) {
+        return DS_OK;
+      }
+      v = t->parent[v];
+      --dep;
+      next = (size_t)(path[dep] ^ first[dep]) + 1;
+      if (next < t->fanout) {
+        memcpy(cell, saved + (dep / stride) * width, width * sizeof(double));
+        for (i = dep - dep % stride; i < dep; ++i) {
+          rt_child_box(t, path[i], cell, cell + d, i);
+        }
+      }
+    }
+  }
+}
+
+ds_status_t ds_regtree_query(const ds_regtree_t *t, const double *qlo,
+                             const double *qhi, ds_spatial_visit_func_t visit,
+                             void *user) {
+  rt_request_t r = {0};
+  if (t == NULL || qlo == NULL || qhi == NULL || visit == NULL) {
+    return DS_ERR_NULL;
+  }
+  r.lo = qlo;
+  r.hi = qhi;
+  r.visit = visit;
+  r.user = user;
+  return rt_walk(t, &r);
+}
+
+size_t ds_regtree_count(const ds_regtree_t *t, const double *qlo,
+                        const double *qhi) {
+  rt_request_t r = {0};
+  if (t == NULL || qlo == NULL || qhi == NULL) {
+    return 0;
+  }
+  r.lo = qlo;
+  r.hi = qhi;
+  (void)rt_walk(t, &r);
+  return r.count;
+}
+
+size_t ds_regtree_leaves(const ds_regtree_t *t) {
+  size_t f;
+  size_t active;
+  if (t == NULL || t->nodes == 0) {
+    return 0;
+  }
+  active = t->nodes;
+  for (f = t->node_free; f != QT_NONE; f = t->child[f]) {
+    active -= t->fanout;
+  }
+  /* Every internal node owns one full child block. */
+  return active - (active - 1) / t->fanout;
+}
+
+ds_status_t ds_regtree_nearest(const ds_regtree_t *t, const double *q, size_t k,
                                double *out_points, size_t *out_values,
                                size_t *out_found) {
-  rt_frames_t f;
-  double *bd; /* result distances, sorted ascending */
-  size_t *bi; /* result point ids */
-  size_t found = 0;
-  size_t top;
-  size_t d;
-  size_t i;
-  size_t c;
+  rt_request_t r = {0};
   ds_status_t st;
+  size_t i;
   if (t == NULL || q == NULL || out_found == NULL ||
       (k > 0 && (out_points == NULL || out_values == NULL))) {
     return DS_ERR_NULL;
@@ -621,111 +627,25 @@ ds_status_t ds_regtree_nearest(ds_regtree_t *t, const double *q, size_t k,
   if (k == 0 || t->size == 0) {
     return DS_OK;
   }
-  d = t->dim;
-  bd = (double *)ds_context_alloc_array(t->context, k, sizeof(double));
-  bi = (size_t *)ds_context_alloc_array(t->context, k, sizeof(size_t));
-  if (bd == NULL || bi == NULL) {
-    ds_context_free(t->context, bd);
-    ds_context_free(t->context, bi);
-    return DS_ERR_ALLOC;
+  r.lo = q;
+  r.k = k;
+  r.dist = out_points;
+  r.ids = out_values;
+  st = rt_walk(t, &r);
+  if (st != DS_OK) {
+    return st;
   }
-  f.box = NULL;
-  f.cap = 0;
-  st = rt_frames_need(t, &f, 1);
-  if (st == DS_OK) {
-    t->stack[0] = 0;
-    memcpy(f.box, t->lo, d * sizeof(double));
-    memcpy(f.box + d, t->hi, d * sizeof(double));
-    top = 1;
-    while (top > 0) {
-      size_t v = t->stack[--top];
-      double *lo = f.box + top * 2 * d;
-      double md = rt_mindist2(t, q, lo, lo + d);
-      if (t->count[v] == 0 || (found == k && md >= bd[k - 1])) {
-        continue;
-      }
-      if (t->child[v] == QT_NONE) {
-        size_t r;
-        for (r = t->head[v]; r != QT_NONE; r = t->pnext[r]) {
-          double s = 0.0;
-          size_t a;
-          for (a = 0; a < d; a++) {
-            double dd = rt_pt(t, r)[a] - q[a];
-            s += dd * dd;
-          }
-          if (found < k || s < bd[found - 1]) {
-            /* insertion into the sorted result list */
-            size_t pos = found < k ? found++ : k - 1;
-            while (pos > 0 && bd[pos - 1] > s) {
-              bd[pos] = bd[pos - 1];
-              bi[pos] = bi[pos - 1];
-              pos--;
-            }
-            bd[pos] = s;
-            bi[pos] = r;
-          }
-        }
-        continue;
-      }
-      st = rt_frames_need(t, &f, top + t->fanout);
-      if (st != DS_OK) {
-        break;
-      }
-      lo = f.box + top * 2 * d;
-      {
-        double plo[DS_REGTREE_MAX_DIM];
-        double phi[DS_REGTREE_MAX_DIM];
-        double cd[256];
-        size_t order[256];
-        size_t base = top;
-        memcpy(plo, lo, d * sizeof(double));
-        memcpy(phi, lo + d, d * sizeof(double));
-        /* children farthest first on the stack: nearest popped first */
-        for (c = 0; c < t->fanout; c++) {
-          double *clo = f.box + (base + c) * 2 * d;
-          memcpy(clo, plo, d * sizeof(double));
-          memcpy(clo + d, phi, d * sizeof(double));
-          rt_child_box(t, c, clo, clo + d, t->depth[v]);
-          cd[c] = rt_mindist2(t, q, clo, clo + d);
-          order[c] = c;
-        }
-        for (c = 1; c < t->fanout; c++) {
-          size_t x = order[c];
-          for (i = c; i > 0 && cd[order[i - 1]] < cd[x]; i--) {
-            order[i] = order[i - 1];
-          }
-          order[i] = x;
-        }
-        /* rewrite frames in the sorted order */
-        {
-          double *save = (double *)ds_context_alloc_matrix(
-              t->context, t->fanout, d, 2 * sizeof(double));
-          if (save == NULL) {
-            st = DS_ERR_ALLOC;
-            break;
-          }
-          memcpy(save, f.box + base * 2 * d,
-                 t->fanout * 2 * d * sizeof(double));
-          for (c = 0; c < t->fanout; c++) {
-            memcpy(f.box + (base + c) * 2 * d, save + order[c] * 2 * d,
-                   2 * d * sizeof(double));
-            t->stack[base + c] = t->child[v] + order[c];
-          }
-          ds_context_free(t->context, save);
-        }
-        top = base + t->fanout;
-      }
-    }
+  /* Each point occupies at least one double. Expanding in reverse keeps
+   * the remaining distance heap intact. */
+  for (i = r.count; i > 0; --i) {
+    size_t p;
+    spatial_extract(r.ids, r.dist, i);
+    p = r.ids[i - 1];
+    memcpy(out_points + (i - 1) * t->dim, rt_pt(t, p), t->dim * sizeof(double));
+    out_values[i - 1] = t->value[p];
   }
-  for (i = 0; i < found && st == DS_OK; i++) {
-    memcpy(out_points + i * d, rt_pt(t, bi[i]), d * sizeof(double));
-    out_values[i] = t->value[bi[i]];
-  }
-  *out_found = st == DS_OK ? found : 0;
-  ds_context_free(t->context, f.box);
-  ds_context_free(t->context, bd);
-  ds_context_free(t->context, bi);
-  return st;
+  *out_found = r.count;
+  return DS_OK;
 }
 
 /* ---- point quadtree
@@ -751,7 +671,7 @@ void ds_point_quadtree_destroy(ds_point_quadtree_t *t) {
   ds_context_free(t->context, t->y);
   ds_context_free(t->context, t->value);
   ds_context_free(t->context, t->child);
-  ds_context_free(t->context, t->stack);
+  ds_context_free(t->context, t->parent);
   ds_point_quadtree_init(t, t->context);
 }
 
@@ -766,26 +686,6 @@ static size_t pq_quad(const ds_point_quadtree_t *t, size_t v, double x,
   return north ? (east ? 0 : 1) : (east ? 3 : 2);
 }
 
-static ds_status_t pq_stack(ds_point_quadtree_t *t, size_t need) {
-  void *p;
-  size_t cap;
-  if (need <= t->stack_capacity) {
-    return DS_OK;
-  }
-  cap = t->stack_capacity < 64 ? 64 : t->stack_capacity;
-  while (cap < need) {
-    cap *= 2;
-  }
-  p = ds_context_resize_array(
-      t->context, t->stack, t->stack_capacity, cap, sizeof(size_t));
-  if (p == NULL) {
-    return DS_ERR_ALLOC;
-  }
-  t->stack = (size_t *)p;
-  t->stack_capacity = cap;
-  return DS_OK;
-}
-
 /* Link node n (coordinates set) into the tree. */
 static void pq_link(ds_point_quadtree_t *t, size_t n) {
   size_t v = t->root;
@@ -794,12 +694,14 @@ static void pq_link(ds_point_quadtree_t *t, size_t n) {
       t->child[4 * n + 3] = QT_NONE;
   if (v == QT_NONE) {
     t->root = n;
+    t->parent[n] = QT_NONE;
     return;
   }
   for (;;) {
     c = pq_quad(t, v, t->x[n], t->y[n]);
     if (t->child[4 * v + c] == QT_NONE) {
       t->child[4 * v + c] = n;
+      t->parent[n] = v;
       return;
     }
     v = t->child[4 * v + c];
@@ -813,6 +715,9 @@ ds_status_t ds_point_quadtree_insert(ds_point_quadtree_t *t, double x,
   void *p;
   if (t == NULL) {
     return DS_ERR_NULL;
+  }
+  if (!qt_finite(x) || !qt_finite(y)) {
+    return DS_ERR_RANGE;
   }
   if (t->free_list != QT_NONE) {
     n = t->free_list;
@@ -841,6 +746,12 @@ ds_status_t ds_point_quadtree_insert(ds_point_quadtree_t *t, double x,
         return DS_ERR_ALLOC;
       }
       t->value = (size_t *)p;
+      p = ds_context_resize_array(t->context, t->parent, t->capacity, cap,
+                                  sizeof(size_t));
+      if (p == NULL) {
+        return DS_ERR_ALLOC;
+      }
+      t->parent = (size_t *)p;
       p = ds_context_resize(
           t->context, t->child, 4 * t->capacity * sizeof(size_t),
           4 * cap * sizeof(size_t));
@@ -860,10 +771,10 @@ ds_status_t ds_point_quadtree_insert(ds_point_quadtree_t *t, double x,
   return DS_OK;
 }
 
-static bool pq_same(double a, double b) { return !(a < b) && !(a > b); }
+static bool pq_same(double a, double b) { return a <= b && a >= b; }
 
-ds_status_t ds_point_quadtree_find(ds_point_quadtree_t *t, double x, double y,
-                                   size_t *out_value) {
+ds_status_t ds_point_quadtree_find(const ds_point_quadtree_t *t, double x,
+                                   double y, size_t *out_value) {
   size_t v;
   if (t == NULL) {
     return DS_ERR_NULL;
@@ -882,58 +793,55 @@ ds_status_t ds_point_quadtree_find(ds_point_quadtree_t *t, double x, double y,
 ds_status_t ds_point_quadtree_remove(ds_point_quadtree_t *t, double x,
                                      double y, size_t value) {
   size_t v;
-  size_t parent = QT_NONE;
-  size_t pc = 0;
-  size_t top = 0;
-  size_t c;
+  size_t top = QT_NONE;
+  size_t count = 0;
+  size_t *slot;
   size_t w;
-  size_t base;
-  ds_status_t st;
+  size_t c;
   if (t == NULL) {
     return DS_ERR_NULL;
   }
-  for (v = t->root; v != QT_NONE;) {
+  for (v = t->root; v != QT_NONE; v = t->child[4 * v + pq_quad(t, v, x, y)]) {
     if (pq_same(t->x[v], x) && pq_same(t->y[v], y) && t->value[v] == value) {
       break;
     }
-    parent = v;
-    pc = pq_quad(t, v, x, y);
-    v = t->child[4 * v + pc];
   }
   if (v == QT_NONE) {
     return DS_NOT_FOUND;
   }
-  st = pq_stack(t, 2 * t->size + 4);
-  if (st != DS_OK) {
-    return st;
-  }
-  /* detach v; collect its descendants (second half of the stack) */
-  if (parent == QT_NONE) {
-    t->root = QT_NONE;
+  if (t->parent[v] == QT_NONE) {
+    slot = &t->root;
   } else {
-    t->child[4 * parent + pc] = QT_NONE;
+    size_t parent = t->parent[v];
+    slot = &t->child[4 * parent + pq_quad(t, parent, x, y)];
   }
-  base = t->size + 1;
-  top = 0;
-  for (c = 0; c < 4; c++) {
-    if (t->child[4 * v + c] != QT_NONE) {
-      t->stack[top++] = t->child[4 * v + c];
+  /* Detached nodes can lend us their parent links as a work list. */
+  for (c = 0; c < 4; ++c) {
+    size_t child = t->child[4 * v + c];
+    if (child != QT_NONE) {
+      t->parent[child] = top;
+      top = child;
+      ++count;
     }
   }
-  {
-    size_t col = 0;
-    while (top > 0) {
-      w = t->stack[--top];
-      t->stack[base + col++] = w;
-      for (c = 0; c < 4; c++) {
-        if (t->child[4 * w + c] != QT_NONE) {
-          t->stack[top++] = t->child[4 * w + c];
+  *slot = QT_NONE;
+  if (count == 1) {
+    /* The whole branch still belongs in the same quadrant. This also
+     * avoids rebuilding long chains of equal points on each removal. */
+    *slot = top;
+    t->parent[top] = t->parent[v];
+  } else {
+    while (top != QT_NONE) {
+      w = top;
+      top = t->parent[w];
+      for (c = 0; c < 4; ++c) {
+        size_t child = t->child[4 * w + c];
+        if (child != QT_NONE) {
+          t->parent[child] = top;
+          top = child;
         }
       }
-    }
-    /* reinsert them (in collection order: parents before children) */
-    for (c = 0; c < col; c++) {
-      pq_link(t, t->stack[base + c]);
+      pq_link(t, w);
     }
   }
   t->child[4 * v] = t->free_list;
@@ -942,138 +850,107 @@ ds_status_t ds_point_quadtree_remove(ds_point_quadtree_t *t, double x,
   return DS_OK;
 }
 
-ds_status_t ds_point_quadtree_query(ds_point_quadtree_t *t, double xlo,
+/* Return from a child by recovering its quadrant from its coordinates.
+ * This holds for duplicates as well, which always go northeast. */
+ds_status_t ds_point_quadtree_query(const ds_point_quadtree_t *t, double xlo,
                                     double ylo, double xhi, double yhi,
                                     ds_spatial_visit_func_t visit,
                                     void *user) {
-  size_t top = 0;
+  size_t next = 0;
   size_t v;
-  double p[2];
-  ds_status_t st;
   if (t == NULL || visit == NULL) {
     return DS_ERR_NULL;
   }
-  if (t->root == QT_NONE) {
-    return DS_OK;
-  }
-  st = pq_stack(t, 4 * t->size + 4);
-  if (st != DS_OK) {
-    return st;
-  }
-  t->stack[top++] = t->root;
-  while (top > 0) {
-    v = t->stack[--top];
-    if (t->x[v] >= xlo && t->x[v] <= xhi && t->y[v] >= ylo && t->y[v] <= yhi) {
-      p[0] = t->x[v];
-      p[1] = t->y[v];
-      if (!visit(p, t->value[v], user)) {
+  v = t->root;
+  while (v != QT_NONE) {
+    double x = t->x[v];
+    double y = t->y[v];
+    if (next == 0 && x >= xlo && x <= xhi && y >= ylo && y <= yhi) {
+      double point[2];
+      point[0] = x;
+      point[1] = y;
+      if (!visit(point, t->value[v], user)) {
         return DS_STOP;
       }
     }
-    if (t->child[4 * v] != QT_NONE && xhi >= t->x[v] && yhi >= t->y[v]) {
-      t->stack[top++] = t->child[4 * v];
-    }
-    if (t->child[4 * v + 1] != QT_NONE && xlo < t->x[v] && yhi >= t->y[v]) {
-      t->stack[top++] = t->child[4 * v + 1];
-    }
-    if (t->child[4 * v + 2] != QT_NONE && xlo < t->x[v] && ylo < t->y[v]) {
-      t->stack[top++] = t->child[4 * v + 2];
-    }
-    if (t->child[4 * v + 3] != QT_NONE && xhi >= t->x[v] && ylo < t->y[v]) {
-      t->stack[top++] = t->child[4 * v + 3];
+    if (next < 4) {
+      size_t c = 3 - next++;
+      size_t child = t->child[4 * v + c];
+      if (child != QT_NONE && ((c == 0 || c == 3) ? xhi >= x : xlo < x) &&
+          (c < 2 ? yhi >= y : ylo < y)) {
+        v = child;
+        next = 0;
+      }
+    } else {
+      v = t->parent[v];
+      if (v != QT_NONE) {
+        next = 4 - pq_quad(t, v, x, y);
+      }
     }
   }
   return DS_OK;
 }
 
-ds_status_t ds_point_quadtree_nearest(ds_point_quadtree_t *t, double x,
+ds_status_t ds_point_quadtree_nearest(const ds_point_quadtree_t *t, double x,
                                       double y, double *out_x, double *out_y,
                                       size_t *out_value) {
-  double *box; /* per frame: xlo, ylo, xhi, yhi */
-  size_t top = 0;
   size_t v;
-  size_t c;
+  size_t next = 0;
   size_t best = QT_NONE;
-  double bd = HUGE_VAL;
-  ds_status_t st;
+  double bd = DBL_MAX;
   if (t == NULL || out_x == NULL || out_y == NULL || out_value == NULL) {
     return DS_ERR_NULL;
   }
-  if (t->root == QT_NONE) {
+  if (!qt_finite(x) || !qt_finite(y)) {
+    return DS_ERR_RANGE;
+  }
+  v = t->root;
+  if (v == QT_NONE) {
     return DS_EMPTY;
   }
-  st = pq_stack(t, 4 * t->size + 4);
-  if (st != DS_OK) {
-    return st;
-  }
-  box = (double *)ds_context_alloc(t->context,
-                                   (4 * t->size + 4) * 4 * sizeof(double));
-  if (box == NULL) {
-    return DS_ERR_ALLOC;
-  }
-  t->stack[top] = t->root;
-  box[0] = -HUGE_VAL;
-  box[1] = -HUGE_VAL;
-  box[2] = HUGE_VAL;
-  box[3] = HUGE_VAL;
-  top++;
-  while (top > 0) {
-    double *b;
-    double dx;
-    double dy;
-    double d2;
-    top--;
-    v = t->stack[top];
-    b = box + 4 * top;
-    dx = x < b[0] ? b[0] - x : (x > b[2] ? x - b[2] : 0.0);
-    dy = y < b[1] ? b[1] - y : (y > b[3] ? y - b[3] : 0.0);
-    if (dx * dx + dy * dy >= bd) {
-      continue;
-    }
-    dx = t->x[v] - x;
-    dy = t->y[v] - y;
-    d2 = dx * dx + dy * dy;
-    if (d2 < bd) {
-      bd = d2;
-      best = v;
-    }
-    {
-      double xs = t->x[v];
-      double ys = t->y[v];
-      double cb[4][4];
-      size_t near = pq_quad(t, v, x, y);
-      cb[0][0] = xs;
-      cb[0][1] = ys;
-      cb[0][2] = b[2];
-      cb[0][3] = b[3];
-      cb[1][0] = b[0];
-      cb[1][1] = ys;
-      cb[1][2] = xs;
-      cb[1][3] = b[3];
-      cb[2][0] = b[0];
-      cb[2][1] = b[1];
-      cb[2][2] = xs;
-      cb[2][3] = ys;
-      cb[3][0] = xs;
-      cb[3][1] = b[1];
-      cb[3][2] = b[2];
-      cb[3][3] = ys;
-      /* the query's own quadrant last, so it is explored first */
-      for (c = 0; c < 4; c++) {
-        size_t q = c == 3 ? near : (c < near ? c : c + 1);
-        if (t->child[4 * v + q] == QT_NONE) {
-          continue;
+  while (v != QT_NONE) {
+    double dx = x - t->x[v];
+    double dy = y - t->y[v];
+    if (next == 0) {
+      double d2 = dx * dx + dy * dy;
+      if (best == QT_NONE || d2 < bd) {
+        bd = d2;
+        best = v;
+        if (bd <= 0.0) {
+          break;
         }
-        t->stack[top] = t->child[4 * v + q];
-        memcpy(box + 4 * top, cb[q], 4 * sizeof(double));
-        top++;
+      }
+    }
+    if (next < 4) {
+      size_t c = next++ ^ pq_quad(t, v, x, y);
+      size_t child = t->child[4 * v + c];
+      if (child == QT_NONE) {
+        continue;
+      }
+      /* The quadrant alone gives a lower bound. Visit the quadrant
+       * containing the query first and prune against the current best. */
+      if ((c == 0 || c == 3) ? dx >= 0.0 : dx <= 0.0) {
+        dx = 0.0;
+      }
+      if (c < 2 ? dy >= 0.0 : dy <= 0.0) {
+        dy = 0.0;
+      }
+      if (dx * dx + dy * dy < bd) {
+        v = child;
+        next = 0;
+      }
+    } else {
+      size_t child = v;
+      v = t->parent[v];
+      if (v != QT_NONE) {
+        size_t c = pq_quad(t, v, t->x[child], t->y[child]);
+        next = (c ^ pq_quad(t, v, x, y)) + 1;
       }
     }
   }
   *out_x = t->x[best];
   *out_y = t->y[best];
   *out_value = t->value[best];
-  ds_context_free(t->context, box);
   return DS_OK;
 }
 

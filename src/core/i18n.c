@@ -76,7 +76,12 @@ void ds_i18n_config_init(ds_i18n_config_t *c) {
   c->max_depth = 32;
 }
 
-ds_status_t ds_i18n_init(ds_i18n_t *t, const ds_i18n_config_t *c) {
+static const ds_i18n_t *i18n_owner(const ds_i18n_t *t) {
+  return t->source != NULL ? t->source : t;
+}
+
+static ds_status_t i18n_init(ds_i18n_t *t, const ds_i18n_t *source,
+                             const ds_i18n_config_t *c) {
   ds_i18n_config_t defaults;
   ds_status_t st;
   if (t == NULL) {
@@ -86,7 +91,20 @@ ds_status_t ds_i18n_init(ds_i18n_t *t, const ds_i18n_config_t *c) {
     ds_i18n_config_init(&defaults);
     c = &defaults;
   }
+  if (t == source) {
+    return DS_ERR_INVALID;
+  }
   DS_RESET_OBJECT(ds_i18n_t, *t);
+  if (source != NULL) {
+    if (!source->frozen || source->source != NULL ||
+        source->catalog.ops == NULL) {
+      return DS_ERR_STATE;
+    }
+    if (c->map != NULL && c->map != source->catalog.ops) {
+      return DS_ERR_INVALID;
+    }
+    t->source = source;
+  }
   t->context = c->context;
   t->locale = i18n_copy(t->context, c->locale == NULL ? "en" : c->locale);
   t->fallback_locale = i18n_copy(
@@ -95,12 +113,14 @@ ds_status_t ds_i18n_init(ds_i18n_t *t, const ds_i18n_config_t *c) {
     ds_i18n_destroy(t);
     return DS_ERR_ALLOC;
   }
-  st = ds_map_init(&t->catalog, c->map, sizeof(i18n_key_t),
-                   sizeof(ds_i18n_record_t *), i18n_hash, i18n_equal, NULL,
-                   t->context);
-  if (st != DS_OK) {
-    ds_i18n_destroy(t);
-    return st;
+  if (source == NULL) {
+    st = ds_map_init(&t->catalog, c->map, sizeof(i18n_key_t),
+                     sizeof(ds_i18n_record_t *), i18n_hash, i18n_equal, NULL,
+                     t->context);
+    if (st != DS_OK) {
+      ds_i18n_destroy(t);
+      return st;
+    }
   }
   t->fallback_to_key = c->fallback_to_key;
   t->max_depth = c->max_depth == 0 ? 32 : c->max_depth;
@@ -110,11 +130,42 @@ ds_status_t ds_i18n_init(ds_i18n_t *t, const ds_i18n_config_t *c) {
   return DS_OK;
 }
 
-void ds_i18n_destroy(ds_i18n_t *t) {
+ds_status_t ds_i18n_init(ds_i18n_t *t, const ds_i18n_config_t *c) {
+  return i18n_init(t, NULL, c);
+}
+
+ds_status_t ds_i18n_freeze(ds_i18n_t *t) {
+  if (t == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (t->depth != 0 || t->catalog.ops == NULL) {
+    return DS_ERR_STATE;
+  }
+  if ((t->catalog.ops->traits & DS_MAP_CONCURRENT_GET) == 0) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  t->frozen = true;
+  return DS_OK;
+}
+
+ds_status_t ds_i18n_init_reader(ds_i18n_t *reader,
+                                const ds_i18n_t *frozen_catalog,
+                                const ds_i18n_config_t *config) {
+  if (frozen_catalog == NULL) {
+    return DS_ERR_NULL;
+  }
+  return i18n_init(reader, frozen_catalog, config);
+}
+
+ds_status_t ds_i18n_destroy(ds_i18n_t *t) {
   ds_i18n_record_t *r;
   if (t == NULL) {
-    return;
+    return DS_ERR_NULL;
   }
+  if (t->depth != 0) {
+    return DS_ERR_STATE;
+  }
+  t->depth = 1;
   ds_map_destroy(&t->catalog);
   r = t->first;
   while (r != NULL) {
@@ -125,6 +176,7 @@ void ds_i18n_destroy(ds_i18n_t *t) {
   ds_context_free(t->context, t->locale);
   ds_context_free(t->context, t->fallback_locale);
   DS_RESET_OBJECT(ds_i18n_t, *t);
+  return DS_OK;
 }
 
 ds_status_t ds_i18n_set_locale(ds_i18n_t *t, const char *locale) {
@@ -132,7 +184,7 @@ ds_status_t ds_i18n_set_locale(ds_i18n_t *t, const char *locale) {
   if (t == NULL || locale == NULL) {
     return DS_ERR_NULL;
   }
-  if (t->depth != 0 || t->catalog.ops == NULL) {
+  if (t->depth != 0 || i18n_owner(t)->catalog.ops == NULL) {
     return DS_ERR_STATE;
   }
   copy = i18n_copy(t->context, locale);
@@ -152,7 +204,7 @@ static ds_i18n_record_t *i18n_find(ds_i18n_t *t, const char *locale,
   k.locale = locale;
   k.domain = domain;
   k.key = key;
-  p = ds_map_get(&t->catalog, &k);
+  p = ds_map_get(&i18n_owner(t)->catalog, &k);
   if (p != NULL) {
     memcpy(&r, p, sizeof(r));
   }
@@ -169,7 +221,7 @@ ds_status_t ds_i18n_set(ds_i18n_t *t, const char *locale, const char *domain,
       message == NULL) {
     return DS_ERR_NULL;
   }
-  if (t->depth != 0 || t->catalog.ops == NULL) {
+  if (t->depth != 0 || t->frozen || t->catalog.ops == NULL) {
     return DS_ERR_STATE;
   }
   m = *message;
@@ -241,7 +293,7 @@ ds_status_t ds_i18n_set_many(ds_i18n_t *t, const ds_i18n_entry_t *entries,
   if (t == NULL || (entries == NULL && count != 0)) {
     return DS_ERR_NULL;
   }
-  if (t->depth != 0 || t->catalog.ops == NULL) {
+  if (t->depth != 0 || t->frozen || t->catalog.ops == NULL) {
     return DS_ERR_STATE;
   }
   if (count == 0) {
@@ -297,7 +349,7 @@ ds_status_t ds_i18n_remove(ds_i18n_t *t, const char *locale,
   if (t == NULL || locale == NULL || domain == NULL || key == NULL) {
     return DS_ERR_NULL;
   }
-  if (t->depth != 0) {
+  if (t->depth != 0 || t->frozen || t->catalog.ops == NULL) {
     return DS_ERR_STATE;
   }
   r = i18n_find(t, locale, domain, key);
@@ -362,7 +414,7 @@ ds_status_t ds_i18n_has(ds_i18n_t *t, const char *domain, const char *key,
   if (t == NULL || domain == NULL || key == NULL || out == NULL) {
     return DS_ERR_NULL;
   }
-  if (t->catalog.ops == NULL) {
+  if (i18n_owner(t)->catalog.ops == NULL) {
     return DS_ERR_STATE;
   }
   if (t->depth >= t->max_depth) {
@@ -379,7 +431,7 @@ ds_status_t ds_i18n_has(ds_i18n_t *t, const char *domain, const char *key,
 }
 
 ds_status_t
-ds_i18n_catalog_walk(const ds_i18n_t *t,
+ds_i18n_catalog_walk(ds_i18n_t *t,
                      bool (*visit)(const char *, const char *, const char *,
                                    const ds_i18n_message_t *, void *),
                      void *user) {
@@ -387,12 +439,20 @@ ds_i18n_catalog_walk(const ds_i18n_t *t,
   if (t == NULL || visit == NULL) {
     return DS_ERR_NULL;
   }
-  for (r = t->first; r != NULL; r = r->next) {
+  if (i18n_owner(t)->catalog.ops == NULL) {
+    return DS_ERR_STATE;
+  }
+  if (t->depth >= t->max_depth) {
+    return DS_ERR_RANGE;
+  }
+  t->depth++;
+  for (r = i18n_owner(t)->first; r != NULL; r = r->next) {
     if (!visit(r->locale, r->domain, r->id, &r->message, user)) {
-      return DS_STOP;
+      break;
     }
   }
-  return DS_OK;
+  t->depth--;
+  return r == NULL ? DS_OK : DS_STOP;
 }
 
 void ds_i18n_text_init(ds_i18n_text_t *text, ds_context_t *context) {
@@ -523,11 +583,13 @@ ds_status_t ds_i18n_interpolate(ds_i18n_writer_t *w, const char *text,
   return st;
 }
 
-static void i18n_missing(ds_i18n_t *t, const char *domain, const char *key) {
+static ds_status_t i18n_missing(ds_i18n_t *t, const char *domain,
+                                const char *key) {
+  ds_status_t st;
   ds_diagnostic_t d;
   ds_diagnostic_arg_t args[3];
   if (t->sink == NULL || t->emitting) {
-    return;
+    return DS_OK;
   }
   DS_RESET_OBJECT(ds_diagnostic_t, d);
   d.id = "ds.i18n/missing_translation";
@@ -546,8 +608,9 @@ static void i18n_missing(ds_i18n_t *t, const char *domain, const char *key) {
   d.args = args;
   d.arg_count = 3;
   t->emitting = true;
-  ds_diagnostic_sink_emit(t->sink, &d);
+  st = ds_diagnostic_sink_emit(t->sink, &d);
   t->emitting = false;
+  return st;
 }
 
 static ds_status_t i18n_render(ds_i18n_t *t, const char *domain,
@@ -566,7 +629,7 @@ static ds_status_t i18n_render(ds_i18n_t *t, const char *domain,
       (args == NULL && count != 0)) {
     return DS_ERR_NULL;
   }
-  if (t->catalog.ops == NULL) {
+  if (i18n_owner(t)->catalog.ops == NULL) {
     return DS_ERR_STATE;
   }
   if (t->depth >= t->max_depth) {
@@ -580,10 +643,8 @@ static ds_status_t i18n_render(ds_i18n_t *t, const char *domain,
   t->depth++;
   st = i18n_resolve(t, domain, key, &m, &locale);
   if (st == DS_NOT_FOUND) {
-    if (!quiet) {
-      i18n_missing(t, domain, key);
-    }
-    if (diagnostic != NULL) {
+    st = quiet ? DS_OK : i18n_missing(t, domain, key);
+    if (st == DS_OK && diagnostic != NULL) {
       st = ds_i18n_write_cstr(&w, "[FALLBACK:");
       if (st == DS_OK) {
         st = ds_i18n_write_cstr(&w,
@@ -595,7 +656,7 @@ static ds_status_t i18n_render(ds_i18n_t *t, const char *domain,
       if (st == DS_OK) {
         st = ds_i18n_write_cstr(&w, key);
       }
-    } else {
+    } else if (st == DS_OK) {
       const char *text = fallback != NULL     ? fallback
                          : t->fallback_to_key ? key
                                               : "";
@@ -616,7 +677,6 @@ static ds_status_t i18n_render(ds_i18n_t *t, const char *domain,
       st = DS_ERR_CALLBACK;
     }
   }
-  t->depth--;
   if (st == DS_OK) {
     st = w.status;
   }
@@ -631,6 +691,7 @@ static ds_status_t i18n_render(ds_i18n_t *t, const char *domain,
     w.bytes.size = w.bytes.capacity = 0;
   }
   ds_vec_destroy(&w.bytes);
+  t->depth--;
   return st;
 }
 
@@ -675,9 +736,21 @@ ds_status_t ds_i18n_render_filtered(ds_i18n_t *t, const ds_diagnostic_t *d,
       d->level < DS_DIAG_DEBUG || d->level > DS_DIAG_EMERGENCY) {
     return DS_ERR_INVALID;
   }
+  if (i18n_owner(t)->catalog.ops == NULL) {
+    return DS_ERR_STATE;
+  }
+  if (t->depth >= t->max_depth) {
+    return DS_ERR_RANGE;
+  }
   view = *d;
-  if (filter != NULL && !filter(d, &view.level, user)) {
-    return DS_NOT_FOUND;
+  if (filter != NULL) {
+    bool visible;
+    t->depth++;
+    visible = filter(d, &view.level, user);
+    t->depth--;
+    if (!visible) {
+      return DS_NOT_FOUND;
+    }
   }
   if (view.level < DS_DIAG_DEBUG || view.level > DS_DIAG_EMERGENCY) {
     return DS_ERR_CALLBACK;

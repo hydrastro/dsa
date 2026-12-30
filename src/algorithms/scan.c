@@ -1,19 +1,13 @@
 #include <dsa/algorithms/scan.h>
+#include <dsa/core/checked.h>
 #include <string.h>
-
-typedef union scan_align {
-  long l;
-  double d;
-  void *p;
-  long double ld;
-} scan_align_t;
 
 #define SCAN_STACK_BYTES 192
 #define AT(base, i, es) ((unsigned char *)(base) + (i) * (es))
 #define CAT(base, i, es) ((const unsigned char *)(base) + (i) * (es))
 
 typedef struct scan_temps {
-  scan_align_t stack[SCAN_STACK_BYTES / sizeof(scan_align_t) + 1];
+  ds_max_align_t stack[SCAN_STACK_BYTES / sizeof(ds_max_align_t) + 1];
   unsigned char *t;
   bool owned;
 } scan_temps_t;
@@ -29,6 +23,9 @@ static ds_status_t scan_check(const ds_monoid_t *m) {
 }
 
 static ds_status_t scan_temps_get(const ds_monoid_t *m, scan_temps_t *tt) {
+  if (m->elem_size > (size_t)-1 / DS_SCAN_SCRATCH_ELEMS) {
+    return DS_ERR_OVERFLOW;
+  }
   tt->owned = false;
   if (m->scratch != NULL) {
     tt->t = (unsigned char *)m->scratch;
@@ -37,9 +34,6 @@ static ds_status_t scan_temps_get(const ds_monoid_t *m, scan_temps_t *tt) {
   if (m->elem_size <= SCAN_STACK_BYTES / DS_SCAN_SCRATCH_ELEMS) {
     tt->t = (unsigned char *)tt->stack;
     return DS_OK;
-  }
-  if (m->elem_size > ((size_t)-1) / DS_SCAN_SCRATCH_ELEMS) {
-    return DS_ERR_OVERFLOW;
   }
   tt->t = (unsigned char *)ds_context_alloc_array(
       m->context, m->elem_size, DS_SCAN_SCRATCH_ELEMS);
@@ -100,6 +94,12 @@ ds_status_t ds_scan_exclusive(const ds_monoid_t *m, const void *in, void *out,
   if (st != DS_OK) {
     return st;
   }
+  if (count == 0) {
+    if (out_total != NULL) {
+      memmove(out_total, m->identity, m->elem_size);
+    }
+    return DS_OK;
+  }
   st = scan_temps_get(m, &tt);
   if (st != DS_OK) {
     return st;
@@ -150,7 +150,10 @@ ds_status_t ds_scan_segmented(const ds_monoid_t *m, const void *in, void *out,
   if (st != DS_OK) {
     return st;
   }
-  if (count > 0 && flags == NULL) {
+  if (count == 0) {
+    return DS_OK;
+  }
+  if (flags == NULL) {
     return DS_ERR_NULL;
   }
   st = scan_temps_get(m, &tt);
@@ -192,16 +195,26 @@ ds_status_t ds_multiprefix(const ds_monoid_t *m, const void *in,
   if ((count > 0 && labels == NULL) || (label_count > 0 && totals == NULL)) {
     return DS_ERR_NULL;
   }
+  if (label_count > (size_t)-1 / m->elem_size ||
+      count > (size_t)-1 / sizeof(*labels)) {
+    return DS_ERR_OVERFLOW;
+  }
   for (i = 0; i < count; i++) {
     if (labels[i] >= label_count) {
       return DS_ERR_RANGE;
     }
   }
+  es = m->elem_size;
+  if (count == 0) {
+    for (i = 0; i < label_count; i++) {
+      memcpy(AT(totals, i, es), m->identity, es);
+    }
+    return DS_OK;
+  }
   st = scan_temps_get(m, &tt);
   if (st != DS_OK) {
     return st;
   }
-  es = m->elem_size;
   cur = tt.t;
   for (i = 0; i < label_count; i++) {
     memcpy(AT(totals, i, es), m->identity, es);
@@ -245,11 +258,12 @@ static void scan_hillis_task(size_t task, void *arg) {
 ds_status_t ds_scan_hillis_steele_with(const ds_monoid_t *m, const void *in,
                                        void *out, size_t count, void *scratch,
                                        const ds_executor_t *executor) {
-  unsigned char *src;
+  const unsigned char *src;
   unsigned char *dst;
-  unsigned char *tmp;
-  size_t es;
-  size_t d;
+  unsigned char *extra = NULL;
+  unsigned char *alternate = (unsigned char *)out;
+  size_t bytes, d;
+  ds_executor_t schedule;
   scan_round_t round;
   ds_status_t st = scan_args(m, in, out, count);
   if (st != DS_OK || count == 0) {
@@ -258,33 +272,42 @@ ds_status_t ds_scan_hillis_steele_with(const ds_monoid_t *m, const void *in,
   if (scratch == NULL) {
     return DS_ERR_NULL;
   }
-  es = m->elem_size;
-  if (out != in) {
-    memmove(out, in, count * es);
+  schedule = executor != NULL ? *executor : *ds_executor_sequential();
+  bytes = count * m->elem_size;
+  /* Only a fallible executor needs a second private array. The first
+   * round reads the original input directly, including in-place calls. */
+  if (count > 2 && schedule.run != NULL &&
+      schedule.run != ds_executor_sequential()->run) {
+    extra = (unsigned char *)ds_context_alloc(m->context, bytes);
+    if (extra == NULL) {
+      return DS_ERR_ALLOC;
+    }
+    alternate = extra;
   }
-  src = (unsigned char *)out;
+  src = (const unsigned char *)in;
   dst = (unsigned char *)scratch;
   round.monoid = m;
   round.count = count;
-  round.tasks = ds_executor_tasks(executor, count);
-  /* round d: every position i >= d reads i - d and i of the previous
-   * round, as the parallel algorithm does in one step */
+  round.tasks = ds_executor_tasks(&schedule, count);
   for (d = 1; d < count; d *= 2) {
     round.stride = d;
     round.src = src;
     round.dst = dst;
-    ds_executor_run(executor, round.tasks, scan_hillis_task, &round);
-    tmp = src;
+    st = ds_executor_run(&schedule, round.tasks, scan_hillis_task, &round);
+    if (st != DS_OK) {
+      break;
+    }
     src = dst;
-    dst = tmp;
+    dst = dst == scratch ? alternate : (unsigned char *)scratch;
     if (d > count / 2) {
       break;
     }
   }
-  if (src != (unsigned char *)out) {
-    memcpy(out, src, count * es);
+  if (st == DS_OK && src != out) {
+    memcpy(out, src, bytes);
   }
-  return DS_OK;
+  ds_context_free(m->context, extra);
+  return st;
 }
 
 ds_status_t ds_scan_hillis_steele(const ds_monoid_t *m, const void *in,
@@ -315,6 +338,7 @@ ds_status_t ds_scan_blelloch_with(const ds_monoid_t *m, void *data,
                                   size_t count, void *out_total,
                                   const ds_executor_t *executor) {
   scan_round_t r;
+  ds_executor_t schedule;
   unsigned char *storage;
   size_t padded = 1, tasks, slots, bytes, i, d, es;
   ds_status_t st = scan_args(m, data, data, count);
@@ -334,6 +358,8 @@ ds_status_t ds_scan_blelloch_with(const ds_monoid_t *m, void *data,
     }
     padded *= 2;
   }
+  schedule = executor != NULL ? *executor : *ds_executor_sequential();
+  executor = &schedule;
   tasks = ds_executor_tasks(executor, padded / 2);
   if (padded > (size_t)-1 - tasks || padded + tasks == (size_t)-1) {
     return DS_ERR_OVERFLOW;
@@ -359,7 +385,11 @@ ds_status_t ds_scan_blelloch_with(const ds_monoid_t *m, void *data,
     r.stride = d;
     r.count = padded / (2 * d);
     r.tasks = ds_executor_tasks(executor, r.count);
-    ds_executor_run(executor, r.tasks, scan_blelloch_task, &r);
+    st = ds_executor_run(executor, r.tasks, scan_blelloch_task, &r);
+    if (st != DS_OK) {
+      ds_context_free(m->context, storage);
+      return st;
+    }
   }
   memcpy(AT(storage, padded, es), CAT(storage, padded - 1, es), es);
   memcpy(AT(storage, padded - 1, es), m->identity, es);
@@ -368,7 +398,11 @@ ds_status_t ds_scan_blelloch_with(const ds_monoid_t *m, void *data,
     r.stride = d;
     r.count = padded / (2 * d);
     r.tasks = ds_executor_tasks(executor, r.count);
-    ds_executor_run(executor, r.tasks, scan_blelloch_task, &r);
+    st = ds_executor_run(executor, r.tasks, scan_blelloch_task, &r);
+    if (st != DS_OK) {
+      ds_context_free(m->context, storage);
+      return st;
+    }
   }
   memmove(data, storage, count * es);
   if (out_total != NULL) {
@@ -414,6 +448,12 @@ ds_status_t ds_scan_blelloch(const ds_monoid_t *m, void *data, size_t count,
   ds_status_t st = scan_args(m, data, data, count);
   if (st != DS_OK) {
     return st;
+  }
+  if (count == 0) {
+    if (out_total != NULL) {
+      memmove(out_total, m->identity, m->elem_size);
+    }
+    return DS_OK;
   }
   st = scan_temps_get(m, &tt);
   if (st != DS_OK) {
@@ -465,6 +505,10 @@ ds_status_t ds_reduce(const ds_monoid_t *m, const void *in, size_t count,
     return DS_ERR_NULL;
   }
   es = m->elem_size;
+  if (count == 0) {
+    memmove(out, m->identity, es);
+    return DS_OK;
+  }
   st = scan_temps_get(m, &tt);
   if (st != DS_OK) {
     return st;
@@ -478,15 +522,30 @@ ds_status_t ds_reduce(const ds_monoid_t *m, const void *in, size_t count,
   return DS_OK;
 }
 
-void ds_prefix_sums_long(const long *in, long *out, size_t count) {
+ds_status_t ds_prefix_sums_long(const long *in, long *out, size_t count) {
   size_t i;
-  if (count == 0 || in == NULL || out == NULL) {
-    return;
+  long total = 0;
+  if (count == 0) {
+    return DS_OK;
+  }
+  if (in == NULL || out == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (count > (size_t)-1 / sizeof(*in)) {
+    return DS_ERR_OVERFLOW;
+  }
+  /* Preflight once so an overflowing prefix cannot leave a partial sum
+   * array, even when replacing the input. */
+  for (i = 0; i < count; ++i) {
+    if (!ds_long_add(total, in[i], &total)) {
+      return DS_ERR_OVERFLOW;
+    }
   }
   out[0] = in[0];
-  for (i = 1; i < count; i++) {
+  for (i = 1; i < count; ++i) {
     out[i] = out[i - 1] + in[i];
   }
+  return DS_OK;
 }
 
 void ds_prefix_sums_ulong(const unsigned long *in, unsigned long *out,
@@ -508,7 +567,7 @@ void ds_prefix_sums_size(const size_t *in, size_t *out, size_t count) {
   }
   out[0] = in[0];
   for (i = 1; i < count; i++) {
-    out[i] = out[i - 1] + in[i];
+    out[i] = (size_t)(out[i - 1] + 0U + in[i]);
   }
 }
 

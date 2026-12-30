@@ -294,6 +294,71 @@ ds_status_t ds_rrb_init(ds_rrb_t *vec, const ds_rrb_config_t *config) {
   return DS_OK;
 }
 
+/* Fill each subtree except the right edge to capacity. The height is
+ * bounded by the value bits in size_t divided by the radix bits. */
+static node_t *rb_build(cfg_t *c, unsigned h, const unsigned char *p,
+                        size_t count, ds_status_t *err) {
+  node_t *n = rb_alloc(c, h == 0);
+  if (n == NULL) {
+    *err = DS_ERR_ALLOC;
+    return NULL;
+  }
+  if (h == 0) {
+    if (c->copy_elem == NULL) {
+      memcpy(rb_elems(n), p, count * c->elem_size);
+      n->count = count;
+    } else if (!rb_leaf_take(c, n, p, count)) {
+      *err = DS_ERR_CALLBACK;
+      rb_release_node(c, n, 0);
+      return NULL;
+    }
+  } else {
+    size_t capacity = rb_cap(c, h - 1);
+    while (count != 0) {
+      size_t k = count < capacity ? count : capacity;
+      node_t *child = rb_build(c, h - 1, p, k, err);
+      if (child == NULL) {
+        rb_release_node(c, n, h);
+        return NULL;
+      }
+      rb_kids(n)[n->count++] = child;
+      count -= k;
+      p += k * c->elem_size;
+    }
+    rb_finish(c, n, h);
+  }
+  return n;
+}
+
+ds_status_t ds_rrb_from_array(ds_rrb_t *out, const ds_rrb_config_t *config,
+                              const void *items, size_t count) {
+  ds_rrb_t v;
+  ds_status_t st;
+  if (out == NULL || (items == NULL && count != 0)) {
+    return DS_ERR_NULL;
+  }
+  st = ds_rrb_init(&v, config);
+  if (st != DS_OK) {
+    return st;
+  }
+  if (count > (size_t)-1 / config->elem_size) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (count != 0) {
+    while (rb_cap(config, v.height) < count) {
+      v.height++;
+    }
+    v.root = rb_build(config, v.height, (const unsigned char *)items, count,
+                      &st);
+    if (v.root == NULL) {
+      return st;
+    }
+    v.size = count;
+  }
+  *out = v;
+  return DS_OK;
+}
+
 ds_status_t ds_rrb_copy(const ds_rrb_t *vec, ds_rrb_t *out) {
   if (vec == NULL || out == NULL || vec->config == NULL) {
     return DS_ERR_NULL;
