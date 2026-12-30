@@ -37,7 +37,9 @@ typedef struct ds_hmm {
 } ds_hmm_t;
 
 /* alpha (T x N, may be NULL) receives the scaled forward variables and
- * scale (T, may be NULL) the scale factors. DS_ERR_INVALID if the
+ * scale (T, may be NULL) the scale factors. Without alpha, scratch
+ * space is at most two rows. With alpha, no allocation is needed.
+ * DS_ERR_INVALID if the
  * observations are impossible under the model (zero probability). */
 ds_status_t ds_hmm_forward(const ds_hmm_t *h, const size_t *obs, size_t t,
                            double *alpha, double *scale, double *out_loglik,
@@ -53,7 +55,8 @@ ds_status_t ds_hmm_posterior(const ds_hmm_t *h, const size_t *obs, size_t t,
 ds_status_t ds_hmm_viterbi(const ds_hmm_t *h, const size_t *obs, size_t t,
                            size_t *path, double *out_logprob,
                            ds_context_t *context);
-/* Re-estimates pi, a and b in place from `count` sequences. Returns the
+/* Re-estimates pi, a and b in place. Empty sequences contribute no
+ * observations or initial state. At least one must be nonempty. Returns the
  * final total log-likelihood and the iterations run (both may be NULL). */
 ds_status_t ds_hmm_baum_welch(ds_hmm_t *h, const size_t *const *seqs,
                               const size_t *lens, size_t count,

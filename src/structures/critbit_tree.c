@@ -60,7 +60,7 @@ static ds_critbit_node_t *cb_new_leaf(ds_critbit_tree_t *tree, const char *key,
   if (n == NULL) {
     return NULL;
   }
-  n->key = (char *)ds_context_alloc(tree->context, len + 1);
+  n->key = (char *)ds_context_alloc_array_extra(tree->context, len, 1, 1);
   if (n->key == NULL) {
     ds_context_free(tree->context, n);
     return NULL;
@@ -275,8 +275,8 @@ static ds_status_t cb_walk(const ds_critbit_tree_t *tree,
           st = DS_ERR_OVERFLOW;
           break;
         }
-        grown = (const ds_critbit_node_t **)ds_context_alloc(
-            tree->context, 2 * cap * sizeof(*stack));
+        grown = (const ds_critbit_node_t **)ds_context_alloc_array(
+            tree->context, cap, 2 * sizeof(*stack));
         if (grown == NULL) {
           st = DS_ERR_ALLOC;
           break;

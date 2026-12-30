@@ -253,9 +253,9 @@ ds_status_t ds_game_attractor(size_t n, const unsigned char *kind,
     return DS_ERR_OVERFLOW;
   }
   pred_at = (size_t *)ds_context_calloc(context, n + 1, sizeof(size_t));
-  pred = (size_t *)ds_context_alloc(context, (m + 1) * sizeof(size_t));
-  left = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
-  queue = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
+  pred = (size_t *)ds_context_alloc_array_extra(context, m, 1, sizeof(size_t));
+  left = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
+  queue = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
   if (pred_at == NULL || pred == NULL || left == NULL || queue == NULL) {
     ds_context_free(context, pred_at);
     ds_context_free(context, pred);

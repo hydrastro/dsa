@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/child_index.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/platform.h>
@@ -507,7 +508,7 @@ ds_status_t ds_parens_build(ds_parens_t *p, const unsigned long *words,
   if (p == NULL || (n > 0 && words == NULL)) {
     return DS_ERR_NULL;
   }
-  memset(p, 0, sizeof(*p));
+  DS_RESET_OBJECT(ds_parens_t, *p);
   if (n > (size_t)LONG_MAX / 2) {
     return DS_ERR_RANGE; /* excess values fit a long */
   }
@@ -522,10 +523,10 @@ ds_status_t ds_parens_build(ds_parens_t *p, const unsigned long *words,
   nodes = 2 * p->leaves;
   p->words =
       (unsigned long *)ds_context_calloc(context, nw, sizeof(unsigned long));
-  p->mn = (long *)ds_context_alloc(context, nodes * sizeof(long));
-  p->mx = (long *)ds_context_alloc(context, nodes * sizeof(long));
-  p->end = (long *)ds_context_alloc(context, nodes * sizeof(long));
-  p->cnt = (size_t *)ds_context_alloc(context, nodes * sizeof(size_t));
+  p->mn = (long *)ds_context_alloc_array(context, nodes, sizeof(long));
+  p->mx = (long *)ds_context_alloc_array(context, nodes, sizeof(long));
+  p->end = (long *)ds_context_alloc_array(context, nodes, sizeof(long));
+  p->cnt = (size_t *)ds_context_alloc_array(context, nodes, sizeof(size_t));
   if (p->words == NULL || p->mn == NULL || p->mx == NULL || p->end == NULL ||
       p->cnt == NULL) {
     ds_parens_destroy(p);
@@ -545,7 +546,7 @@ ds_status_t ds_parens_build(ds_parens_t *p, const unsigned long *words,
     ds_context_free(context, p->mx);
     ds_context_free(context, p->end);
     ds_context_free(context, p->cnt);
-    memset(p, 0, sizeof(*p));
+    DS_RESET_OBJECT(ds_parens_t, *p);
     return st;
   }
   for (b = 0; b < p->leaves; b++) {
@@ -595,7 +596,7 @@ void ds_parens_destroy(ds_parens_t *p) {
   ds_context_free(p->context, p->mx);
   ds_context_free(p->context, p->end);
   ds_context_free(p->context, p->cnt);
-  memset(p, 0, sizeof(*p));
+  DS_RESET_OBJECT(ds_parens_t, *p);
 }
 
 bool ds_parens_bit(const ds_parens_t *p, size_t i) {
@@ -729,7 +730,7 @@ ds_status_t ds_bp_from_parens(ds_bp_tree_t *t, const unsigned long *words,
   if (t == NULL || (bits > 0 && words == NULL)) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_bp_tree_t, *t);
   if (bits % 2 != 0) {
     return DS_ERR_INVALID;
   }
@@ -764,7 +765,7 @@ ds_status_t ds_bp_from_parents(ds_bp_tree_t *t, const size_t *parent, size_t n,
   if (t == NULL || (n > 0 && parent == NULL)) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_bp_tree_t, *t);
   if (n > ((size_t)-1) / 4) {
     return DS_ERR_OVERFLOW;
   }

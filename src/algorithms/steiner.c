@@ -1,4 +1,6 @@
 #include <dsa/algorithms/steiner.h>
+#include <dsa/core/checked.h>
+#include <dsa/core/platform.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -64,8 +66,8 @@ static ds_status_t sn_finish(const double *w, size_t n,
   size_t m = 0;
   bool pruned;
   double len = 0.0;
-  par = (size_t *)ds_context_alloc(context, 2 * n * sizeof(size_t));
-  key = (double *)ds_context_alloc(context, n * sizeof(double));
+  par = (size_t *)ds_context_alloc_array(context, n, 2 * sizeof(size_t));
+  key = (double *)ds_context_alloc_array(context, n, sizeof(double));
   in = (unsigned char *)ds_context_calloc(context, 2 * n, 1);
   if (par == NULL || key == NULL || in == NULL) {
     ds_context_free(context, par);
@@ -189,11 +191,12 @@ ds_status_t ds_steiner_tree(const double *w, size_t n, const size_t *term,
       return DS_ERR_RANGE;
     }
   }
-  if (n > ((size_t)-1) / n / sizeof(double)) {
+  if (n > (size_t)-1 / n /
+              (sizeof(double) > sizeof(size_t) ? sizeof(double) : sizeof(size_t))) {
     return DS_ERR_OVERFLOW;
   }
-  d = (double *)ds_context_alloc(context, n * n * sizeof(double));
-  nx = (size_t *)ds_context_alloc(context, n * n * sizeof(size_t));
+  d = (double *)ds_context_alloc_matrix(context, n, n, sizeof(double));
+  nx = (size_t *)ds_context_alloc_matrix(context, n, n, sizeof(size_t));
   mark = (unsigned char *)ds_context_calloc(context, n * n, 1);
   if (d == NULL || nx == NULL || mark == NULL) {
     ds_context_free(context, d);
@@ -210,8 +213,8 @@ ds_status_t ds_steiner_tree(const double *w, size_t n, const size_t *term,
   }
   if (method == DS_STEINER_MST) {
     /* Prim on the terminals' metric closure, expanded into paths */
-    size_t *tp = (size_t *)ds_context_alloc(context, k * sizeof(size_t));
-    double *tk = (double *)ds_context_alloc(context, k * sizeof(double));
+    size_t *tp = (size_t *)ds_context_alloc_array(context, k, sizeof(size_t));
+    double *tk = (double *)ds_context_alloc_array(context, k, sizeof(double));
     unsigned char *tin = (unsigned char *)ds_context_calloc(context, k, 1);
     if (tp == NULL || tk == NULL || tin == NULL) {
       ds_context_free(context, tp);
@@ -264,16 +267,22 @@ ds_status_t ds_steiner_tree(const double *w, size_t n, const size_t *term,
       goto out;
     }
     full = (1UL << k) - 1UL;
-    cells = ((size_t)full + 1) * n;
-    if (cells > ((size_t)1 << 21)) {
+    if (k >= DS_SIZE_BITS || !ds_size_mul((size_t)full + 1, n, &cells) ||
+        cells > (size_t)-1 / sizeof(size_t) ||
+        cells > (size_t)-1 / sizeof(unsigned long) ||
+        cells > (size_t)-1 / sizeof(double)) {
+      st = DS_ERR_OVERFLOW;
+      goto out;
+    }
+    if (cells > (1UL << 21)) {
       st = DS_ERR_UNSUPPORTED;
       goto out;
     }
-    dp = (double *)ds_context_alloc(context, cells * sizeof(double));
-    tmp = (double *)ds_context_alloc(context, n * sizeof(double));
-    split = (unsigned long *)ds_context_alloc(context,
-                                              cells * sizeof(unsigned long));
-    from = (size_t *)ds_context_alloc(context, cells * sizeof(size_t));
+    dp = (double *)ds_context_alloc_array(context, cells, sizeof(double));
+    tmp = (double *)ds_context_alloc_array(context, n, sizeof(double));
+    split = (unsigned long *)ds_context_alloc_array(
+        context, cells, sizeof(unsigned long));
+    from = (size_t *)ds_context_alloc_array(context, cells, sizeof(size_t));
     stk = (size_t *)ds_context_alloc(context,
                                      3 * (4 * k + 2 * n + 8) * sizeof(size_t));
     if (dp == NULL || tmp == NULL || split == NULL || from == NULL ||
@@ -441,6 +450,9 @@ ds_status_t ds_rectilinear_steiner(const double *xy, size_t k, double *out_xy,
       (k > 1 && (eu == NULL || ev == NULL))) {
     return DS_ERR_NULL;
   }
+  if (k > 12) {
+    return DS_ERR_UNSUPPORTED;
+  }
   *out_edges = 0;
   *out_length = 0.0;
   for (i = 0; i < 2 * k; i++) {
@@ -450,9 +462,6 @@ ds_status_t ds_rectilinear_steiner(const double *xy, size_t k, double *out_xy,
   if (k <= 1) {
     return DS_OK;
   }
-  if (k > 12) {
-    return DS_ERR_UNSUPPORTED;
-  }
   for (i = 0; i < k; i++) {
     xs[i] = xy[2 * i];
     ys[i] = xy[2 * i + 1];
@@ -460,7 +469,7 @@ ds_status_t ds_rectilinear_steiner(const double *xy, size_t k, double *out_xy,
   nx = sn_unique(xs, k);
   ny = sn_unique(ys, k);
   n = nx * ny;
-  w = (double *)ds_context_alloc(context, n * n * sizeof(double));
+  w = (double *)ds_context_alloc_matrix(context, n, n, sizeof(double));
   te = (size_t *)ds_context_alloc(context, (4 * n + 4) * sizeof(size_t));
   if (w == NULL || te == NULL) {
     ds_context_free(context, w);
@@ -640,6 +649,10 @@ ds_status_t ds_euclidean_steiner(const double *xy, size_t k, double *out_xy,
       (k > 1 && (eu == NULL || ev == NULL))) {
     return DS_ERR_NULL;
   }
+  if (k > (size_t)-1 / 4 / sizeof(double) ||
+      k > (size_t)-1 / 2 / sizeof(size_t)) {
+    return DS_ERR_OVERFLOW;
+  }
   for (i = 0; i < 2 * k; i++) {
     out_xy[i] = xy[i];
   }
@@ -649,8 +662,8 @@ ds_status_t ds_euclidean_steiner(const double *xy, size_t k, double *out_xy,
   if (k <= 1) {
     return DS_OK;
   }
-  key = (double *)ds_context_alloc(context, k * sizeof(double));
-  par = (size_t *)ds_context_alloc(context, k * sizeof(size_t));
+  key = (double *)ds_context_alloc_array(context, k, sizeof(double));
+  par = (size_t *)ds_context_alloc_array(context, k, sizeof(size_t));
   in = (unsigned char *)ds_context_calloc(context, k, 1);
   if (key == NULL || par == NULL || in == NULL) {
     ds_context_free(context, key);

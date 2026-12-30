@@ -1,3 +1,5 @@
+#include "core/callback.h"
+#include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/diagnostic_log.h>
 #include <dsa/structures/rrb_vector.h>
@@ -253,7 +255,7 @@ void ds_diagnostic_log_config_init(ds_diagnostic_log_config_t *config,
   if (config == NULL) {
     return;
   }
-  memset(config, 0, sizeof(*config));
+  DS_RESET_OBJECT(ds_diagnostic_log_config_t, *config);
   config->ops = rrb_ops;
   config->bits = 5;
   config->context = context != NULL ? context : ds_default_context();
@@ -288,15 +290,12 @@ void ds_diagnostic_log_destroy(ds_diagnostic_log_t *log) {
   if (log->state != NULL) {
     log->config.ops.release(log->state);
   }
-  memset(log, 0, sizeof(*log));
-}
-static ds_status_t log_status(ds_status_t st) {
-  return st > DS_OK ? DS_ERR_CALLBACK : st;
+  DS_RESET_OBJECT(ds_diagnostic_log_t, *log);
 }
 static void log_replace(ds_diagnostic_log_t *out, ds_diagnostic_log_t *value) {
   ds_diagnostic_log_destroy(out);
   *out = *value;
-  memset(value, 0, sizeof(*value));
+  DS_RESET_OBJECT(ds_diagnostic_log_t, *value);
 }
 ds_status_t ds_diagnostic_log_copy(const ds_diagnostic_log_t *src,
                                    ds_diagnostic_log_t *out) {
@@ -313,7 +312,7 @@ ds_status_t ds_diagnostic_log_copy(const ds_diagnostic_log_t *src,
   }
   tmp = *src;
   if (tmp.state != NULL) {
-    st = log_status(tmp.config.ops.retain(tmp.state));
+    st = ds_callback_status(tmp.config.ops.retain(tmp.state));
   }
   if (st == DS_OK) {
     log_replace(out, &tmp);
@@ -336,20 +335,23 @@ ds_status_t ds_diagnostic_log_append(const ds_diagnostic_log_t *src,
                                      ds_diagnostic_log_t *out) {
   ds_diagnostic_log_t tmp;
   ds_status_t st;
+  size_t before;
   if (src == NULL || record == NULL || out == NULL) {
     return DS_ERR_NULL;
   }
   if (src->config.ops.append == NULL) {
     return DS_ERR_STATE;
   }
-  if (ds_diagnostic_log_count(src) == (size_t)-1) {
+  before = ds_diagnostic_log_count(src);
+  if (before == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
   tmp = *src;
   tmp.state = NULL;
-  st = log_status(
+  st = ds_callback_status(
       tmp.config.ops.append(src->state, record, &tmp.config, &tmp.state));
-  if (st == DS_OK && tmp.state == NULL) {
+  if (st == DS_OK && (tmp.state == NULL ||
+                      ds_diagnostic_log_count(&tmp) != before + 1)) {
     st = DS_ERR_CALLBACK;
   }
   if (st == DS_OK) {
@@ -368,11 +370,33 @@ static bool log_compatible(const ds_diagnostic_log_t *a,
          a->config.context == b->config.context &&
          a->config.bits == b->config.bits && a->config.user == b->config.user;
 }
+typedef struct log_walk {
+  ds_diagnostic_log_visit_fn visit;
+  void *user;
+  size_t remaining;
+  ds_status_t status;
+} log_walk_t;
+
+static ds_status_t log_visit(ds_diagnostic_snapshot_t *record, void *user) {
+  log_walk_t *w = (log_walk_t *)user;
+  if (w->status != DS_OK) {
+    return w->status;
+  }
+  if (record == NULL || w->remaining == 0) {
+    w->status = DS_ERR_CALLBACK;
+  } else {
+    w->remaining--;
+    w->status = ds_callback_status(w->visit(record, w->user));
+  }
+  return w->status;
+}
+
 ds_status_t ds_diagnostic_log_walk(const ds_diagnostic_log_t *log,
                                    ds_diagnostic_log_visit_fn visit,
                                    void *user) {
   size_t i, count;
   ds_status_t st;
+  log_walk_t w;
   if (log == NULL || visit == NULL) {
     return DS_ERR_NULL;
   }
@@ -382,12 +406,20 @@ ds_status_t ds_diagnostic_log_walk(const ds_diagnostic_log_t *log,
   if (log->state == NULL) {
     return DS_OK;
   }
-  if (log->config.ops.walk != NULL) {
-    return log_status(log->config.ops.walk(log->state, visit, user));
-  }
   count = ds_diagnostic_log_count(log);
+  w.visit = visit;
+  w.user = user;
+  w.remaining = count;
+  w.status = DS_OK;
+  if (log->config.ops.walk != NULL) {
+    st = ds_callback_status(log->config.ops.walk(log->state, log_visit, &w));
+    if (w.status != DS_OK) {
+      return w.status;
+    }
+    return st == DS_OK && w.remaining != 0 ? DS_ERR_CALLBACK : st;
+  }
   for (i = 0; i < count; ++i) {
-    st = log_status(visit(log->config.ops.at(log->state, i), user));
+    st = log_visit(log->config.ops.at(log->state, i), &w);
     if (st != DS_OK) {
       return st;
     }
@@ -417,16 +449,17 @@ ds_status_t ds_diagnostic_log_concat(const ds_diagnostic_log_t *a,
   if (b->state == NULL) {
     return ds_diagnostic_log_copy(a, out);
   }
-  memset(&tmp, 0, sizeof(tmp));
+  DS_RESET_OBJECT(ds_diagnostic_log_t, tmp);
   if (log_compatible(a, b)) {
     if (a->state == NULL) {
       return ds_diagnostic_log_copy(b, out);
     }
     if (a->config.ops.concat != NULL) {
       tmp.config = a->config;
-      st = log_status(
+      st = ds_callback_status(
           a->config.ops.concat(a->state, b->state, &tmp.config, &tmp.state));
-      if (st == DS_OK && tmp.state == NULL) {
+      if (st == DS_OK &&
+          (tmp.state == NULL || ds_diagnostic_log_count(&tmp) != count)) {
         st = DS_ERR_CALLBACK;
       }
       if (st == DS_OK) {

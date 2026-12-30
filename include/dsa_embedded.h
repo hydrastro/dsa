@@ -17,6 +17,7 @@
 #include <dsa/core/schema.h>
 #include <dsa/core/stage.h>
 #include <dsa/core/status.h>
+#include <dsa/core/version.h>
 
 #include <dsa/algorithms/bits.h>
 #include <dsa/algorithms/combinatorics.h>

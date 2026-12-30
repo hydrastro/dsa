@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/image.h"
 #include "core/image64.h"
 #include <dsa/core/checked.h>
@@ -232,8 +233,7 @@ static ds_status_t lsm_read_table(ds_lsm_t *l, ds_lsm_table_t *t,
   if (t->page < 2 || t->page > count || t->pages > count - t->page) {
     return DS_ERR_INVALID;
   }
-  r = (struct ds_lsm_table_reader *)ds_context_calloc(l->config.context, 1,
-                                                      sizeof(*r));
+  DS_ALLOC_ZEROED(struct ds_lsm_table_reader, r, l->config.context, 1);
   if (r == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -284,7 +284,7 @@ static void lsm_free_table(ds_lsm_t *l, ds_lsm_table_t *t) {
     ds_context_free(l->config.context, t->reader);
   }
   ds_context_free(l->config.context, t->data);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_lsm_table_t, *t);
 }
 
 /* how this tree writes tables */
@@ -365,7 +365,9 @@ static ds_status_t lsm_ext_insert(ds_lsm_t *l, unsigned long start,
     if (!ds_size_mul(nc, sizeof(ds_lsm_extent_t), &bytes)) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_realloc(l->config.context, l->extents, bytes);
+    p = ds_context_resize(
+        l->config.context, l->extents,
+        l->extent_count * sizeof(*l->extents), bytes);
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -542,7 +544,8 @@ static ds_status_t lsm_pending_reserve(ds_lsm_t *l, size_t extra) {
       }
       nc *= 2;
     }
-    p = ds_context_realloc(l->config.context, l->pending, nc);
+    p = ds_context_resize(
+        l->config.context, l->pending, l->pending_capacity, nc);
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -918,14 +921,14 @@ static ds_status_t lsm_load(ds_lsm_t *l, const lsm_slot_t *slot,
     goto done; /* the merge fan-in allows at most 64 level-zero tables */
   }
   if (l0 > l->config.l0_tables) {
-    void *p = ds_context_realloc(l->config.context, l->l0,
-                                 (l0 + 1) * sizeof(ds_lsm_table_t));
+    void *p = ds_context_resize(
+        l->config.context, l->l0, 0, (l0 + 1) * sizeof(ds_lsm_table_t));
     if (p == NULL) {
       st = DS_ERR_ALLOC;
       goto done;
     }
     l->l0 = (ds_lsm_table_t *)p;
-    memset(l->l0, 0, (l0 + 1) * sizeof(ds_lsm_table_t));
+    DS_RESET_ARRAY(ds_lsm_table_t, l->l0, (l0 + 1));
   }
   st = lsm_ext_insert(l, slot->start, lsm_pages_for(l, (size_t)slot->len),
                       slot->seq);
@@ -1078,7 +1081,7 @@ static ds_status_t lsm_replay(ds_lsm_t *l, unsigned long head) {
           }
           nc *= 2;
         }
-        p = ds_context_realloc(l->config.context, data, nc);
+        p = ds_context_resize(l->config.context, data, len, nc);
         if (p == NULL) {
           st = DS_ERR_ALLOC;
           break;
@@ -1278,7 +1281,7 @@ static ds_status_t lsm_recover(ds_lsm_t *l) {
 
 void ds_lsm_config_init(ds_lsm_config_t *config) {
   if (config != NULL) {
-    memset(config, 0, sizeof(*config));
+    DS_RESET_OBJECT(ds_lsm_config_t, *config);
   }
 }
 
@@ -1287,7 +1290,7 @@ ds_status_t ds_lsm_init(ds_lsm_t *lsm, const ds_lsm_config_t *config) {
   if (lsm == NULL) {
     return DS_ERR_NULL;
   }
-  memset(lsm, 0, sizeof(*lsm));
+  DS_RESET_OBJECT(ds_lsm_t, *lsm);
   if (config == NULL) {
     ds_lsm_config_init(&def);
     config = &def;
@@ -1363,8 +1366,8 @@ ds_status_t ds_lsm_init(ds_lsm_t *lsm, const ds_lsm_config_t *config) {
     lsm->skip_level = 1;
     lsm->skip_rng = 0x9E3779B9UL;
   }
-  lsm->l0 = (ds_lsm_table_t *)ds_context_calloc(
-      config->context, lsm->config.l0_tables + 1, sizeof(ds_lsm_table_t));
+  DS_ALLOC_ZEROED(ds_lsm_table_t, lsm->l0, config->context,
+                  lsm->config.l0_tables + 1);
   if (lsm->l0 == NULL) {
     ds_context_free(config->context, lsm->skip_head);
     lsm->skip_head = NULL;
@@ -1405,7 +1408,7 @@ void ds_lsm_destroy(ds_lsm_t *lsm) {
   ds_context_free(lsm->config.context, lsm->extents);
   ds_context_free(lsm->config.context, lsm->log_page);
   ds_context_free(lsm->config.context, lsm->pending);
-  memset(lsm, 0, sizeof(*lsm));
+  DS_RESET_OBJECT(ds_lsm_t, *lsm);
 }
 
 /* ---- compaction ---- */
@@ -1448,7 +1451,7 @@ static ds_status_t lsm_merge_into(ds_lsm_t *l, ds_lsm_table_t **srcs, size_t n,
   for (i = 0; i < n; i++) {
     tables[i] = srcs[i]->table; /* shallow copies, only read */
   }
-  memset(&out, 0, sizeof(out));
+  DS_RESET_OBJECT(ds_lsm_table_t, out);
   lsm_options(l, &o);
   st = ds_sstable_merge_opts(tables, n, lsm_deeper_empty(l, target), &o,
                              &out.data, &out.len, l->config.context);
@@ -1548,7 +1551,7 @@ ds_status_t ds_lsm_flush(ds_lsm_t *lsm) {
                  : ds_sstable_builder_add(&b, ent_key(e), e->klen, ent_val(e),
                                           e->vlen);
   }
-  memset(&t, 0, sizeof(t));
+  DS_RESET_OBJECT(ds_lsm_table_t, t);
   if (st == DS_OK) {
     st = ds_sstable_builder_finish(&b, &t.data, &t.len);
   }
@@ -1653,7 +1656,8 @@ static ds_status_t arr_set(ds_lsm_t *l, const void *key, size_t klen,
           !ds_size_mul(cap, sizeof(void *), &b2)) {
         return DS_ERR_OVERFLOW;
       }
-      m = (void **)ds_context_realloc(l->config.context, l->mem, b2);
+      m = (void **)ds_context_resize(
+          l->config.context, l->mem, l->mem_count * sizeof(*l->mem), b2);
       if (m == NULL) {
         return DS_ERR_ALLOC;
       }
@@ -2026,14 +2030,14 @@ ds_status_t ds_lsm_iter_init(ds_lsm_iter_t *it, ds_lsm_t *lsm) {
   if (it == NULL || lsm == NULL || lsm->l0 == NULL) {
     return DS_ERR_NULL;
   }
-  memset(it, 0, sizeof(*it));
+  DS_RESET_OBJECT(ds_lsm_iter_t, *it);
   n = ds_lsm_table_count(lsm);
   it->lsm = lsm;
   it->sources = n + 1;
   it->current = LSM_NONE;
   it->error = DS_OK;
-  it->iters = (ds_sstable_iter_t *)ds_context_calloc(
-      lsm->config.context, n == 0 ? 1 : n, sizeof(ds_sstable_iter_t));
+  DS_ALLOC_ZEROED(ds_sstable_iter_t, it->iters, lsm->config.context,
+                  n == 0 ? 1 : n);
   if (it->iters == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -2058,7 +2062,7 @@ void ds_lsm_iter_destroy(ds_lsm_iter_t *it) {
     ds_sstable_iter_destroy(&it->iters[i - 1]);
   }
   ds_context_free(it->lsm->config.context, it->iters);
-  memset(it, 0, sizeof(*it));
+  DS_RESET_OBJECT(ds_lsm_iter_t, *it);
 }
 
 ds_status_t ds_lsm_iter_first(ds_lsm_iter_t *it) {

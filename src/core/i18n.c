@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200112L
+#include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/algorithms/hash.h>
 #include <dsa/core/i18n.h>
@@ -47,7 +48,7 @@ static char *i18n_copy(ds_context_t *context, const char *s) {
   if (len == (size_t)-1) {
     return NULL;
   }
-  out = (char *)ds_context_alloc(context, len + 1);
+  out = (char *)ds_context_alloc_array_extra(context, len, 1, 1);
   if (out != NULL) {
     memcpy(out, s, len + 1);
   }
@@ -66,7 +67,7 @@ void ds_i18n_config_init(ds_i18n_config_t *c) {
   if (c == NULL) {
     return;
   }
-  memset(c, 0, sizeof(*c));
+  DS_RESET_OBJECT(ds_i18n_config_t, *c);
   c->locale = "en";
   c->fallback_locale = "en";
   c->fallback_to_key = true;
@@ -83,7 +84,7 @@ ds_status_t ds_i18n_init(ds_i18n_t *t, const ds_i18n_config_t *c) {
     ds_i18n_config_init(&defaults);
     c = &defaults;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_i18n_t, *t);
   t->context = c->context;
   t->locale = i18n_copy(t->context, c->locale == NULL ? "en" : c->locale);
   t->fallback_locale = i18n_copy(
@@ -121,7 +122,7 @@ void ds_i18n_destroy(ds_i18n_t *t) {
   }
   ds_context_free(t->context, t->locale);
   ds_context_free(t->context, t->fallback_locale);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_i18n_t, *t);
 }
 
 ds_status_t ds_i18n_set_locale(ds_i18n_t *t, const char *locale) {
@@ -187,7 +188,7 @@ ds_status_t ds_i18n_set(ds_i18n_t *t, const char *locale, const char *domain,
     r->message.text = text;
     return DS_EXISTS;
   }
-  r = (ds_i18n_record_t *)ds_context_calloc(t->context, 1, sizeof(*r));
+  DS_ALLOC_ZEROED(ds_i18n_record_t, r, t->context, 1);
   if (r == NULL) {
     ds_context_free(t->context, text);
     return DS_ERR_ALLOC;
@@ -329,7 +330,7 @@ static ds_status_t i18n_lookup(ds_i18n_t *t, const char *locale,
   if (t->lookup == NULL) {
     return DS_NOT_FOUND;
   }
-  memset(out, 0, sizeof(*out));
+  DS_RESET_OBJECT(ds_i18n_message_t, *out);
   st = t->lookup(locale, domain, key, out, t->lookup_user);
   if (st == DS_OK && ((out->text == NULL) == (out->format == NULL))) {
     return DS_ERR_CALLBACK;
@@ -396,7 +397,7 @@ void ds_i18n_text_init(ds_i18n_text_t *text, ds_context_t *context) {
   if (text == NULL) {
     return;
   }
-  memset(text, 0, sizeof(*text));
+  DS_RESET_OBJECT(ds_i18n_text_t, *text);
   text->context = context != NULL ? context : ds_default_context();
 }
 
@@ -526,7 +527,7 @@ static void i18n_missing(ds_i18n_t *t, const char *domain, const char *key) {
   if (t->sink == NULL || t->emitting) {
     return;
   }
-  memset(&d, 0, sizeof(d));
+  DS_RESET_OBJECT(ds_diagnostic_t, d);
   d.id = "ds.i18n/missing_translation";
   d.level = DS_DIAG_NOTICE;
   d.module = "i18n";

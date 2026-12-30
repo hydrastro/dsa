@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/model_check.h>
 #include <string.h>
 
@@ -18,7 +19,7 @@ static ds_status_t mc_reserve(ds_context_t *ctx, void **p, size_t *cap,
     }
     nc *= 2;
   }
-  q = ds_context_realloc(ctx, *p, nc * elem);
+  q = ds_context_resize_array(ctx, *p, *cap, nc, elem);
   if (q == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -34,7 +35,7 @@ ds_status_t ds_kripke_init(ds_kripke_t *k, size_t states, size_t props,
   if (k == NULL) {
     return DS_ERR_NULL;
   }
-  memset(k, 0, sizeof(*k));
+  DS_RESET_OBJECT(ds_kripke_t, *k);
   if (states == 0) {
     return DS_ERR_INVALID;
   }
@@ -47,7 +48,7 @@ ds_status_t ds_kripke_init(ds_kripke_t *k, size_t states, size_t props,
   if (k->label == NULL || k->initial == NULL) {
     ds_context_free(context, k->label);
     ds_context_free(context, k->initial);
-    memset(k, 0, sizeof(*k));
+    DS_RESET_OBJECT(ds_kripke_t, *k);
     return DS_ERR_ALLOC;
   }
   k->states = states;
@@ -74,7 +75,7 @@ void ds_kripke_destroy(ds_kripke_t *k) {
   ds_context_free(k->context, k->initial);
   ds_context_free(k->context, k->edge_from);
   ds_context_free(k->context, k->edge_to);
-  memset(k, 0, sizeof(*k));
+  DS_RESET_OBJECT(ds_kripke_t, *k);
 }
 
 ds_status_t ds_kripke_add_edge(ds_kripke_t *k, size_t from, size_t to) {
@@ -135,7 +136,7 @@ static ds_status_t mc_csr(ds_context_t *ctx, size_t n, size_t m,
                           size_t **adj) {
   size_t i;
   *off = (size_t *)ds_context_calloc(ctx, n + 1, sizeof(size_t));
-  *adj = (size_t *)ds_context_alloc(ctx, (m + 1) * sizeof(size_t));
+  *adj = (size_t *)ds_context_alloc_array_extra(ctx, m, 1, sizeof(size_t));
   if (*off == NULL || *adj == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -236,7 +237,7 @@ ds_status_t ds_ctl_init(ds_ctl_t *ctl, ds_context_t *context) {
   if (ctl == NULL) {
     return DS_ERR_NULL;
   }
-  memset(ctl, 0, sizeof(*ctl));
+  DS_RESET_OBJECT(ds_ctl_t, *ctl);
   ctl->context = context != NULL ? context : ds_default_context();
   return DS_OK;
 }
@@ -248,7 +249,7 @@ void ds_ctl_destroy(ds_ctl_t *ctl) {
   ds_context_free(ctl->context, ctl->op);
   ds_context_free(ctl->context, ctl->a);
   ds_context_free(ctl->context, ctl->b);
-  memset(ctl, 0, sizeof(*ctl));
+  DS_RESET_OBJECT(ds_ctl_t, *ctl);
 }
 
 static ds_status_t mc_node(ds_ctl_t *ctl, ds_ctl_op_t op, size_t a, size_t b,
@@ -916,14 +917,14 @@ ds_status_t ds_ctl_check(ds_kripke_t *k, const ds_ctl_t *ctl, size_t formula,
   }
   ctx = k->context;
   n = k->states;
-  memset(&w, 0, sizeof(w));
+  DS_RESET_OBJECT(mc_ws_t, w);
   w.k = k;
   w.fair = fair;
   w.fair_count = fair_count;
-  mem = (size_t *)ds_context_alloc(ctx, 7 * n * sizeof(size_t));
-  bmem = (bool *)ds_context_alloc(ctx, 5 * n * sizeof(bool));
+  mem = (size_t *)ds_context_alloc_array(ctx, n, 7 * sizeof(size_t));
+  bmem = (bool *)ds_context_alloc_array(ctx, n, 5 * sizeof(bool));
   need = (bool *)ds_context_calloc(ctx, formula + 1, sizeof(bool));
-  buf = (bool **)ds_context_calloc(ctx, formula + 1, sizeof(bool *));
+  DS_ALLOC_ZEROED(bool *, buf, ctx, formula + 1);
   if (mem == NULL || bmem == NULL || need == NULL || buf == NULL) {
     st = DS_ERR_ALLOC;
     goto done;
@@ -967,7 +968,8 @@ ds_status_t ds_ctl_check(ds_kripke_t *k, const ds_ctl_t *ctl, size_t formula,
     if (!need[i]) {
       continue;
     }
-    out = i == formula ? sat : (bool *)ds_context_alloc(ctx, n * sizeof(bool));
+    out = i == formula ? sat : (bool *)ds_context_alloc_array(
+        ctx, n, sizeof(bool));
     if (out == NULL) {
       st = DS_ERR_ALLOC;
       goto done;
@@ -1006,7 +1008,7 @@ ds_status_t ds_ctl_holds(ds_kripke_t *k, const ds_ctl_t *ctl, size_t formula,
   if (!any) {
     return DS_ERR_STATE;
   }
-  sat = (bool *)ds_context_alloc(k->context, k->states * sizeof(bool));
+  sat = (bool *)ds_context_alloc_array(k->context, k->states, sizeof(bool));
   if (sat == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -1045,7 +1047,8 @@ ds_status_t ds_ctl_witness_until(ds_kripke_t *k, const bool *a, const bool *b,
     return st;
   }
   parent =
-      (size_t *)ds_context_alloc(k->context, 2 * k->states * sizeof(size_t));
+      (size_t *)ds_context_alloc_array(
+          k->context, k->states, 2 * sizeof(size_t));
   if (parent == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -1119,14 +1122,14 @@ ds_status_t ds_ctl_witness_globally(ds_kripke_t *k, const bool *a,
     return st;
   }
   n = k->states;
-  mem = (size_t *)ds_context_alloc(k->context, 3 * n * sizeof(size_t));
-  eg = (bool *)ds_context_alloc(k->context, n * sizeof(bool));
+  mem = (size_t *)ds_context_alloc_array(k->context, n, 3 * sizeof(size_t));
+  eg = (bool *)ds_context_alloc_array(k->context, n, sizeof(bool));
   if (mem == NULL || eg == NULL) {
     ds_context_free(k->context, mem);
     ds_context_free(k->context, eg);
     return DS_ERR_ALLOC;
   }
-  memset(&w, 0, sizeof(w));
+  DS_RESET_OBJECT(mc_ws_t, w);
   w.k = k;
   w.queue = mem;
   w.cnt = mem + n;
@@ -1284,7 +1287,7 @@ ds_status_t ds_ctl_witness_until_fair(ds_kripke_t *k, const bool *a,
     ds_context_free(k->context, bmem);
     return DS_ERR_ALLOC;
   }
-  memset(&w, 0, sizeof(w));
+  DS_RESET_OBJECT(mc_ws_t, w);
   w.k = k;
   w.queue = mem;
   w.idx = mem + n;
@@ -1353,7 +1356,7 @@ ds_status_t ds_ctl_witness_globally_fair(ds_kripke_t *k, const bool *a,
     ds_context_free(k->context, bmem);
     return DS_ERR_ALLOC;
   }
-  memset(&w, 0, sizeof(w));
+  DS_RESET_OBJECT(mc_ws_t, w);
   w.k = k;
   w.queue = mem;
   w.idx = mem + n;
@@ -1375,7 +1378,7 @@ ds_status_t ds_ctl_witness_globally_fair(ds_kripke_t *k, const bool *a,
     goto done;
   }
   /* the stem: inside EG a to a fair component */
-  memset(&spec, 0, sizeof(spec));
+  DS_RESET_OBJECT(mc_bfs_t, spec);
   spec.allow = eg;
   spec.comp = w.comp;
   spec.comp_id = MC_NONE;

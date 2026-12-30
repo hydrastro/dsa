@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/algorithms/numeric.h>
 #include <dsa/algorithms/quantum_reference.h>
@@ -14,7 +15,7 @@ void ds_qref_config_init(ds_qref_config_t *c) {
   if (c == NULL) {
     return;
   }
-  memset(c, 0, sizeof(*c));
+  DS_RESET_OBJECT(ds_qref_config_t, *c);
   c->max_states = 65536;
   c->max_shots = 64;
   c->max_iterations = 65536;

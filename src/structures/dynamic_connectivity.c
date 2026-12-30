@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/dynamic_connectivity.h>
 #include <string.h>
 
@@ -68,13 +69,13 @@ static bool dc_equal(const void *x, const void *y, void *user) {
 }
 
 static void dc_ends(dc_key_t *k, size_t u, size_t v) {
-  memset(k, 0, sizeof(*k));
+  DS_RESET_OBJECT(dc_key_t, *k);
   k->a = u < v ? u : v;
   k->b = u < v ? v : u;
 }
 
 static void dc_list_key(dc_key_t *k, size_t x, unsigned level, unsigned kind) {
-  memset(k, 0, sizeof(*k));
+  DS_RESET_OBJECT(dc_key_t, *k);
   k->a = x;
   k->b = 2 * (size_t)level + kind;
 }
@@ -207,8 +208,8 @@ static ds_status_t dc_new_edge(ds_dynconn_t *g, size_t *out) {
       if (cap > (size_t)-1 / sizeof(ds_dc_edge_t)) {
         return DS_ERR_OVERFLOW;
       }
-      p = (ds_dc_edge_t *)ds_context_realloc(g->context, g->edge,
-                                             cap * sizeof(ds_dc_edge_t));
+      p = (ds_dc_edge_t *)ds_context_resize_array(
+          g->context, g->edge, g->edge_capacity, cap, sizeof(ds_dc_edge_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
@@ -217,7 +218,7 @@ static ds_status_t dc_new_edge(ds_dynconn_t *g, size_t *out) {
     }
     e = g->edge_slots++;
   }
-  memset(&g->edge[e], 0, sizeof(ds_dc_edge_t));
+  DS_RESET_OBJECT(ds_dc_edge_t, g->edge[e]);
   *out = e;
   return DS_OK;
 }
@@ -274,7 +275,7 @@ ds_status_t ds_dc_init(ds_dynconn_t *g, size_t n, ds_context_t *context) {
   if (g == NULL) {
     return DS_ERR_NULL;
   }
-  memset(g, 0, sizeof(*g));
+  DS_RESET_OBJECT(ds_dynconn_t, *g);
   g->n = n;
   g->context = context != NULL ? context : ds_default_context();
   g->free_edge = DC_NONE;
@@ -283,12 +284,12 @@ ds_status_t ds_dc_init(ds_dynconn_t *g, size_t n, ds_context_t *context) {
     g->levels++;
   }
   g->forest =
-      (ds_ett_t *)ds_context_alloc(context, g->levels * sizeof(ds_ett_t));
+      (ds_ett_t *)ds_context_alloc_array(context, g->levels, sizeof(ds_ett_t));
   g->forest_ready = (unsigned char *)ds_context_calloc(context, g->levels, 1);
   if (g->forest == NULL || g->forest_ready == NULL) {
     ds_context_free(context, g->forest);
     ds_context_free(context, g->forest_ready);
-    memset(g, 0, sizeof(*g));
+    DS_RESET_OBJECT(ds_dynconn_t, *g);
     return DS_ERR_ALLOC;
   }
   st = ds_map_init(&g->by_ends, NULL, sizeof(dc_key_t), sizeof(size_t),
@@ -327,7 +328,7 @@ void ds_dc_destroy(ds_dynconn_t *g) {
   ds_context_free(g->context, g->forest);
   ds_context_free(g->context, g->forest_ready);
   ds_context_free(g->context, g->edge);
-  memset(g, 0, sizeof(*g));
+  DS_RESET_OBJECT(ds_dynconn_t, *g);
 }
 
 /* ---- updates ---- */

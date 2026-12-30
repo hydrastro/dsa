@@ -1,17 +1,11 @@
+#include "core/reset.h"
 #include <dsa/structures/suffix_automaton.h>
 #include <string.h>
 
 #define SAM_NONE ((size_t)-1)
 
-static void *sam_realloc(ds_context_t *ctx, void *p, size_t count,
-                         size_t size) {
-  if (count == 0) {
-    count = 1;
-  }
-  if (count > ((size_t)-1) / size) {
-    return NULL;
-  }
-  return ds_context_realloc(ctx, p, count * size);
+static void *sam_alloc(ds_context_t *ctx, size_t count, size_t size) {
+  return ds_context_alloc_array(ctx, count == 0 ? 1 : count, size);
 }
 
 static size_t sam_key_hash(size_t state, unsigned char c, size_t mask) {
@@ -30,27 +24,32 @@ static ds_status_t sam_new_state(ds_suffix_automaton_t *sa, size_t len,
     size_t *g;
     unsigned char *u;
     cap = sa->state_capacity < 16 ? 16 : sa->state_capacity * 2;
-    g = (size_t *)sam_realloc(sa->context, sa->len, cap, sizeof(size_t));
+    g = (size_t *)ds_context_resize_array(
+        sa->context, sa->len, sa->state_capacity, cap, sizeof(size_t));
     if (g == NULL) {
       return DS_ERR_ALLOC;
     }
     sa->len = g;
-    g = (size_t *)sam_realloc(sa->context, sa->link, cap, sizeof(size_t));
+    g = (size_t *)ds_context_resize_array(
+        sa->context, sa->link, sa->state_capacity, cap, sizeof(size_t));
     if (g == NULL) {
       return DS_ERR_ALLOC;
     }
     sa->link = g;
-    g = (size_t *)sam_realloc(sa->context, sa->firstpos, cap, sizeof(size_t));
+    g = (size_t *)ds_context_resize_array(
+        sa->context, sa->firstpos, sa->state_capacity, cap, sizeof(size_t));
     if (g == NULL) {
       return DS_ERR_ALLOC;
     }
     sa->firstpos = g;
-    g = (size_t *)sam_realloc(sa->context, sa->edge_head, cap, sizeof(size_t));
+    g = (size_t *)ds_context_resize_array(
+        sa->context, sa->edge_head, sa->state_capacity, cap, sizeof(size_t));
     if (g == NULL) {
       return DS_ERR_ALLOC;
     }
     sa->edge_head = g;
-    u = (unsigned char *)sam_realloc(sa->context, sa->cloned, cap, 1);
+    u = (unsigned char *)ds_context_resize_array(
+        sa->context, sa->cloned, sa->state_capacity, cap, 1);
     if (u == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -71,7 +70,7 @@ static ds_status_t sam_rehash(ds_suffix_automaton_t *sa, size_t size) {
   size_t i;
   size_t s;
   size_t e;
-  h = (size_t *)sam_realloc(sa->context, NULL, size, sizeof(size_t));
+  h = (size_t *)sam_alloc(sa->context, size, sizeof(size_t));
   if (h == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -135,7 +134,7 @@ static ds_status_t sam_add_edge(ds_suffix_automaton_t *sa, size_t from,
     unsigned char *u;
     cap = sa->edge_capacity < 32 ? 32 : sa->edge_capacity * 2;
     /* edge_to holds to[cap] then src[cap] */
-    g = (size_t *)sam_realloc(sa->context, NULL, 2 * cap, sizeof(size_t));
+    g = (size_t *)sam_alloc(sa->context, 2 * cap, sizeof(size_t));
     if (g == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -145,12 +144,14 @@ static ds_status_t sam_add_edge(ds_suffix_automaton_t *sa, size_t from,
     }
     ds_context_free(sa->context, sa->edge_to);
     sa->edge_to = g;
-    g = (size_t *)sam_realloc(sa->context, sa->edge_next, cap, sizeof(size_t));
+    g = (size_t *)ds_context_resize_array(
+        sa->context, sa->edge_next, sa->edge_capacity, cap, sizeof(size_t));
     if (g == NULL) {
       return DS_ERR_ALLOC;
     }
     sa->edge_next = g;
-    u = (unsigned char *)sam_realloc(sa->context, sa->edge_symbol, cap, 1);
+    u = (unsigned char *)ds_context_resize_array(
+        sa->context, sa->edge_symbol, sa->edge_capacity, cap, 1);
     if (u == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -180,7 +181,7 @@ ds_status_t ds_suffix_automaton_init(ds_suffix_automaton_t *sa,
   if (sa == NULL) {
     return DS_ERR_NULL;
   }
-  memset(sa, 0, sizeof(*sa));
+  DS_RESET_OBJECT(ds_suffix_automaton_t, *sa);
   sa->context = context != NULL ? context : ds_default_context();
   sa->last = 0;
   return sam_new_state(sa, 0, SAM_NONE, 0, &root);
@@ -200,7 +201,7 @@ void ds_suffix_automaton_destroy(ds_suffix_automaton_t *sa) {
   ds_context_free(sa->context, sa->edge_symbol);
   ds_context_free(sa->context, sa->hash);
   ds_context_free(sa->context, sa->occurrences);
-  memset(sa, 0, sizeof(*sa));
+  DS_RESET_OBJECT(ds_suffix_automaton_t, *sa);
 }
 
 size_t ds_suffix_automaton_next(const ds_suffix_automaton_t *sa, size_t state,
@@ -340,9 +341,9 @@ static ds_status_t sam_prepare_counts(ds_suffix_automaton_t *sa) {
   if (sa->occurrences != NULL) {
     return DS_OK;
   }
-  cnt = (size_t *)sam_realloc(sa->context, NULL, sa->states, sizeof(size_t));
-  order = (size_t *)sam_realloc(sa->context, NULL, sa->states + sa->length + 2,
-                                sizeof(size_t));
+  cnt = (size_t *)sam_alloc(sa->context, sa->states, sizeof(size_t));
+  order = (size_t *)sam_alloc(
+      sa->context, sa->states + sa->length + 2, sizeof(size_t));
   if (cnt == NULL || order == NULL) {
     ds_context_free(sa->context, cnt);
     ds_context_free(sa->context, order);
@@ -481,12 +482,12 @@ ds_status_t ds_cdawg_build(ds_cdawg_t *cd, const ds_suffix_automaton_t *sa,
   if (n != sa->length) {
     return DS_ERR_INVALID;
   }
-  memset(cd, 0, sizeof(*cd));
+  DS_RESET_OBJECT(ds_cdawg_t, *cd);
   cd->text = text;
   cd->length = n;
   cd->context = context != NULL ? context : ds_default_context();
   node_of =
-      (size_t *)sam_realloc(context, NULL, 2 * sa->states, sizeof(size_t));
+      (size_t *)sam_alloc(context, 2 * sa->states, sizeof(size_t));
   final = (unsigned char *)ds_context_calloc(context, sa->states + 1, 1);
   if (node_of == NULL || final == NULL) {
     ds_context_free(context, node_of);
@@ -511,10 +512,10 @@ ds_status_t ds_cdawg_build(ds_cdawg_t *cd, const ds_suffix_automaton_t *sa,
     }
   }
   cd->edge_head =
-      (size_t *)sam_realloc(context, NULL, cd->nodes, sizeof(size_t));
-  cd->final = (unsigned char *)sam_realloc(context, NULL, cd->nodes, 1);
-  cd->edge_to = (size_t *)sam_realloc(context, NULL, 4 * (sa->edges + 1),
-                                      sizeof(size_t));
+      (size_t *)sam_alloc(context, cd->nodes, sizeof(size_t));
+  cd->final = (unsigned char *)sam_alloc(context, cd->nodes, 1);
+  cd->edge_to = (size_t *)sam_alloc(
+      context, 4 * (sa->edges + 1), sizeof(size_t));
   if (cd->edge_head == NULL || cd->final == NULL || cd->edge_to == NULL) {
     ds_context_free(context, node_of);
     ds_context_free(context, final);

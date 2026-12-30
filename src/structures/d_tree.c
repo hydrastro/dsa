@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/d_tree.h>
 #include <math.h>
 #include <stdlib.h>
@@ -47,20 +48,20 @@ static bool dt_same(const dt_edge_t *e, const dt_edge_t *f) {
   return dt_cmp_edge(e, f) == 0;
 }
 
-/* even-odd ray cast to +x against a set of edges (half-open in y) */
+/* Half-open in y, so a ray through a vertex counts it only once. */
+static bool dt_crosses(const double *a, const double *b, double x, double y) {
+  if ((a[1] > y) == (b[1] > y)) {
+    return false;
+  }
+  return x < a[0] + (y - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
+}
+
 static bool dt_inside(const double *edges, size_t m, double x, double y) {
   size_t i;
   bool in = false;
   for (i = 0; i < m; i++) {
-    double x0 = edges[4 * i];
-    double y0 = edges[4 * i + 1];
-    double x1 = edges[4 * i + 2];
-    double y1 = edges[4 * i + 3];
-    if ((y0 > y) != (y1 > y)) {
-      double xc = x0 + (y - y0) * (x1 - x0) / (y1 - y0);
-      if (x < xc) {
-        in = !in;
-      }
+    if (dt_crosses(edges + 4 * i, edges + 4 * i + 2, x, y)) {
+      in = !in;
     }
   }
   return in;
@@ -109,24 +110,39 @@ ds_status_t ds_d_tree_build(ds_d_tree_t *t, const double *xy,
   if (n == 0) {
     return DS_ERR_INVALID;
   }
+  if (n > ((size_t)-1 / sizeof(dt_work_t) - 1) / 2 ||
+      n > (size_t)-1 / sizeof(dt_keyed_t) ||
+      n > (size_t)-1 / 2 / sizeof(double *) ||
+      n > (size_t)-1 / 2 / sizeof(double)) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (offsets[n] > (size_t)-1 / 2 / sizeof(double)) {
+    return DS_ERR_OVERFLOW;
+  }
   for (i = 0; i < n; i++) {
-    size_t k;
-    if (offsets[i + 1] < offsets[i] + 3) {
+    if (offsets[i + 1] < offsets[i] || offsets[i + 1] - offsets[i] < 3) {
       return DS_ERR_INVALID;
     }
-    for (k = 2 * offsets[i]; k < 2 * offsets[i + 1]; k++) {
+  }
+  total_edges = offsets[n] - offsets[0];
+  if (total_edges >= (size_t)-1 / sizeof(dt_edge_t) ||
+      total_edges >= (size_t)-1 / 4 / sizeof(double)) {
+    return DS_ERR_OVERFLOW;
+  }
+  {
+    size_t k;
+    for (k = 2 * offsets[0]; k < 2 * offsets[n]; k++) {
       if (!(xy[k] > -HUGE_VAL && xy[k] < HUGE_VAL)) {
         return DS_ERR_INVALID;
       }
     }
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_d_tree_t, *t);
   t->regions = n;
   t->context = context != NULL ? context : ds_default_context();
   cap = 2 * n;
-  total_edges = offsets[n] - offsets[0];
 #define DT_ALLOC(field, type, count)                                          \
-  t->field = (type *)ds_context_calloc(context, (count), sizeof(type));       \
+  DS_ALLOC_ZEROED(type, t->field, context, count);                            \
   if (t->field == NULL) {                                                     \
     st = DS_ERR_ALLOC;                                                        \
     goto fail;                                                                \
@@ -141,12 +157,13 @@ ds_status_t ds_d_tree_build(ds_d_tree_t *t, const double *xy,
   DT_ALLOC(edge_count, size_t, cap)
   DT_ALLOC(division, size_t, cap)
 #undef DT_ALLOC
-  ids = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
-  cen = (double *)ds_context_alloc(context, 2 * n * sizeof(double));
-  work = (dt_work_t *)ds_context_alloc(context, (cap + 1) * sizeof(dt_work_t));
-  ebuf = (dt_edge_t *)ds_context_alloc(context,
-                                       (total_edges + 1) * sizeof(dt_edge_t));
-  keyed = (dt_keyed_t *)ds_context_alloc(context, n * sizeof(dt_keyed_t));
+  ids = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
+  cen = (double *)ds_context_alloc_array(context, n, 2 * sizeof(double));
+  work = (dt_work_t *)ds_context_alloc_array_extra(
+      context, cap, 1, sizeof(dt_work_t));
+  ebuf = (dt_edge_t *)ds_context_alloc_array_extra(
+      context, total_edges, 1, sizeof(dt_edge_t));
+  keyed = (dt_keyed_t *)ds_context_alloc_array(context, n, sizeof(dt_keyed_t));
   if (ids == NULL || cen == NULL || work == NULL || ebuf == NULL ||
       keyed == NULL) {
     st = DS_ERR_ALLOC;
@@ -157,7 +174,8 @@ ds_status_t ds_d_tree_build(ds_d_tree_t *t, const double *xy,
     size_t k;
     t->value[i] = values != NULL ? values[i] : i;
     t->poly_n[i] = m;
-    t->poly[i] = (double *)ds_context_alloc(context, 2 * m * sizeof(double));
+    t->poly[i] = (double *)ds_context_alloc_array(
+        context, m, 2 * sizeof(double));
     if (t->poly[i] == NULL) {
       st = DS_ERR_ALLOC;
       goto fail;
@@ -318,7 +336,7 @@ void ds_d_tree_destroy(ds_d_tree_t *t) {
   ds_context_free(t->context, t->edges);
   ds_context_free(t->context, t->edge_count);
   ds_context_free(t->context, t->division);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_d_tree_t, *t);
 }
 
 size_t ds_d_tree_height(const ds_d_tree_t *t) {
@@ -336,9 +354,9 @@ ds_status_t ds_d_tree_locate(const ds_d_tree_t *t, double x, double y,
   size_t v;
   size_t r;
   size_t m;
-  double *e;
+  const double *p;
   size_t k;
-  bool in;
+  bool in = false;
   if (t == NULL || out_value == NULL) {
     return DS_ERR_NULL;
   }
@@ -354,18 +372,12 @@ ds_status_t ds_d_tree_locate(const ds_d_tree_t *t, double x, double y,
    * does not) */
   r = t->region[v];
   m = t->poly_n[r];
-  e = (double *)ds_context_alloc(t->context, 4 * m * sizeof(double));
-  if (e == NULL) {
-    return DS_ERR_ALLOC;
-  }
+  p = t->poly[r];
   for (k = 0; k < m; k++) {
-    e[4 * k] = t->poly[r][2 * k];
-    e[4 * k + 1] = t->poly[r][2 * k + 1];
-    e[4 * k + 2] = t->poly[r][2 * ((k + 1) % m)];
-    e[4 * k + 3] = t->poly[r][2 * ((k + 1) % m) + 1];
+    if (dt_crosses(p + 2 * k, p + 2 * (k + 1 == m ? 0 : k + 1), x, y)) {
+      in = !in;
+    }
   }
-  in = dt_inside(e, m, x, y);
-  ds_context_free(t->context, e);
   if (!in) {
     return DS_NOT_FOUND;
   }

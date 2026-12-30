@@ -11,7 +11,7 @@ static void *sg_alloc(ds_context_t *context, size_t count, size_t size) {
   if (count > ((size_t)-1) / size) {
     return NULL;
   }
-  return ds_context_alloc(context, count * size);
+  return ds_context_alloc_array(context, count, size);
 }
 
 void ds_prefix_function(const unsigned char *s, size_t n, size_t *out_pi) {

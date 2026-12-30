@@ -272,10 +272,10 @@ ds_status_t ds_visibility_map(const ds_visibility_segment_t *segments,
   if (count > (size_t)-1 / 32) {
     return DS_ERR_OVERFLOW;
   }
-  seg = (vs_seg_t *)ds_context_alloc(context, count * sizeof(vs_seg_t));
-  xs = (double *)ds_context_alloc(context, 2 * count * sizeof(double));
-  pri = (unsigned long *)ds_context_alloc(context,
-                                          count * sizeof(unsigned long));
+  seg = (vs_seg_t *)ds_context_alloc_array(context, count, sizeof(vs_seg_t));
+  xs = (double *)ds_context_alloc_array(context, count, 2 * sizeof(double));
+  pri = (unsigned long *)ds_context_alloc_array(
+      context, count, sizeof(unsigned long));
   if (seg == NULL || xs == NULL || pri == NULL) {
     st = DS_ERR_ALLOC;
     goto done;
@@ -364,7 +364,7 @@ ds_status_t ds_visibility_map(const ds_visibility_segment_t *segments,
     out[i].up_at = out[i].down_at = 0.0;
   }
   v.seg = seg;
-  v.lc = (size_t *)ds_context_alloc(context, 2 * count * sizeof(size_t));
+  v.lc = (size_t *)ds_context_alloc_array(context, count, 2 * sizeof(size_t));
   if (v.lc == NULL) {
     st = DS_ERR_ALLOC;
     goto done;

@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/btree.h>
 #include <limits.h>
 #include <stdbool.h>
@@ -34,7 +35,7 @@ ds_btree_internal_node_t *ds_btree_create_node(ds_btree_t *tree,
     bt_free(tree, node);
     return NULL;
   }
-  memset(node->children, 0, (keys + 1) * sizeof(ds_btree_internal_node_t *));
+  DS_RESET_ARRAY(ds_btree_internal_node_t *, node->children, (keys + 1));
   return node;
 }
 

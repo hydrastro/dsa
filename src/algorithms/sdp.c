@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <ctype.h>
 #include <dsa/algorithms/matrix.h>
 #include <dsa/algorithms/random.h>
@@ -19,7 +20,7 @@ ds_status_t ds_sdp_init(ds_sdp_t *p, size_t m, size_t blocks,
   if (p == NULL || (blocks > 0 && sizes == NULL)) {
     return DS_ERR_NULL;
   }
-  memset(p, 0, sizeof(*p));
+  DS_RESET_OBJECT(ds_sdp_t, *p);
   if (blocks == 0) {
     return DS_ERR_INVALID;
   }
@@ -32,14 +33,14 @@ ds_status_t ds_sdp_init(ds_sdp_t *p, size_t m, size_t blocks,
       m >= (size_t)-1 / sizeof(double)) {
     return DS_ERR_OVERFLOW;
   }
-  p->dim = (size_t *)ds_context_alloc(context, blocks * sizeof(size_t));
+  p->dim = (size_t *)ds_context_alloc_array(context, blocks, sizeof(size_t));
   p->diagonal = (unsigned char *)ds_context_alloc(context, blocks);
-  p->rhs = (double *)ds_context_calloc(context, m + 1, sizeof(double));
+  DS_ALLOC_ZEROED(double, p->rhs, context, m + 1);
   if (p->dim == NULL || p->diagonal == NULL || p->rhs == NULL) {
     ds_context_free(context, p->dim);
     ds_context_free(context, p->diagonal);
     ds_context_free(context, p->rhs);
-    memset(p, 0, sizeof(*p));
+    DS_RESET_OBJECT(ds_sdp_t, *p);
     return DS_ERR_ALLOC;
   }
   for (b = 0; b < blocks; b++) {
@@ -62,7 +63,7 @@ void ds_sdp_destroy(ds_sdp_t *p) {
   ds_context_free(p->context, p->diagonal);
   ds_context_free(p->context, p->rhs);
   ds_context_free(p->context, p->entry);
-  memset(p, 0, sizeof(*p));
+  DS_RESET_OBJECT(ds_sdp_t, *p);
 }
 
 ds_status_t ds_sdp_set_rhs(ds_sdp_t *p, size_t i, double value) {
@@ -98,8 +99,8 @@ ds_status_t ds_sdp_add(ds_sdp_t *p, size_t k, size_t block, size_t row,
     if (cap > (size_t)-1 / sizeof(ds_sdp_entry_t)) {
       return DS_ERR_OVERFLOW;
     }
-    q = (ds_sdp_entry_t *)ds_context_realloc(p->context, p->entry,
-                                             cap * sizeof(ds_sdp_entry_t));
+    q = (ds_sdp_entry_t *)ds_context_resize_array(
+        p->context, p->entry, p->capacity, cap, sizeof(ds_sdp_entry_t));
     if (q == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -180,7 +181,7 @@ ds_status_t ds_sdp_parse_sdpa(ds_sdp_t *p, const char *text,
   if (p == NULL || text == NULL) {
     return DS_ERR_NULL;
   }
-  memset(p, 0, sizeof(*p));
+  DS_RESET_OBJECT(ds_sdp_t, *p);
   for (;;) { /* comment lines */
     const char *t = s;
     while (*t == ' ' || *t == '\t' || *t == '\r' || *t == '\n') {
@@ -301,7 +302,7 @@ static ds_status_t sd_prepare(sd_t *s, const ds_sdp_t *p) {
   size_t b;
   size_t i;
   size_t k;
-  memset(s, 0, sizeof(*s));
+  DS_RESET_OBJECT(sd_t, *s);
   s->m = p->m;
   s->m_orig = p->m;
   s->blocks = p->blocks;
@@ -310,10 +311,11 @@ static ds_status_t sd_prepare(sd_t *s, const ds_sdp_t *p) {
   s->a = p->rhs;
   s->ctx = p->context;
   s->off =
-      (size_t *)ds_context_alloc(s->ctx, (p->blocks + 1) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(
+          s->ctx, p->blocks, 1, sizeof(size_t));
   s->start = (size_t *)ds_context_calloc(s->ctx, p->m + 2, sizeof(size_t));
-  s->e = (ds_sdp_entry_t *)ds_context_alloc(
-      s->ctx, (p->entries + 1) * sizeof(ds_sdp_entry_t));
+  s->e = (ds_sdp_entry_t *)ds_context_alloc_array_extra(
+      s->ctx, p->entries, 1, sizeof(ds_sdp_entry_t));
   if (s->off == NULL || s->start == NULL || s->e == NULL) {
     sd_release(s);
     return DS_ERR_ALLOC;
@@ -592,7 +594,7 @@ static void sd_schur(const sd_t *s, const double *x, const double *zi,
   size_t m = s->m;
   size_t i;
   size_t j;
-  memset(M, 0, m * m * sizeof(double));
+  DS_RESET_ARRAY(double, M, m * m);
   for (j = 1; j <= m; j++) {
     size_t g0 = s->start[j];
     while (g0 < s->start[j + 1]) {
@@ -728,11 +730,11 @@ static ds_status_t sd_reduce(sd_t *s, double *cert, bool *out_infeasible) {
   if (m > (size_t)-1 / sizeof(double) / m) {
     return DS_ERR_OVERFLOW;
   }
-  G = (double *)ds_context_alloc(s->ctx, m * m * sizeof(double));
-  L = (double *)ds_context_alloc(s->ctx, m * m * sizeof(double));
-  t = (double *)ds_context_calloc(s->ctx, s->len + 1, sizeof(double));
-  c = (double *)ds_context_alloc(s->ctx, m * sizeof(double));
-  keep = (size_t *)ds_context_alloc(s->ctx, m * sizeof(size_t));
+  G = (double *)ds_context_alloc_matrix(s->ctx, m, m, sizeof(double));
+  L = (double *)ds_context_alloc_matrix(s->ctx, m, m, sizeof(double));
+  DS_ALLOC_ZEROED(double, t, s->ctx, s->len + 1);
+  c = (double *)ds_context_alloc_array(s->ctx, m, sizeof(double));
+  keep = (size_t *)ds_context_alloc_array(s->ctx, m, sizeof(size_t));
   newidx = (size_t *)ds_context_calloc(s->ctx, m + 1, sizeof(size_t));
   if (G == NULL || L == NULL || t == NULL || c == NULL || keep == NULL ||
       newidx == NULL) {
@@ -791,7 +793,7 @@ static ds_status_t sd_reduce(sd_t *s, double *cert, bool *out_infeasible) {
         scale += fabs(c[q] * s->a[keep[q] - 1]);
       }
       if (fabs(delta) > 1e-9 * scale) { /* inconsistent: a certificate */
-        memset(cert, 0, m * sizeof(double));
+        DS_RESET_ARRAY(double, cert, m);
         cert[k - 1] = -1.0 / delta;
         for (q = 0; q < nk; q++) {
           cert[keep[q] - 1] = c[q] / delta;
@@ -803,7 +805,8 @@ static ds_status_t sd_reduce(sd_t *s, double *cert, bool *out_infeasible) {
   }
   if (st == DS_OK && !*out_infeasible && nk < m) { /* renumber */
     size_t at = 0;
-    s->a_own = (double *)ds_context_alloc(s->ctx, (nk + 1) * sizeof(double));
+    s->a_own = (double *)ds_context_alloc_array_extra(
+        s->ctx, nk, 1, sizeof(double));
     if (s->a_own == NULL) {
       st = DS_ERR_ALLOC;
     } else {
@@ -1017,41 +1020,41 @@ static ds_status_t sd_alloc_work(const sd_t *s, sd_work_t *w) {
   size_t m = s->m + 1;
   size_t md = s->maxdim + 1;
   bool ok;
-  memset(w, 0, sizeof(*w));
+  DS_RESET_OBJECT(sd_work_t, *w);
   if (s->m > (size_t)-1 / sizeof(double) / (s->m + 1) ||
       md > (size_t)-1 / sizeof(double) / md / 4) {
     return DS_ERR_OVERFLOW;
   }
-  w->x = (double *)ds_context_alloc(s->ctx, L * sizeof(double));
-  w->z = (double *)ds_context_alloc(s->ctx, L * sizeof(double));
-  w->px = (double *)ds_context_alloc(s->ctx, L * sizeof(double));
-  w->pz = (double *)ds_context_alloc(s->ctx, L * sizeof(double));
-  w->lx = (double *)ds_context_alloc(s->ctx, L * sizeof(double));
-  w->lz = (double *)ds_context_alloc(s->ctx, L * sizeof(double));
-  w->zi = (double *)ds_context_alloc(s->ctx, L * sizeof(double));
-  w->rd = (double *)ds_context_alloc(s->ctx, L * sizeof(double));
-  w->g = (double *)ds_context_alloc(s->ctx, L * sizeof(double));
-  w->t1 = (double *)ds_context_alloc(s->ctx, L * sizeof(double));
-  w->t2 = (double *)ds_context_alloc(s->ctx, L * sizeof(double));
-  w->dxa = (double *)ds_context_alloc(s->ctx, L * sizeof(double));
-  w->dza = (double *)ds_context_alloc(s->ctx, L * sizeof(double));
-  w->dx = (double *)ds_context_alloc(s->ctx, L * sizeof(double));
-  w->dz = (double *)ds_context_alloc(s->ctx, L * sizeof(double));
-  w->y = (double *)ds_context_calloc(s->ctx, m, sizeof(double));
-  w->py = (double *)ds_context_calloc(s->ctx, m, sizeof(double));
-  w->dya = (double *)ds_context_calloc(s->ctx, m, sizeof(double));
-  w->dy = (double *)ds_context_calloc(s->ctx, m, sizeof(double));
-  w->rp = (double *)ds_context_calloc(s->ctx, m, sizeof(double));
-  w->rhs = (double *)ds_context_calloc(s->ctx, m, sizeof(double));
-  w->tm = (double *)ds_context_calloc(s->ctx, m, sizeof(double));
-  w->M = (double *)ds_context_alloc(s->ctx, m * m * sizeof(double));
-  w->Mc = (double *)ds_context_alloc(s->ctx, m * m * sizeof(double));
-  w->G = (double *)ds_context_alloc(s->ctx, m * m * sizeof(double));
-  w->T = (double *)ds_context_alloc(s->ctx, md * md * sizeof(double));
-  w->dv = (double *)ds_context_calloc(s->ctx, md, sizeof(double));
+  w->x = (double *)ds_context_alloc_array(s->ctx, L, sizeof(double));
+  w->z = (double *)ds_context_alloc_array(s->ctx, L, sizeof(double));
+  w->px = (double *)ds_context_alloc_array(s->ctx, L, sizeof(double));
+  w->pz = (double *)ds_context_alloc_array(s->ctx, L, sizeof(double));
+  w->lx = (double *)ds_context_alloc_array(s->ctx, L, sizeof(double));
+  w->lz = (double *)ds_context_alloc_array(s->ctx, L, sizeof(double));
+  w->zi = (double *)ds_context_alloc_array(s->ctx, L, sizeof(double));
+  w->rd = (double *)ds_context_alloc_array(s->ctx, L, sizeof(double));
+  w->g = (double *)ds_context_alloc_array(s->ctx, L, sizeof(double));
+  w->t1 = (double *)ds_context_alloc_array(s->ctx, L, sizeof(double));
+  w->t2 = (double *)ds_context_alloc_array(s->ctx, L, sizeof(double));
+  w->dxa = (double *)ds_context_alloc_array(s->ctx, L, sizeof(double));
+  w->dza = (double *)ds_context_alloc_array(s->ctx, L, sizeof(double));
+  w->dx = (double *)ds_context_alloc_array(s->ctx, L, sizeof(double));
+  w->dz = (double *)ds_context_alloc_array(s->ctx, L, sizeof(double));
+  DS_ALLOC_ZEROED(double, w->y, s->ctx, m);
+  DS_ALLOC_ZEROED(double, w->py, s->ctx, m);
+  DS_ALLOC_ZEROED(double, w->dya, s->ctx, m);
+  DS_ALLOC_ZEROED(double, w->dy, s->ctx, m);
+  DS_ALLOC_ZEROED(double, w->rp, s->ctx, m);
+  DS_ALLOC_ZEROED(double, w->rhs, s->ctx, m);
+  DS_ALLOC_ZEROED(double, w->tm, s->ctx, m);
+  w->M = (double *)ds_context_alloc_matrix(s->ctx, m, m, sizeof(double));
+  w->Mc = (double *)ds_context_alloc_matrix(s->ctx, m, m, sizeof(double));
+  w->G = (double *)ds_context_alloc_matrix(s->ctx, m, m, sizeof(double));
+  w->T = (double *)ds_context_alloc_matrix(s->ctx, md, md, sizeof(double));
+  DS_ALLOC_ZEROED(double, w->dv, s->ctx, md);
   w->scratch =
       (double *)ds_context_alloc(s->ctx, (2 * md * md + md) * sizeof(double));
-  w->cols = (size_t *)ds_context_alloc(s->ctx, md * sizeof(size_t));
+  w->cols = (size_t *)ds_context_alloc_array(s->ctx, md, sizeof(size_t));
   w->mark = (unsigned char *)ds_context_calloc(s->ctx, md, 1);
   ok = w->x && w->z && w->px && w->pz && w->lx && w->lz && w->zi && w->rd &&
        w->g && w->t1 && w->t2 && w->dxa && w->dza && w->dx && w->dz && w->y &&
@@ -1144,7 +1147,7 @@ ds_status_t ds_sdp_solve(const ds_sdp_t *p, const ds_sdp_options_t *options,
   if (p == NULL || out == NULL || p->dim == NULL) {
     return DS_ERR_NULL;
   }
-  memset(out, 0, sizeof(*out));
+  DS_RESET_OBJECT(ds_sdp_solution_t, *out);
   out->context = p->context;
   if (options != NULL) {
     if (options->tolerance > 0.0) {
@@ -1159,9 +1162,9 @@ ds_status_t ds_sdp_solve(const ds_sdp_t *p, const ds_sdp_options_t *options,
     return st;
   }
   out->length = s.len;
-  out->x = (double *)ds_context_calloc(s.ctx, s.len + 1, sizeof(double));
-  out->z = (double *)ds_context_calloc(s.ctx, s.len + 1, sizeof(double));
-  out->y = (double *)ds_context_calloc(s.ctx, p->m + 1, sizeof(double));
+  DS_ALLOC_ZEROED(double, out->x, s.ctx, s.len + 1);
+  DS_ALLOC_ZEROED(double, out->z, s.ctx, s.len + 1);
+  DS_ALLOC_ZEROED(double, out->y, s.ctx, p->m + 1);
   if (out->x == NULL || out->y == NULL || out->z == NULL) {
     ds_sdp_solution_destroy(out);
     sd_release(&s);
@@ -1200,8 +1203,8 @@ ds_status_t ds_sdp_solve(const ds_sdp_t *p, const ds_sdp_options_t *options,
     alpha *= (double)s.order;
     beta = (1.0 + big) / sqrt((double)s.order);
   }
-  memset(w.x, 0, s.len * sizeof(double));
-  memset(w.z, 0, s.len * sizeof(double));
+  DS_RESET_ARRAY(double, w.x, s.len);
+  DS_RESET_ARRAY(double, w.z, s.len);
   for (k = 0; k < s.blocks; k++) {
     size_t d = s.dim[k];
     for (i = 0; i < d; i++) {
@@ -1212,7 +1215,7 @@ ds_status_t ds_sdp_solve(const ds_sdp_t *p, const ds_sdp_options_t *options,
   }
   broken = !sd_factor(&s, w.x, w.lx) || !sd_factor(&s, w.z, w.lz);
   /* the Gram matrix <A_i, A_j> of the constraints, factored */
-  memset(w.t1, 0, s.len * sizeof(double));
+  DS_RESET_ARRAY(double, w.t1, s.len);
   for (k = 1; k <= s.m; k++) {
     size_t j;
     sd_axpy(&s, k, 1.0, w.t1);
@@ -1601,9 +1604,9 @@ ds_status_t ds_sdp_maxcut(size_t n, const size_t *u, const size_t *v,
     *out_bound = sol.dual_objective;
   }
   /* Gram vectors: X = Q diag(l) Q^T, row i of Q diag(sqrt l) */
-  gram = (double *)ds_context_alloc(context, n * n * sizeof(double));
-  val = (double *)ds_context_alloc(context, n * sizeof(double));
-  r = (double *)ds_context_alloc(context, n * sizeof(double));
+  gram = (double *)ds_context_alloc_matrix(context, n, n, sizeof(double));
+  val = (double *)ds_context_alloc_array(context, n, sizeof(double));
+  r = (double *)ds_context_alloc_array(context, n, sizeof(double));
   cur = (unsigned char *)ds_context_alloc(context, n);
   if (gram == NULL || val == NULL || r == NULL || cur == NULL) {
     st = DS_ERR_ALLOC;

@@ -55,9 +55,10 @@
  * cursors and every query skip it (a block in block mode once all its
  * documents are deleted). Its postings stay until ds_invidx_compact
  * rewrites the lists without it, so until then document and collection
- * frequencies still count it, while the document count and the length
- * statistics used for ranking do not. An update is a removal and an add
- * under a new, larger id. In block mode a block stays a candidate while
+ * frequencies still count it. Ranking uses only live statistics, scanning
+ * each query list once more while deletions are pending. An update removes
+ * the old document and adds one with a larger id. In block mode a block
+ * stays a candidate while
  * any of its documents is live, even when only deleted ones held the
  * term (candidates are verified by scanning anyway).
  *
@@ -80,6 +81,8 @@
  * walked in byte order from any point and prefix queries ("comput*") return
  * the documents holding any term with the prefix. Results are allocated from
  * the index's context and released with ds_invidx_result_free.
+ * Ranking propagates queue errors and releases partial results. A queue
+ * that reports an empty pop while a hit is required gives DS_ERR_CALLBACK.
  */
 
 #include <dsa/core/context.h>
@@ -107,7 +110,8 @@ typedef struct ds_invidx_term {
 } ds_invidx_term_t;
 
 /* Find the next token at or after *cursor: set *start, *length, advance
- * *cursor past it; false when there are no more tokens. */
+ * *cursor strictly forward within the input. Return false at the end.
+ * A stalled cursor or out-of-range span returns DS_ERR_CALLBACK. */
 typedef bool (*ds_invidx_tokenizer_fn)(const char *text, size_t length,
                                        size_t *cursor, size_t *start,
                                        size_t *token_length, void *user);
@@ -305,7 +309,7 @@ ds_status_t ds_invidx_scorer_dirichlet(ds_invidx_scorer_t *scorer, double mu);
 
 typedef struct ds_invidx_result {
   size_t *docs;   /* document ids (block numbers in block mode) */
-  double *scores; /* BM25 only, else NULL */
+  double *scores; /* ranked queries, otherwise NULL */
   size_t count;
 } ds_invidx_result_t;
 

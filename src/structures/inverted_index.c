@@ -1,3 +1,7 @@
+#include "core/reset.h"
+#include "core/callback.h"
+#include <dsa/core/checked.h>
+#include <float.h>
 #include <dsa/core/platform.h>
 #include <dsa/structures/inverted_index.h>
 #include <dsa/structures/map_iface.h>
@@ -7,27 +11,49 @@
 
 #define II_NONE DS_INVIDX_NONE
 
-static ds_status_t ii_reserve(ds_context_t *ctx, void **p, size_t *cap,
-                              size_t need, size_t elem) {
-  size_t nc;
-  void *q;
-  if (need <= *cap) {
-    return DS_OK;
+/* Scratch arrays may be empty. Keep a non-NULL base for empty spans. */
+static void *ii_array(ds_context_t *ctx, size_t count, size_t elem,
+                      ds_status_t *st) {
+  size_t bytes;
+  void *p;
+  if (!ds_size_mul(count, elem, &bytes)) {
+    *st = DS_ERR_OVERFLOW;
+    return NULL;
   }
-  nc = *cap < 8 ? 16 : *cap;
-  while (nc < need) {
-    if (nc > (size_t)-1 / 2 / elem) {
-      return DS_ERR_OVERFLOW;
-    }
+  p = ds_context_alloc(ctx, bytes != 0 ? bytes : 1);
+  *st = p == NULL ? DS_ERR_ALLOC : DS_OK;
+  return p;
+}
+
+/* Return the original pointer on failure. No typed pointer is accessed
+ * through a void **, even for the parallel arrays sharing a capacity. */
+static void *ii_reserve(ds_context_t *ctx, void *p, size_t *cap,
+                        size_t need, size_t elem, ds_status_t *st) {
+  size_t nc = *cap < 8 ? 16 : *cap;
+  size_t limit = (size_t)-1 / elem;
+  void *q;
+  *st = DS_OK;
+  if (need <= *cap) {
+    return p;
+  }
+  if (need > limit) {
+    *st = DS_ERR_OVERFLOW;
+    return p;
+  }
+  while (nc < need && nc <= limit / 2) {
     nc *= 2;
   }
-  q = ds_context_realloc(ctx, *p, nc * elem);
-  if (q == NULL) {
-    return DS_ERR_ALLOC;
+  if (nc < need || nc > limit) {
+    *st = DS_ERR_OVERFLOW;
+    return p;
   }
-  *p = q;
+  q = ds_context_resize(ctx, p, *cap * elem, nc * elem);
+  if (q == NULL) {
+    *st = DS_ERR_ALLOC;
+    return p;
+  }
   *cap = nc;
-  return DS_OK;
+  return q;
 }
 
 static ds_status_t ii_put_varint(ds_context_t *ctx, unsigned char **buf,
@@ -37,7 +63,7 @@ static ds_status_t ii_put_varint(ds_context_t *ctx, unsigned char **buf,
   if (room > (size_t)-1 - *len) {
     return DS_ERR_OVERFLOW;
   }
-  st = ii_reserve(ctx, (void **)buf, cap, *len + room, 1);
+  *buf = ii_reserve(ctx, *buf, cap, *len + room, 1, &st);
   if (st != DS_OK) {
     return st;
   }
@@ -274,18 +300,29 @@ static ds_status_t ii_post(const ds_inverted_index_t *idx,
   size_t bytes;
   size_t old = pl->capacity;
   ds_status_t st;
+  if (need == 0) {
+    return DS_ERR_CALLBACK;
+  }
   if (pl->bits > (size_t)-1 - 15 || need > (size_t)-1 - pl->bits - 15) {
     return DS_ERR_OVERFLOW;
   }
   bytes = (pl->bits + need + 7) / 8 + 1;
-  st = ii_reserve(idx->context, (void **)&pl->bytes, &pl->capacity, bytes, 1);
+  pl->bytes = ii_reserve(idx->context, pl->bytes, &pl->capacity, bytes, 1,
+                         &st);
   if (st != DS_OK) {
     return st;
   }
   if (pl->capacity > old) {
     memset(pl->bytes + old, 0, pl->capacity - old); /* writers OR bits in */
   }
-  idx->codec->put(pl->bytes, &pl->bits, v, idx->codec->param);
+  {
+    size_t end = pl->bits;
+    idx->codec->put(pl->bytes, &end, v, idx->codec->param);
+    if (end != pl->bits + need) {
+      return DS_ERR_CALLBACK;
+    }
+    pl->bits = end;
+  }
   pl->length = (pl->bits + 7) / 8;
   return DS_OK;
 }
@@ -302,8 +339,8 @@ static ds_status_t ii_skip_point(const ds_inverted_index_t *idx,
   if (pl->df == 0 || pl->df % idx->skip_interval != 0) {
     return DS_OK;
   }
-  st = ii_reserve(idx->context, (void **)&pl->skips, &pl->skip_capacity,
-                  pl->skip_count + 1, sizeof(ds_invidx_skip_t));
+  pl->skips = ii_reserve(idx->context, pl->skips, &pl->skip_capacity,
+                         pl->skip_count + 1, sizeof(ds_invidx_skip_t), &st);
   if (st != DS_OK) {
     return st;
   }
@@ -358,7 +395,7 @@ static ds_status_t ii_open_init(void *d, const void *param,
                                 ds_context_t *context) {
   ii_open_t *o = (ii_open_t *)d;
   (void)param;
-  memset(o, 0, sizeof(*o));
+  DS_RESET_OBJECT(ii_open_t, *o);
   o->context = context != NULL ? context : ds_default_context();
   return DS_OK;
 }
@@ -399,14 +436,15 @@ static ds_status_t ii_open_insert(void *d, const void *text, size_t length,
                                   size_t term) {
   ii_open_t *o = (ii_open_t *)d;
   ii_entry_t e;
-  if (2 * (o->count + 1) > o->slots) {
-    size_t slots = o->slots < 16 ? 32 : o->slots * 2;
+  if (o->count >= o->slots / 2) {
+    size_t slots;
     ii_entry_t *s;
     size_t i;
-    if (o->slots > (size_t)-1 / 4 / sizeof(ii_entry_t)) {
+    if (o->slots > (size_t)-1 / 2 / sizeof(*s)) {
       return DS_ERR_OVERFLOW;
     }
-    s = (ii_entry_t *)ds_context_alloc(o->context, slots * sizeof(ii_entry_t));
+    slots = o->slots < 16 ? 32 : o->slots * 2;
+    s = (ii_entry_t *)ds_context_alloc_array(o->context, slots, sizeof(*s));
     if (s == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -579,7 +617,7 @@ static ds_status_t ii_sorted_init(void *d, const void *param,
                                   ds_context_t *context) {
   ii_sorted_t *o = (ii_sorted_t *)d;
   (void)param;
-  memset(o, 0, sizeof(*o));
+  DS_RESET_OBJECT(ii_sorted_t, *o);
   o->context = context != NULL ? context : ds_default_context();
   return DS_OK;
 }
@@ -647,8 +685,9 @@ static ds_status_t ii_sorted_insert(void *d, const void *text, size_t length,
   const unsigned char *t = (const unsigned char *)text;
   size_t limit = 32;
   size_t i;
-  ds_status_t st = ii_reserve(o->context, (void **)&o->side, &o->side_cap,
-                              o->side_n + 1, sizeof(ii_entry_t));
+  ds_status_t st;
+  o->side = ii_reserve(o->context, o->side, &o->side_cap, o->side_n + 1,
+                       sizeof(ii_entry_t), &st);
   if (st != DS_OK) {
     return st;
   }
@@ -662,10 +701,12 @@ static ds_status_t ii_sorted_insert(void *d, const void *text, size_t length,
     limit *= 2;
   }
   /* a failed merge leaves the term in the small array, still found */
-  if (o->side_n > limit &&
-      ii_reserve(o->context, (void **)&o->main, &o->main_cap,
-                 o->main_n + o->side_n, sizeof(ii_entry_t)) == DS_OK) {
-    ii_sorted_merge(o);
+  if (o->side_n > limit && o->side_n <= (size_t)-1 - o->main_n) {
+    o->main = ii_reserve(o->context, o->main, &o->main_cap,
+                         o->main_n + o->side_n, sizeof(*o->main), &st);
+    if (st == DS_OK) {
+      ii_sorted_merge(o);
+    }
   }
   return DS_OK;
 }
@@ -693,7 +734,7 @@ static void ii_sorted_seek(const void *d, const void *text, size_t length,
                            ds_invidx_dict_cursor_t *c) {
   const ii_sorted_t *o = (const ii_sorted_t *)d;
   const unsigned char *t = (const unsigned char *)text;
-  memset(c, 0, sizeof(*c));
+  DS_RESET_OBJECT(ds_invidx_dict_cursor_t, *c);
   c->state[0] = ii_lower(o->main, o->main_n, t, length);
   c->state[1] = ii_lower(o->side, o->side_n, t, length);
 }
@@ -759,16 +800,24 @@ static ds_status_t ii_store_text(ds_inverted_index_t *idx, const void *text,
     return DS_OK;
   }
   if (idx->chunk_count == 0 || idx->chunk_size - idx->chunk_used < length) {
-    size_t size = idx->chunk_size < 256     ? 256
-                  : idx->chunk_size > 32768 ? 65536
-                                            : 2 * idx->chunk_size;
+    size_t size = idx->chunk_size;
     unsigned char *chunk;
     ds_status_t st;
+    if (size < 256) {
+      size = 256;
+    } else if (size > (size_t)-1 / 2) {
+      size = (size_t)-1;
+    } else if (size <= 32768UL) {
+      size *= 2;
+    } else {
+      size = (size_t)65535UL;
+    }
     if (size < length) {
       size = length;
     }
-    st = ii_reserve(idx->context, (void **)&idx->chunks, &idx->chunk_capacity,
-                    idx->chunk_count + 1, sizeof(unsigned char *));
+    idx->chunks = ii_reserve(idx->context, idx->chunks, &idx->chunk_capacity,
+                             idx->chunk_count + 1, sizeof(unsigned char *),
+                             &st);
     if (st != DS_OK) {
       return st;
     }
@@ -791,7 +840,7 @@ ds_status_t ds_invidx_init(ds_inverted_index_t *idx, ds_invidx_mode_t mode,
                            size_t block_size, bool keep_forward,
                            ds_context_t *context) {
   ds_invidx_options_t o;
-  memset(&o, 0, sizeof(o));
+  DS_RESET_OBJECT(ds_invidx_options_t, o);
   o.mode = mode;
   o.block_size = block_size;
   o.keep_forward = keep_forward;
@@ -811,14 +860,14 @@ ds_status_t ds_invidx_init_opts(ds_inverted_index_t *idx,
     return DS_ERR_NULL;
   }
   if (options == NULL) {
-    memset(&def, 0, sizeof(def));
+    DS_RESET_OBJECT(ds_invidx_options_t, def);
     def.mode = DS_INVIDX_DOCUMENT;
     options = &def;
   }
   mode = options->mode;
   block_size = options->block_size;
   keep_forward = options->keep_forward;
-  memset(idx, 0, sizeof(*idx));
+  DS_RESET_OBJECT(ds_inverted_index_t, *idx);
   if (options->codec != NULL &&
       (options->codec->bits == NULL || options->codec->put == NULL ||
        options->codec->get == NULL)) {
@@ -842,7 +891,8 @@ ds_status_t ds_invidx_init_opts(ds_inverted_index_t *idx,
   if (idx->dict == NULL) {
     return DS_ERR_ALLOC;
   }
-  st = dict->init(idx->dict, options->dictionary_param, context);
+  st = ds_callback_status(
+      dict->init(idx->dict, options->dictionary_param, context));
   if (st != DS_OK) {
     ds_context_free(context, idx->dict);
     idx->dict = NULL;
@@ -893,7 +943,7 @@ void ds_invidx_destroy(ds_inverted_index_t *idx) {
   ds_context_free(idx->context, idx->fwd);
   ds_context_free(idx->context, idx->scratch);
   ds_context_free(idx->context, idx->deleted);
-  memset(idx, 0, sizeof(*idx));
+  DS_RESET_OBJECT(ds_inverted_index_t, *idx);
 }
 
 size_t ds_invidx_term_id(const ds_inverted_index_t *idx, const void *text,
@@ -920,17 +970,17 @@ static ds_status_t ii_intern(ds_inverted_index_t *idx, const void *text,
     return DS_ERR_OVERFLOW;
   }
   cap = idx->term_capacity;
-  st = ii_reserve(idx->context, (void **)&idx->term_text, &cap, idx->terms + 1,
-                  sizeof(const unsigned char *));
+  idx->term_text = ii_reserve(idx->context, idx->term_text, &cap,
+                              idx->terms + 1, sizeof(*idx->term_text), &st);
   if (st == DS_OK) {
     cap = idx->term_capacity;
-    st = ii_reserve(idx->context, (void **)&idx->term_len, &cap,
-                    idx->terms + 1, sizeof(size_t));
+    idx->term_len = ii_reserve(idx->context, idx->term_len, &cap,
+                               idx->terms + 1, sizeof(*idx->term_len), &st);
   }
   if (st == DS_OK) {
     cap = idx->term_capacity;
-    st = ii_reserve(idx->context, (void **)&idx->postings, &cap,
-                    idx->terms + 1, sizeof(ds_invidx_posting_list_t));
+    idx->postings = ii_reserve(idx->context, idx->postings, &cap,
+                               idx->terms + 1, sizeof(*idx->postings), &st);
   }
   if (st != DS_OK) {
     return st;
@@ -938,7 +988,8 @@ static ds_status_t ii_intern(ds_inverted_index_t *idx, const void *text,
   idx->term_capacity = cap;
   st = ii_store_text(idx, text, length, &stored);
   if (st == DS_OK) {
-    st = idx->dict_ops->insert(idx->dict, stored, length, idx->terms);
+    st = ds_callback_status(
+        idx->dict_ops->insert(idx->dict, stored, length, idx->terms));
   }
   if (st != DS_OK) {
     return st;
@@ -946,7 +997,7 @@ static ds_status_t ii_intern(ds_inverted_index_t *idx, const void *text,
   t = idx->terms++;
   idx->term_text[t] = stored;
   idx->term_len[t] = length;
-  memset(&idx->postings[t], 0, sizeof(ds_invidx_posting_list_t));
+  DS_RESET_OBJECT(ds_invidx_posting_list_t, idx->postings[t]);
   *out = t;
   return DS_OK;
 }
@@ -986,21 +1037,22 @@ ds_status_t ds_invidx_add(ds_inverted_index_t *idx, size_t doc_id,
   if (doc_id == (size_t)-1) {
     return DS_ERR_RANGE; /* codecs take values below SIZE_MAX */
   }
-  if (count > (size_t)-1 / sizeof(ii_pair_t)) {
+  if (count > (size_t)-1 / sizeof(*pairs) ||
+      count > (size_t)-1 - idx->total_tokens || idx->docs == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
   cap = idx->doc_capacity;
-  st = ii_reserve(idx->context, (void **)&idx->doc_id, &cap, idx->docs + 1,
-                  sizeof(size_t));
+  idx->doc_id = ii_reserve(idx->context, idx->doc_id, &cap, idx->docs + 1,
+                           sizeof(size_t), &st);
   if (st == DS_OK) {
     cap = idx->doc_capacity;
-    st = ii_reserve(idx->context, (void **)&idx->doc_len, &cap, idx->docs + 1,
-                    sizeof(size_t));
+    idx->doc_len = ii_reserve(idx->context, idx->doc_len, &cap, idx->docs + 1,
+                              sizeof(size_t), &st);
   }
   if (st == DS_OK) {
     cap = idx->doc_capacity;
-    st = ii_reserve(idx->context, (void **)&idx->fwd_off, &cap, idx->docs + 1,
-                    sizeof(size_t));
+    idx->fwd_off = ii_reserve(idx->context, idx->fwd_off, &cap, idx->docs + 1,
+                              sizeof(size_t), &st);
   }
   if (st != DS_OK) {
     return st;
@@ -1009,10 +1061,9 @@ ds_status_t ds_invidx_add(ds_inverted_index_t *idx, size_t doc_id,
   old_terms = idx->terms;
   old_fwd = idx->fwd_used;
   ii_chunk_mark(idx, &mark);
-  pairs = (ii_pair_t *)ds_context_alloc(idx->context,
-                                        (count + 1) * sizeof(ii_pair_t));
+  pairs = ii_array(idx->context, count, sizeof(*pairs), &st);
   if (pairs == NULL) {
-    return DS_ERR_ALLOC;
+    return st;
   }
   for (i = 0; i < count && st == DS_OK; i++) {
     if (tokens[i].length > 0 && tokens[i].text == NULL) {
@@ -1032,10 +1083,8 @@ ds_status_t ds_invidx_add(ds_inverted_index_t *idx, size_t doc_id,
     }
   }
   /* save the touched lists so a failure can be rolled back */
-  saved = (ds_invidx_posting_list_t *)ds_context_alloc(
-      idx->context, (runs + 1) * sizeof(ds_invidx_posting_list_t));
+  saved = ii_array(idx->context, runs, sizeof(*saved), &st);
   if (saved == NULL) {
-    st = DS_ERR_ALLOC;
     goto fail;
   }
   block = idx->docs / idx->block_size;
@@ -1201,14 +1250,20 @@ ds_status_t ds_invidx_add_text(ds_inverted_index_t *idx, size_t doc_id,
     }
     src = folded;
   }
-  while (st == DS_OK &&
-         tokenizer(text, length, &cursor, &start, &tlen, user)) {
-    if (start > length || tlen > length - start) {
+  while (st == DS_OK) {
+    size_t before = cursor;
+    start = length;
+    tlen = 0;
+    if (!tokenizer(text, length, &cursor, &start, &tlen, user)) {
+      break;
+    }
+    if (cursor <= before || cursor > length || start < before ||
+        start > length || tlen > length - start) {
       st = DS_ERR_CALLBACK;
       break;
     }
-    st = ii_reserve(idx->context, (void **)&tokens, &cap, n + 1,
-                    sizeof(ds_invidx_term_t));
+    tokens = ii_reserve(idx->context, tokens, &cap, n + 1,
+                        sizeof(ds_invidx_term_t), &st);
     if (st == DS_OK) {
       tokens[n].text = src + start;
       tokens[n].length = tlen;
@@ -1360,8 +1415,8 @@ ds_status_t ds_invidx_remove(ds_inverted_index_t *idx, size_t doc_id) {
     return DS_NOT_FOUND;
   }
   old = idx->deleted_capacity;
-  st = ii_reserve(idx->context, (void **)&idx->deleted, &idx->deleted_capacity,
-                  DS_BYTES_FOR_BITS(idx->docs), 1);
+  idx->deleted = ii_reserve(idx->context, idx->deleted, &idx->deleted_capacity,
+                            DS_BYTES_FOR_BITS(idx->docs), 1, &st);
   if (st != DS_OK) {
     return st;
   }
@@ -1413,7 +1468,7 @@ ds_status_t ds_invidx_document_terms(const ds_inverted_index_t *idx,
 
 static void ii_cursor_term(const ds_inverted_index_t *idx, size_t t,
                            ds_invidx_cursor_t *c) {
-  memset(c, 0, sizeof(*c));
+  DS_RESET_OBJECT(ds_invidx_cursor_t, *c);
   c->index = idx;
   c->term = t;
 }
@@ -1519,7 +1574,7 @@ static ds_status_t ii_rewrite(const ds_inverted_index_t *idx, size_t t,
                               ds_invidx_posting_list_t *out) {
   ds_invidx_cursor_t c;
   ds_status_t st = DS_OK;
-  memset(out, 0, sizeof(*out));
+  DS_RESET_OBJECT(ds_invidx_posting_list_t, *out);
   ii_cursor_term(idx, t, &c);
   while (st == DS_OK && ii_raw_next(&c)) {
     size_t doc = c.doc;
@@ -1549,7 +1604,7 @@ static ds_status_t ii_rewrite(const ds_inverted_index_t *idx, size_t t,
   if (st != DS_OK) {
     ds_context_free(idx->context, out->bytes);
     ds_context_free(idx->context, out->skips);
-    memset(out, 0, sizeof(*out));
+    DS_RESET_OBJECT(ds_invidx_posting_list_t, *out);
   }
   return st;
 }
@@ -1564,10 +1619,9 @@ ds_status_t ds_invidx_compact(ds_inverted_index_t *idx) {
   if (idx->deleted_count == 0) {
     return DS_OK;
   }
-  fresh = (ds_invidx_posting_list_t *)ds_context_alloc(
-      idx->context, (idx->terms + 1) * sizeof(ds_invidx_posting_list_t));
+  fresh = ii_array(idx->context, idx->terms, sizeof(*fresh), &st);
   if (fresh == NULL) {
-    return DS_ERR_ALLOC;
+    return st;
   }
   for (t = 0; t < idx->terms && st == DS_OK; t++) {
     st = ii_rewrite(idx, t, &fresh[t]);
@@ -1627,9 +1681,10 @@ static ds_status_t ii_list(const ds_inverted_index_t *idx, size_t t,
   ds_invidx_cursor_t c;
   size_t k = 0;
   size_t df = t == II_NONE ? 0 : idx->postings[t].df;
-  *out = (size_t *)ds_context_alloc(idx->context, (df + 1) * sizeof(size_t));
+  ds_status_t st;
+  *out = ii_array(idx->context, df, sizeof(**out), &st);
   if (*out == NULL) {
-    return DS_ERR_ALLOC;
+    return st;
   }
   ii_cursor_term(idx, t, &c);
   while (ds_invidx_cursor_next(&c)) {
@@ -1698,13 +1753,17 @@ static ds_status_t ii_union(const ds_inverted_index_t *idx,
     if (st != DS_OK) {
       break;
     }
-    m = (size_t *)ds_context_alloc(idx->context,
-                                   (na + nl + 1) * sizeof(size_t));
-    if (m == NULL) {
+    if (!ds_size_add(na, nl, &k)) {
       ds_context_free(idx->context, l);
-      st = DS_ERR_ALLOC;
+      st = DS_ERR_OVERFLOW;
       break;
     }
+    m = ii_array(idx->context, k, sizeof(*m), &st);
+    if (m == NULL) {
+      ds_context_free(idx->context, l);
+      break;
+    }
+    k = 0;
     while (x < na || y < nl) {
       if (y == nl || (x < na && acc[x] < l[y])) {
         m[k++] = acc[x++];
@@ -1741,14 +1800,14 @@ static ds_status_t ii_probe(const ds_inverted_index_t *idx, size_t *acc,
                             size_t *na, const ds_invidx_term_t *terms,
                             size_t count, size_t skip, int mode) {
   ds_invidx_cursor_t *cur;
+  ds_status_t st;
   size_t lists = count - (skip < count ? 1 : 0);
   size_t i;
   size_t j;
   size_t k = 0;
-  cur = (ds_invidx_cursor_t *)ds_context_alloc(
-      idx->context, (count + 1) * sizeof(ds_invidx_cursor_t));
+  cur = ii_array(idx->context, count, sizeof(*cur), &st);
   if (cur == NULL) {
-    return DS_ERR_ALLOC;
+    return st;
   }
   for (i = 0; i < count; i++) {
     ds_invidx_cursor_open(idx, terms[i].text, terms[i].length, &cur[i]);
@@ -1934,7 +1993,12 @@ ds_status_t ds_invidx_prefix(const ds_inverted_index_t *idx,
   }
   while ((t = idx->dict_ops->next(idx->dict, &c)) != II_NONE) {
     ds_invidx_cursor_t pc;
-    size_t df = idx->postings[t].df;
+    size_t df;
+    if (t >= idx->terms || matched == idx->terms) {
+      st = DS_ERR_CALLBACK;
+      break;
+    }
+    df = idx->postings[t].df;
     if (idx->term_len[t] < length ||
         (length > 0 && memcmp(idx->term_text[t], prefix, length) != 0)) {
       break; /* past the terms with the prefix */
@@ -1944,8 +2008,8 @@ ds_status_t ds_invidx_prefix(const ds_inverted_index_t *idx,
       st = DS_ERR_OVERFLOW;
       break;
     }
-    st = ii_reserve(idx->context, (void **)&acc, &cap, na + df + 1,
-                    sizeof(size_t));
+    acc = ii_reserve(idx->context, acc, &cap, na + df + 1, sizeof(size_t),
+                     &st);
     if (st != DS_OK) {
       break;
     }
@@ -2001,10 +2065,9 @@ ds_status_t ds_invidx_phrase(const ds_inverted_index_t *idx,
   result->docs = NULL;
   result->scores = NULL;
   result->count = 0;
-  cur = (ds_invidx_cursor_t *)ds_context_alloc(
-      idx->context, count * sizeof(ds_invidx_cursor_t));
+  cur = ii_array(idx->context, count, sizeof(*cur), &st);
   if (cur == NULL) {
-    return DS_ERR_ALLOC;
+    return st;
   }
   for (i = 0; i < count; i++) {
     ds_invidx_cursor_open(idx, terms[i].text, terms[i].length, &cur[i]);
@@ -2031,8 +2094,8 @@ ds_status_t ds_invidx_phrase(const ds_inverted_index_t *idx,
       /* positions of term 0, then filter by each later term at +i */
       size_t np = 0;
       size_t p;
-      st = ii_reserve(idx->context, (void **)&pos, &pos_cap, cur[0].freq + 1,
-                      sizeof(size_t));
+      pos = ii_reserve(idx->context, pos, &pos_cap, cur[0].freq + 1,
+                       sizeof(size_t), &st);
       if (st != DS_OK) {
         break;
       }
@@ -2055,8 +2118,8 @@ ds_status_t ds_invidx_phrase(const ds_inverted_index_t *idx,
         np = w;
       }
       if (np > 0) {
-        st = ii_reserve(idx->context, (void **)&found, &found_cap, nfound + 1,
-                        sizeof(size_t));
+        found = ii_reserve(idx->context, found, &found_cap, nfound + 1,
+                           sizeof(size_t), &st);
         if (st == DS_OK) {
           found[nfound++] = target;
         }
@@ -2092,7 +2155,11 @@ static double ii_bm25_score(const ds_invidx_stats_t *st, double weight,
   double f = (double)tf;
   double norm =
       st->average_length > 0.0 ? (double)length / st->average_length : 0.0;
-  return weight * f * (k1 + 1.0) / (f + k1 * (1.0 - b + b * norm));
+  double scale = 1.0 - b + b * norm;
+  if (k1 > 1.0) {
+    return weight * f * (1.0 + 1.0 / k1) / (f / k1 + scale);
+  }
+  return weight * f * (k1 + 1.0) / (f + k1 * scale);
 }
 
 static double ii_tfidf_weight(const ds_invidx_stats_t *st, size_t df,
@@ -2114,8 +2181,8 @@ static double ii_tfidf_score(const ds_invidx_stats_t *st, double weight,
 static double ii_dirichlet_weight(const ds_invidx_stats_t *st, size_t df,
                                   size_t cf, const double *param) {
   (void)df;
-  return param[0] * (double)(cf > 0 ? cf : 1) /
-         (st->tokens > 0.0 ? st->tokens : 1.0);
+  return param[0] * ((double)(cf > 0 ? cf : 1) /
+                     (st->tokens > 0.0 ? st->tokens : 1.0));
 }
 
 static double ii_dirichlet_score(const ds_invidx_stats_t *st, double weight,
@@ -2139,10 +2206,10 @@ ds_status_t ds_invidx_scorer_bm25(ds_invidx_scorer_t *scorer, double k1,
   if (scorer == NULL) {
     return DS_ERR_NULL;
   }
-  if (!(k1 >= 0.0) || !(b >= 0.0) || b > 1.0) {
+  if (!(k1 >= 0.0) || k1 > DBL_MAX || !(b >= 0.0) || b > 1.0) {
     return DS_ERR_INVALID;
   }
-  memset(scorer, 0, sizeof(*scorer));
+  DS_RESET_OBJECT(ds_invidx_scorer_t, *scorer);
   scorer->name = "bm25";
   scorer->weight = ii_bm25_weight;
   scorer->score = ii_bm25_score;
@@ -2158,7 +2225,7 @@ ds_status_t ds_invidx_scorer_tfidf(ds_invidx_scorer_t *scorer, double slope) {
   if (!(slope >= 0.0) || slope > 1.0) {
     return DS_ERR_INVALID;
   }
-  memset(scorer, 0, sizeof(*scorer));
+  DS_RESET_OBJECT(ds_invidx_scorer_t, *scorer);
   scorer->name = "tf-idf";
   scorer->weight = ii_tfidf_weight;
   scorer->score = ii_tfidf_score;
@@ -2170,10 +2237,10 @@ ds_status_t ds_invidx_scorer_dirichlet(ds_invidx_scorer_t *scorer, double mu) {
   if (scorer == NULL) {
     return DS_ERR_NULL;
   }
-  if (!(mu > 0.0)) {
+  if (!(mu > 0.0) || mu > DBL_MAX) {
     return DS_ERR_INVALID;
   }
-  memset(scorer, 0, sizeof(*scorer));
+  DS_RESET_OBJECT(ds_invidx_scorer_t, *scorer);
   scorer->name = "dirichlet";
   scorer->weight = ii_dirichlet_weight;
   scorer->score = ii_dirichlet_score;
@@ -2207,10 +2274,17 @@ static bool ii_is_nan(double x) { return !(x < 0.0 || x >= 0.0); }
 static ds_status_t ii_offer(ds_pq_t *q, size_t k, const ii_hit_t *hit) {
   if (ds_pq_size(q) == k) {
     const ii_hit_t *worst = (const ii_hit_t *)ds_pq_top(q);
+    ds_status_t st;
+    if (worst == NULL) {
+      return DS_ERR_CALLBACK;
+    }
     if (ii_hit_worse(hit, worst, NULL) <= 0) {
       return DS_OK;
     }
-    (void)ds_pq_pop(q, NULL);
+    st = ds_pq_pop(q, NULL);
+    if (st != DS_OK) {
+      return ds_callback_status(st);
+    }
   }
   return ds_pq_push(q, hit, NULL);
 }
@@ -2257,11 +2331,11 @@ ds_status_t ds_invidx_rank(const ds_inverted_index_t *idx,
   stats.documents = (double)live;
   stats.tokens = (double)(idx->total_tokens - idx->deleted_tokens);
   stats.average_length = stats.tokens / stats.documents;
-  cur = (ds_invidx_cursor_t *)ds_context_alloc(
-      idx->context, count * sizeof(ds_invidx_cursor_t));
-  weight = (double *)ds_context_alloc(idx->context, count * sizeof(double));
-  if (cur == NULL || weight == NULL) {
-    st = DS_ERR_ALLOC;
+  cur = ii_array(idx->context, count, sizeof(*cur), &st);
+  if (st == DS_OK) {
+    weight = ii_array(idx->context, count, sizeof(*weight), &st);
+  }
+  if (st != DS_OK) {
     goto done;
   }
   st = ds_pq_init(&queue, options != NULL ? options->queue : NULL,
@@ -2275,7 +2349,22 @@ ds_status_t ds_invidx_rank(const ds_inverted_index_t *idx,
     weight[i] = 0.0;
     if (cur[i].term != II_NONE) {
       const ds_invidx_posting_list_t *pl = &idx->postings[cur[i].term];
-      weight[i] = sc->weight(&stats, pl->df, pl->cf, sc->param);
+      size_t df = pl->df;
+      size_t cf = pl->cf;
+      if (idx->deleted_count != 0) {
+        ds_invidx_cursor_t scan = cur[i];
+        df = 0;
+        cf = 0;
+        while (ds_invidx_cursor_next(&scan)) {
+          df++;
+          cf += scan.freq;
+        }
+      }
+      weight[i] = sc->weight(&stats, df, cf, sc->param);
+      if (ii_is_nan(weight[i])) {
+        st = DS_ERR_CALLBACK;
+        goto done;
+      }
     }
     (void)ds_invidx_cursor_next(&cur[i]);
   }
@@ -2350,24 +2439,36 @@ ds_status_t ds_invidx_rank(const ds_inverted_index_t *idx,
   }
 collect:
   n = ds_pq_size(&queue);
-  result->docs =
-      (size_t *)ds_context_alloc(idx->context, (n + 1) * sizeof(size_t));
-  result->scores =
-      (double *)ds_context_alloc(idx->context, (n + 1) * sizeof(double));
-  if (result->docs == NULL || result->scores == NULL) {
-    ds_invidx_result_free(idx, result);
-    st = DS_ERR_ALLOC;
+  if (n > top_k || n > live) {
+    st = DS_ERR_CALLBACK;
+    goto done;
+  }
+  if (n == 0) {
+    goto done;
+  }
+  result->docs = ii_array(idx->context, n, sizeof(*result->docs), &st);
+  if (st == DS_OK) {
+    result->scores = ii_array(idx->context, n, sizeof(*result->scores), &st);
+  }
+  if (st != DS_OK) {
     goto done;
   }
   /* the queue gives the worst first: fill from the back */
   for (i = n; i > 0; i--) {
     ii_hit_t hit;
-    (void)ds_pq_pop(&queue, &hit);
+    st = ds_pq_pop(&queue, &hit);
+    if (st != DS_OK) {
+      st = ds_callback_status(st);
+      goto done;
+    }
     result->docs[i - 1] = hit.doc;
     result->scores[i - 1] = hit.score;
   }
   result->count = n;
 done:
+  if (st != DS_OK) {
+    ds_invidx_result_free(idx, result);
+  }
   if (queue_live) {
     ds_pq_destroy(&queue);
   }
@@ -2393,7 +2494,7 @@ ds_status_t ds_invidx_bm25(const ds_inverted_index_t *idx,
   if (st != DS_OK) {
     return st;
   }
-  memset(&o, 0, sizeof(o));
+  DS_RESET_OBJECT(ds_invidx_rank_options_t, o);
   o.scorer = &scorer;
   o.top_k = top_k;
   return ds_invidx_rank(idx, terms, count, &o, result);

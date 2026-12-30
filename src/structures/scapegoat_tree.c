@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/scapegoat_tree.h>
 #include <string.h>
 
@@ -22,7 +23,7 @@ ds_status_t ds_scapegoat_tree_init(ds_scapegoat_tree_t *t, size_t elem_size,
       alpha_num >= alpha_den || 2 * alpha_num <= alpha_den) {
     return DS_ERR_INVALID;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_scapegoat_tree_t, *t);
   t->root = SG_NONE;
   t->free_list = SG_NONE;
   t->elem_size = elem_size;
@@ -60,27 +61,32 @@ static ds_status_t sg_grow(ds_scapegoat_tree_t *t) {
       cap > ((size_t)-1) / sizeof(size_t) - 1) {
     return DS_ERR_OVERFLOW;
   }
-  p = ds_context_realloc(t->context, t->data, cap * t->elem_size);
+  p = ds_context_resize_array(
+      t->context, t->data, t->capacity, cap, t->elem_size);
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   t->data = (unsigned char *)p;
-  p = ds_context_realloc(t->context, t->left, cap * sizeof(size_t));
+  p = ds_context_resize_array(
+      t->context, t->left, t->capacity, cap, sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   t->left = (size_t *)p;
-  p = ds_context_realloc(t->context, t->right, cap * sizeof(size_t));
+  p = ds_context_resize_array(
+      t->context, t->right, t->capacity, cap, sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   t->right = (size_t *)p;
-  p = ds_context_realloc(t->context, t->path, (cap + 1) * sizeof(size_t));
+  p = ds_context_resize_array(
+      t->context, t->path, (t->capacity + 1), (cap + 1), sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   t->path = (size_t *)p;
-  p = ds_context_realloc(t->context, t->order, cap * sizeof(size_t));
+  p = ds_context_resize_array(
+      t->context, t->order, t->capacity, cap, sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }

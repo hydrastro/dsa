@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/platform.h>
 #include <dsa/structures/sparse_matrix.h>
@@ -17,10 +18,10 @@ static ds_status_t sm_heads(ds_sparse_matrix_t *a, size_t rows, size_t cols) {
       cols > ((size_t)-1) / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  rh = (size_t *)ds_context_alloc(a->context,
-                                  (rows > 0 ? rows : 1) * sizeof(size_t));
-  ch = (size_t *)ds_context_alloc(a->context,
-                                  (cols > 0 ? cols : 1) * sizeof(size_t));
+  rh = (size_t *)ds_context_alloc_array(
+      a->context, rows > 0 ? rows : 1, sizeof(size_t));
+  ch = (size_t *)ds_context_alloc_array(
+      a->context, cols > 0 ? cols : 1, sizeof(size_t));
   if (rh == NULL || ch == NULL) {
     ds_context_free(a->context, rh);
     ds_context_free(a->context, ch);
@@ -48,7 +49,7 @@ ds_status_t ds_sparse_matrix_init(ds_sparse_matrix_t *a, size_t rows,
   if (a == NULL) {
     return DS_ERR_NULL;
   }
-  memset(a, 0, sizeof(*a));
+  DS_RESET_OBJECT(ds_sparse_matrix_t, *a);
   a->context = context != NULL ? context : ds_default_context();
   a->free_list = SM_NONE;
   return sm_heads(a, rows, cols);
@@ -65,7 +66,7 @@ void ds_sparse_matrix_destroy(ds_sparse_matrix_t *a) {
   ds_context_free(a->context, a->value);
   ds_context_free(a->context, a->right);
   ds_context_free(a->context, a->down);
-  memset(a, 0, sizeof(*a));
+  DS_RESET_OBJECT(ds_sparse_matrix_t, *a);
   a->free_list = SM_NONE;
 }
 
@@ -101,27 +102,32 @@ static ds_status_t sm_node(ds_sparse_matrix_t *a, size_t *out) {
     if (cap <= a->capacity || cap > ((size_t)-1) / sizeof(double)) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_realloc(a->context, a->row, cap * sizeof(size_t));
+    p = ds_context_resize_array(
+        a->context, a->row, a->capacity, cap, sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
     a->row = (size_t *)p;
-    p = ds_context_realloc(a->context, a->col, cap * sizeof(size_t));
+    p = ds_context_resize_array(
+        a->context, a->col, a->capacity, cap, sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
     a->col = (size_t *)p;
-    p = ds_context_realloc(a->context, a->value, cap * sizeof(double));
+    p = ds_context_resize_array(
+        a->context, a->value, a->capacity, cap, sizeof(double));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
     a->value = (double *)p;
-    p = ds_context_realloc(a->context, a->right, cap * sizeof(size_t));
+    p = ds_context_resize_array(
+        a->context, a->right, a->capacity, cap, sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
     a->right = (size_t *)p;
-    p = ds_context_realloc(a->context, a->down, cap * sizeof(size_t));
+    p = ds_context_resize_array(
+        a->context, a->down, a->capacity, cap, sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -318,8 +324,8 @@ static ds_status_t sm_begin(sm_builder_t *b, ds_sparse_matrix_t *out,
   b->m = out;
   b->row_tail = SM_NONE;
   b->cur_row = SM_NONE;
-  b->col_tail = (size_t *)ds_context_alloc(
-      out->context, (cols > 0 ? cols : 1) * sizeof(size_t));
+  b->col_tail = (size_t *)ds_context_alloc_array(
+      out->context, cols > 0 ? cols : 1, sizeof(size_t));
   if (b->col_tail == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -456,10 +462,10 @@ ds_status_t ds_sparse_matrix_product(const ds_sparse_matrix_t *a,
   if (b->cols > ((size_t)-1) / sizeof(double)) {
     return DS_ERR_OVERFLOW;
   }
-  acc = (double *)ds_context_alloc(out->context, (b->cols > 0 ? b->cols : 1) *
-                                                     sizeof(double));
-  touched = (size_t *)ds_context_alloc(
-      out->context, (b->cols > 0 ? b->cols : 1) * sizeof(size_t));
+  acc = (double *)ds_context_alloc_array(
+      out->context, b->cols > 0 ? b->cols : 1, sizeof(double));
+  touched = (size_t *)ds_context_alloc_array(
+      out->context, b->cols > 0 ? b->cols : 1, sizeof(size_t));
   mark = (unsigned char *)ds_context_calloc(out->context,
                                             b->cols > 0 ? b->cols : 1, 1);
   if (acc == NULL || touched == NULL || mark == NULL) {
@@ -547,7 +553,7 @@ ds_status_t ds_ragged_matrix_init(ds_ragged_matrix_t *r, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
-  memset(r, 0, sizeof(*r));
+  DS_RESET_OBJECT(ds_ragged_matrix_t, *r);
   r->elem_size = elem_size;
   r->context = context != NULL ? context : ds_default_context();
   r->offset = (size_t *)ds_context_alloc(context, sizeof(size_t));
@@ -592,7 +598,9 @@ ds_status_t ds_ragged_matrix_append_row(ds_ragged_matrix_t *r,
     if (cap <= r->row_capacity || cap > ((size_t)-1) / sizeof(size_t) - 1) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_realloc(r->context, r->offset, (cap + 1) * sizeof(size_t));
+    p = ds_context_resize_array(
+        r->context, r->offset, (r->row_capacity + 1), (cap + 1),
+        sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -607,7 +615,7 @@ ds_status_t ds_ragged_matrix_append_row(ds_ragged_matrix_t *r,
       }
       cap *= 2;
     }
-    p = ds_context_realloc(r->context, r->data, cap);
+    p = ds_context_resize(r->context, r->data, r->bytes_capacity, cap);
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -659,7 +667,7 @@ ds_status_t ds_huge_array_init(ds_huge_array_t *h, size_t elem_size,
   if (elem_size == 0 || elem_size > ((size_t)-1 - HA_BITMAP) / DS_HUGE_PAGE) {
     return DS_ERR_INVALID;
   }
-  memset(h, 0, sizeof(*h));
+  DS_RESET_OBJECT(ds_huge_array_t, *h);
   h->elem_size = elem_size;
   h->context = context != NULL ? context : ds_default_context();
   return DS_OK;
@@ -702,8 +710,8 @@ static ds_status_t ha_grow(ds_huge_array_t *h) {
     return DS_ERR_OVERFLOW;
   }
   h->page_key = (size_t *)ds_context_calloc(h->context, ns, sizeof(size_t));
-  h->page = (unsigned char **)ds_context_alloc(h->context,
-                                               ns * sizeof(unsigned char *));
+  h->page = (unsigned char **)ds_context_alloc_array(
+      h->context, ns, sizeof(unsigned char *));
   if (h->page_key == NULL || h->page == NULL) {
     ds_context_free(h->context, h->page_key);
     ds_context_free(h->context, (void *)h->page);

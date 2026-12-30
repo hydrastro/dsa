@@ -1,5 +1,9 @@
+#include "core/reset.h"
 #include "core/coordinates.h"
+#include <dsa/core/checked.h>
+#include <dsa/core/platform.h>
 #include <dsa/structures/rtree.h>
+#include <float.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -100,48 +104,182 @@ static size_t *rt_ref(const ds_rtree_t *t, size_t v, size_t i) {
   return t->ref + v * RT_E(t) + i;
 }
 
-static ds_status_t rt_node(ds_rtree_t *t, bool leaf, size_t level,
+/* Splitting and condensing can touch several paths. Save a node once,
+ * before changing it. The common non-splitting insertion needs no log.
+ * Store indices, since growing a tree can move all six backing arrays. */
+typedef struct rt_change {
+  struct rt_change *next;
+  size_t v;
+  size_t count;
+  size_t level;
+  unsigned char leaf;
+  bool was_free;
+  /* Packed copies of the live references and boxes follow this record. */
+} rt_change_t;
+
+typedef struct rt_edit {
+  rt_change_t *changes;
+  size_t nodes;
+  size_t free_list;
+  size_t root;
+  size_t height;
+  size_t size;
+  /* Each non-root node has at least two entries. */
+  unsigned char reinserted[DS_STORAGE_BITS(size_t) + 1];
+} rt_edit_t;
+
+static void rt_begin(const ds_rtree_t *t, rt_edit_t *edit, bool removing) {
+  edit->changes = NULL;
+  edit->nodes = t->nodes;
+  edit->free_list = t->free_list;
+  edit->root = t->root;
+  edit->height = t->height;
+  edit->size = t->size;
+  memset(edit->reinserted, removing ? 1 : 0, sizeof(edit->reinserted));
+  edit->reinserted[t->height - 1] = 1;
+}
+
+static ds_status_t rt_save(const ds_rtree_t *t, rt_edit_t *edit, size_t v,
+                           bool was_free) {
+  rt_change_t *c;
+  size_t bytes;
+  size_t n;
+  unsigned char *data;
+  if (v >= edit->nodes) {
+    return DS_OK;
+  }
+  for (c = edit->changes; c != NULL; c = c->next) {
+    if (c->v == v) {
+      return DS_OK;
+    }
+  }
+  n = was_free ? 0 : t->count[v];
+  if (!ds_size_mul_add(n, sizeof(size_t) + 2 * t->dim * sizeof(double),
+                       sizeof(*c), &bytes)) {
+    return DS_ERR_OVERFLOW;
+  }
+  c = (rt_change_t *)ds_context_alloc(t->context, bytes);
+  if (c == NULL) {
+    return DS_ERR_ALLOC;
+  }
+  c->v = v;
+  c->was_free = was_free;
+  c->count = t->count[v]; /* the next link for a free slot */
+  if (!was_free) {
+    c->level = t->level[v];
+    c->leaf = t->leaf[v];
+    data = (unsigned char *)(c + 1);
+    memcpy(data, rt_ref(t, v, 0), n * sizeof(size_t));
+    memcpy(data + n * sizeof(size_t), rt_box(t, v, 0),
+           n * 2 * t->dim * sizeof(double));
+  }
+  c->next = edit->changes;
+  edit->changes = c;
+  return DS_OK;
+}
+
+static ds_status_t rt_save_path(const ds_rtree_t *t, rt_edit_t *edit,
+                                size_t v) {
+  while (v != RT_NONE) {
+    ds_status_t st = rt_save(t, edit, v, false);
+    if (st != DS_OK) {
+      return st;
+    }
+    v = t->parent[v];
+  }
+  return DS_OK;
+}
+
+static ds_status_t rt_finish(ds_rtree_t *t, rt_edit_t *edit, ds_status_t st) {
+  rt_change_t *c;
+  if (st != DS_OK) {
+    t->nodes = edit->nodes;
+    t->free_list = edit->free_list;
+    t->root = edit->root;
+    t->height = edit->height;
+    t->size = edit->size;
+    t->parent[t->root] = RT_NONE;
+    for (c = edit->changes; c != NULL; c = c->next) {
+      size_t v = c->v;
+      size_t n = c->count;
+      unsigned char *data = (unsigned char *)(c + 1);
+      t->count[v] = n;
+      if (!c->was_free) {
+        t->leaf[v] = c->leaf;
+        t->level[v] = c->level;
+        memcpy(rt_ref(t, v, 0), data, n * sizeof(size_t));
+        memcpy(rt_box(t, v, 0), data + n * sizeof(size_t),
+               n * 2 * t->dim * sizeof(double));
+      }
+    }
+  }
+  while (edit->changes != NULL) {
+    c = edit->changes;
+    edit->changes = c->next;
+    /* A split may have moved children whose own entries never changed. */
+    if (st != DS_OK && !c->was_free && !c->leaf) {
+      size_t i;
+      for (i = 0; i < c->count; i++) {
+        t->parent[*rt_ref(t, c->v, i)] = c->v;
+      }
+    }
+    ds_context_free(t->context, c);
+  }
+  return st;
+}
+
+static ds_status_t rt_node(ds_rtree_t *t, rt_edit_t *edit, bool leaf, size_t level,
                            size_t *out) {
   size_t v;
   size_t cap;
   void *p;
   if (t->free_list != RT_NONE) {
+    ds_status_t st;
     v = t->free_list;
+    st = rt_save(t, edit, v, true);
+    if (st != DS_OK) {
+      return st;
+    }
     t->free_list = t->count[v];
   } else {
     if (t->nodes == t->capacity) {
       cap = t->capacity < 8 ? 8 : t->capacity * 2;
-      if (cap > ((size_t)-1) / RT_E(t) / (2 * t->dim * sizeof(double))) {
+      if (cap <= t->capacity || cap > (size_t)-1 / RT_E(t) / sizeof(size_t) ||
+          cap > (size_t)-1 / RT_E(t) / 2 / t->dim / sizeof(double)) {
         return DS_ERR_OVERFLOW;
       }
-      p = ds_context_realloc(t->context, t->count, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          t->context, t->count, t->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->count = (size_t *)p;
-      p = ds_context_realloc(t->context, t->level, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          t->context, t->level, t->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->level = (size_t *)p;
-      p = ds_context_realloc(t->context, t->parent, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          t->context, t->parent, t->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->parent = (size_t *)p;
-      p = ds_context_realloc(t->context, t->leaf, cap);
+      p = ds_context_resize(t->context, t->leaf, t->capacity, cap);
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->leaf = (unsigned char *)p;
-      p = ds_context_realloc(t->context, t->box,
-                             cap * RT_E(t) * 2 * t->dim * sizeof(double));
+      p = ds_context_resize_array(
+          t->context, t->box, t->capacity, cap,
+          RT_E(t) * 2 * t->dim * sizeof(double));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->box = (double *)p;
-      p = ds_context_realloc(t->context, t->ref,
-                             cap * RT_E(t) * sizeof(size_t));
+      p = ds_context_resize_array(
+          t->context, t->ref, t->capacity, cap, RT_E(t) * sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
@@ -207,14 +345,14 @@ ds_status_t ds_rtree_init(ds_rtree_t *t, size_t dim, size_t max_entries,
       ((int)variant != DS_RTREE_GUTTMAN && variant != DS_RTREE_RSTAR)) {
     return DS_ERR_INVALID;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_rtree_t, *t);
   t->dim = dim;
   t->max_entries = max_entries;
   t->min_entries = max_entries * 2 / 5 > 2 ? max_entries * 2 / 5 : 2;
   t->variant = variant;
   t->free_list = RT_NONE;
   t->context = context != NULL ? context : ds_default_context();
-  st = rt_node(t, true, 0, &t->root);
+  st = rt_node(t, NULL, true, 0, &t->root);
   if (st != DS_OK) {
     ds_rtree_destroy(t);
     return st;
@@ -233,9 +371,8 @@ void ds_rtree_destroy(ds_rtree_t *t) {
   ds_context_free(t->context, t->leaf);
   ds_context_free(t->context, t->box);
   ds_context_free(t->context, t->ref);
-  ds_context_free(t->context, t->reinserted);
   ds_context_free(t->context, t->stack);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_rtree_t, *t);
   t->free_list = RT_NONE;
 }
 
@@ -343,7 +480,7 @@ static void rt_split_quadratic(ds_rtree_t *t, const double *box, size_t n,
       }
       a1 = bx_enlarge(c1, box + i * 2 * d, d);
       a2 = bx_enlarge(c2, box + i * 2 * d, d);
-      if (fabs(a1 - a2) > pd) {
+      if (pick == RT_NONE || fabs(a1 - a2) > pd) {
         pd = fabs(a1 - a2);
         pick = i;
         e1 = a1;
@@ -456,7 +593,8 @@ static void rt_split_rstar(ds_rtree_t *t, const double *box, size_t n,
 }
 
 /* Split overflowing node v; the new sibling in *out_w. */
-static ds_status_t rt_split(ds_rtree_t *t, size_t v, size_t *out_w) {
+static ds_status_t rt_split(ds_rtree_t *t, rt_edit_t *edit, size_t v,
+                            size_t *out_w) {
   size_t d = t->dim;
   size_t n = t->count[v];
   size_t i;
@@ -467,12 +605,12 @@ static ds_status_t rt_split(ds_rtree_t *t, size_t v, size_t *out_w) {
   size_t *ref;
   size_t *order;
   unsigned char *group;
-  ds_status_t st = rt_node(t, t->leaf[v] != 0, t->level[v], &w);
+  ds_status_t st = rt_node(t, edit, t->leaf[v] != 0, t->level[v], &w);
   if (st != DS_OK) {
     return st;
   }
-  box = (double *)ds_context_alloc(t->context, n * 2 * d * sizeof(double));
-  ref = (size_t *)ds_context_alloc(t->context, 2 * n * sizeof(size_t));
+  box = (double *)ds_context_alloc_matrix(t->context, n, d, 2 * sizeof(double));
+  ref = (size_t *)ds_context_alloc_array(t->context, n, 2 * sizeof(size_t));
   group = (unsigned char *)ds_context_alloc(t->context, n);
   if (box == NULL || ref == NULL || group == NULL) {
     ds_context_free(t->context, box);
@@ -507,11 +645,11 @@ static ds_status_t rt_split(ds_rtree_t *t, size_t v, size_t *out_w) {
   return DS_OK;
 }
 
-static ds_status_t rt_insert_at(ds_rtree_t *t, const double *b, size_t ref,
-                                size_t level);
+static ds_status_t rt_insert_at(ds_rtree_t *t, rt_edit_t *edit, const double *b,
+                                size_t ref, size_t level);
 
 /* R*: remove the 30% farthest entries of v and insert them again. */
-static ds_status_t rt_reinsert(ds_rtree_t *t, size_t v) {
+static ds_status_t rt_reinsert(ds_rtree_t *t, rt_edit_t *edit, size_t v) {
   size_t d = t->dim;
   size_t n = t->count[v];
   size_t p = (n * 3) / 10 > 0 ? (n * 3) / 10 : 1;
@@ -524,9 +662,9 @@ static ds_status_t rt_reinsert(ds_rtree_t *t, size_t v) {
   size_t *ref;
   size_t level = t->level[v];
   ds_status_t st = DS_OK;
-  dist = (double *)ds_context_alloc(t->context, n * sizeof(double));
-  idx = (size_t *)ds_context_alloc(t->context, 2 * n * sizeof(size_t));
-  box = (double *)ds_context_alloc(t->context, p * 2 * d * sizeof(double));
+  dist = (double *)ds_context_alloc_array(t->context, n, sizeof(double));
+  idx = (size_t *)ds_context_alloc_array(t->context, n, 2 * sizeof(size_t));
+  box = (double *)ds_context_alloc_matrix(t->context, p, d, 2 * sizeof(double));
   if (dist == NULL || idx == NULL || box == NULL) {
     ds_context_free(t->context, dist);
     ds_context_free(t->context, idx);
@@ -586,7 +724,7 @@ static ds_status_t rt_reinsert(ds_rtree_t *t, size_t v) {
   rt_adjust(t, v);
   /* close ones first */
   for (i = p; i-- > 0 && st == DS_OK;) {
-    st = rt_insert_at(t, box + i * 2 * d, ref[i], level);
+    st = rt_insert_at(t, edit, box + i * 2 * d, ref[i], level);
   }
   ds_context_free(t->context, dist);
   ds_context_free(t->context, idx);
@@ -595,8 +733,8 @@ static ds_status_t rt_reinsert(ds_rtree_t *t, size_t v) {
 }
 
 /* Insert an entry (a value at level 0, a subtree at its level). */
-static ds_status_t rt_insert_at(ds_rtree_t *t, const double *b, size_t ref,
-                                size_t level) {
+static ds_status_t rt_insert_at(ds_rtree_t *t, rt_edit_t *edit, const double *b,
+                                size_t ref, size_t level) {
   size_t v = t->root;
   size_t w;
   size_t r;
@@ -605,6 +743,12 @@ static ds_status_t rt_insert_at(ds_rtree_t *t, const double *b, size_t ref,
   while (t->level[v] > level) {
     i = rt_choose(t, v, b);
     v = *rt_ref(t, v, i);
+  }
+  if (edit->changes != NULL || t->count[v] == t->max_entries) {
+    st = rt_save_path(t, edit, v);
+    if (st != DS_OK) {
+      return st;
+    }
   }
   memcpy(rt_box(t, v, t->count[v]), b, 2 * t->dim * sizeof(double));
   *rt_ref(t, v, t->count[v]) = ref;
@@ -615,16 +759,16 @@ static ds_status_t rt_insert_at(ds_rtree_t *t, const double *b, size_t ref,
   rt_adjust(t, v);
   while (t->count[v] > t->max_entries) {
     if (t->variant == DS_RTREE_RSTAR && v != t->root &&
-        !t->reinserted[t->level[v]]) {
-      t->reinserted[t->level[v]] = 1;
-      return rt_reinsert(t, v);
+        !edit->reinserted[t->level[v]]) {
+      edit->reinserted[t->level[v]] = 1;
+      return rt_reinsert(t, edit, v);
     }
-    st = rt_split(t, v, &w);
+    st = rt_split(t, edit, v, &w);
     if (st != DS_OK) {
       return st;
     }
     if (v == t->root) {
-      st = rt_node(t, false, t->level[v] + 1, &r);
+      st = rt_node(t, edit, false, t->level[v] + 1, &r);
       if (st != DS_OK) {
         return st;
       }
@@ -636,15 +780,7 @@ static ds_status_t rt_insert_at(ds_rtree_t *t, const double *b, size_t ref,
       t->parent[v] = t->parent[w] = r;
       t->root = r;
       t->height++;
-      {
-        void *p = ds_context_realloc(t->context, t->reinserted, t->height + 1);
-        if (p == NULL) {
-          return DS_ERR_ALLOC;
-        }
-        t->reinserted = (unsigned char *)p;
-        t->reinserted[t->height] = 0;
-        t->reinserted[t->height - 1] = 1; /* never reinsert at the root */
-      }
+      edit->reinserted[t->height - 1] = 1;
       return DS_OK;
     }
     {
@@ -664,27 +800,29 @@ static ds_status_t rt_insert_at(ds_rtree_t *t, const double *b, size_t ref,
 
 ds_status_t ds_rtree_insert(ds_rtree_t *t, const double *box, size_t value) {
   size_t a;
+  rt_edit_t edit;
+  ds_status_t st;
   if (t == NULL || box == NULL) {
     return DS_ERR_NULL;
   }
+  if (t->height == 0) {
+    return DS_ERR_STATE;
+  }
   for (a = 0; a < t->dim; a++) {
-    if (!(box[a] <= box[t->dim + a])) {
+    if (!(box[a] >= -DBL_MAX && box[a] <= box[t->dim + a] &&
+          box[t->dim + a] <= DBL_MAX)) {
       return DS_ERR_INVALID;
     }
   }
-  if (t->reinserted == NULL) {
-    t->reinserted =
-        (unsigned char *)ds_context_calloc(t->context, t->height + 1, 1);
-    if (t->reinserted == NULL) {
-      return DS_ERR_ALLOC;
-    }
+  if (t->size == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
   }
-  memset(t->reinserted, 0, t->height + 1);
-  if (t->height > 0) {
-    t->reinserted[t->height - 1] = 1;
+  rt_begin(t, &edit, false);
+  st = rt_insert_at(t, &edit, box, value, 0);
+  if (st == DS_OK) {
+    t->size++;
   }
-  t->size++;
-  return rt_insert_at(t, box, value, 0);
+  return rt_finish(t, &edit, st);
 }
 
 static ds_status_t rt_stack_need(ds_rtree_t *t, size_t need) {
@@ -695,9 +833,16 @@ static ds_status_t rt_stack_need(ds_rtree_t *t, size_t need) {
   }
   cap = t->stack_capacity < 64 ? 64 : t->stack_capacity;
   while (cap < need) {
+    if (cap > (size_t)-1 / 2) {
+      return DS_ERR_OVERFLOW;
+    }
     cap *= 2;
   }
-  p = ds_context_realloc(t->context, t->stack, cap * sizeof(size_t));
+  if (cap > (size_t)-1 / sizeof(size_t)) {
+    return DS_ERR_OVERFLOW;
+  }
+  p = ds_context_resize_array(
+      t->context, t->stack, t->stack_capacity, cap, sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -718,9 +863,13 @@ ds_status_t ds_rtree_remove(ds_rtree_t *t, const double *box, size_t value) {
   size_t *rref = NULL;
   size_t rn = 0;
   size_t rcap = 0;
+  rt_edit_t edit;
   ds_status_t st;
   if (t == NULL || box == NULL) {
     return DS_ERR_NULL;
+  }
+  if (t->height == 0) {
+    return DS_ERR_STATE;
   }
   d = t->dim;
   st = rt_stack_need(t, t->nodes + 1);
@@ -746,6 +895,13 @@ ds_status_t ds_rtree_remove(ds_rtree_t *t, const double *box, size_t value) {
   if (leaf == RT_NONE) {
     return DS_NOT_FOUND;
   }
+  rt_begin(t, &edit, true);
+  if (leaf != t->root && t->count[leaf] <= t->min_entries) {
+    st = rt_save_path(t, &edit, leaf);
+    if (st != DS_OK) {
+      goto done;
+    }
+  }
   /* remove the entry */
   t->count[leaf]--;
   if (slot != t->count[leaf]) {
@@ -761,20 +917,29 @@ ds_status_t ds_rtree_remove(ds_rtree_t *t, const double *box, size_t value) {
     if (t->count[v] < t->min_entries) {
       size_t ps = rt_slot_in_parent(t, v);
       /* save v's entries (level = v's level) */
-      if (rn + t->count[v] > rcap) {
-        size_t nc = (rn + t->count[v]) * 2 + 8;
-        void *q1 =
-            ds_context_realloc(t->context, rbox, nc * 2 * d * sizeof(double));
+      if (t->count[v] > rcap - rn) {
+        size_t nc;
+        void *q1;
         void *q2;
+        if (!ds_size_add(rn, t->count[v], &nc) ||
+            !ds_size_mul_add(nc, 2, 8, &nc) ||
+            nc > (size_t)-1 / 2 / d / sizeof(double) ||
+            nc > (size_t)-1 / 2 / sizeof(size_t)) {
+          st = DS_ERR_OVERFLOW;
+          goto done;
+        }
+        q1 = ds_context_resize_array(t->context, rbox, rn, nc,
+                                     2 * d * sizeof(double));
         if (q1 == NULL) {
-          ds_context_free(t->context, rref);
-          return DS_ERR_ALLOC;
+          st = DS_ERR_ALLOC;
+          goto done;
         }
         rbox = (double *)q1;
-        q2 = ds_context_realloc(t->context, rref, 2 * nc * sizeof(size_t));
+        q2 = ds_context_resize_array(t->context, rref, rn, nc,
+                                     2 * sizeof(size_t));
         if (q2 == NULL) {
-          ds_context_free(t->context, rbox);
-          return DS_ERR_ALLOC;
+          st = DS_ERR_ALLOC;
+          goto done;
         }
         rref = (size_t *)q2;
         rcap = nc;
@@ -823,7 +988,7 @@ ds_status_t ds_rtree_remove(ds_rtree_t *t, const double *box, size_t value) {
         break;
       }
       if (lvl == 0) {
-        st = rt_insert_at(t, rbox + i * 2 * d, rref[2 * i], 0);
+        st = rt_insert_at(t, &edit, rbox + i * 2 * d, rref[2 * i], 0);
         continue;
       }
       t->stack[top2++] = rref[2 * i];
@@ -834,24 +999,26 @@ ds_status_t ds_rtree_remove(ds_rtree_t *t, const double *box, size_t value) {
           if (t->leaf[w]) {
             double eb[2 * DS_RTREE_MAX_DIM];
             memcpy(eb, rt_box(t, w, j), 2 * d * sizeof(double));
-            memset(t->reinserted, 1, t->height + 1);
-            st = rt_insert_at(t, eb, *rt_ref(t, w, j), 0);
+            st = rt_insert_at(t, &edit, eb, *rt_ref(t, w, j), 0);
           } else {
             t->stack[top2++] = *rt_ref(t, w, j);
           }
         }
-        rt_free_node(t, w);
+        if (st == DS_OK) {
+          st = rt_save(t, &edit, w, false);
+          if (st == DS_OK) {
+            rt_free_node(t, w);
+          }
+        }
       }
       continue;
     }
-    if (t->reinserted != NULL) {
-      memset(t->reinserted, 1, t->height + 1); /* no forced reinsertion */
-    }
-    st = rt_insert_at(t, rbox + i * 2 * d, rref[2 * i], lvl);
+    st = rt_insert_at(t, &edit, rbox + i * 2 * d, rref[2 * i], lvl);
   }
+done:
   ds_context_free(t->context, rbox);
   ds_context_free(t->context, rref);
-  return st;
+  return rt_finish(t, &edit, st);
 }
 
 static ds_status_t rt_walk(ds_rtree_t *t, const double *q, bool point,
@@ -861,7 +1028,7 @@ static ds_status_t rt_walk(ds_rtree_t *t, const double *q, bool point,
   size_t i;
   size_t d = t->dim;
   double pb[2 * DS_RTREE_MAX_DIM];
-  ds_status_t st = rt_stack_need(t, t->nodes * RT_E(t) + 1);
+  ds_status_t st = rt_stack_need(t, t->nodes);
   if (st != DS_OK) {
     return st;
   }
@@ -927,14 +1094,16 @@ ds_status_t ds_rtree_nearest(ds_rtree_t *t, const double *point, size_t k,
     return DS_OK;
   }
   d = t->dim;
-  st = rt_stack_need(t, t->nodes * RT_E(t) + 1);
+  st = rt_stack_need(t, t->nodes);
   if (st != DS_OK) {
     return st;
   }
-  dk = (double *)ds_context_alloc(t->context, k * sizeof(double));
-  vk = (size_t *)ds_context_alloc(t->context, k * sizeof(size_t));
-  nd = (double *)ds_context_alloc(t->context,
-                                  (t->nodes * RT_E(t) + 1) * sizeof(double));
+  if (k > t->size) {
+    k = t->size;
+  }
+  dk = (double *)ds_context_alloc_array(t->context, k, sizeof(double));
+  vk = (size_t *)ds_context_alloc_array(t->context, k, sizeof(size_t));
+  nd = (double *)ds_context_alloc_array(t->context, t->nodes, sizeof(double));
   if (dk == NULL || vk == NULL || nd == NULL) {
     ds_context_free(t->context, dk);
     ds_context_free(t->context, vk);
@@ -1136,23 +1305,23 @@ static ds_status_t rp_grow(ds_rplus_t *t, size_t *cap, size_t need) {
   while (nc < need) {
     nc *= 2;
   }
-  p = ds_context_realloc(t->context, t->region,
-                         nc * 2 * t->dim * sizeof(double));
+  p = ds_context_resize_array(
+      t->context, t->region, *cap, nc, 2 * t->dim * sizeof(double));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   t->region = (double *)p;
-  p = ds_context_realloc(t->context, t->first, nc * sizeof(size_t));
+  p = ds_context_resize_array(t->context, t->first, *cap, nc, sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   t->first = (size_t *)p;
-  p = ds_context_realloc(t->context, t->count, nc * sizeof(size_t));
+  p = ds_context_resize_array(t->context, t->count, *cap, nc, sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   t->count = (size_t *)p;
-  p = ds_context_realloc(t->context, t->leaf, nc);
+  p = ds_context_resize(t->context, t->leaf, *cap, nc);
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -1172,12 +1341,14 @@ static ds_status_t rp_make_leaf(ds_rplus_t *t, const double *boxes,
     while (nc < t->entries + n) {
       nc *= 2;
     }
-    p = ds_context_realloc(t->context, t->ebox, nc * 2 * d * sizeof(double));
+    p = ds_context_resize_array(
+        t->context, t->ebox, *ecap, nc, 2 * d * sizeof(double));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
     t->ebox = (double *)p;
-    p = ds_context_realloc(t->context, t->evalue, nc * sizeof(size_t));
+    p = ds_context_resize_array(
+        t->context, t->evalue, *ecap, nc, sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -1226,17 +1397,19 @@ ds_status_t ds_rplus_build(ds_rplus_t *t, size_t dim, const double *boxes,
       }
     }
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_rplus_t, *t);
   t->dim = dim;
   t->objects = n;
   t->context = context != NULL ? context : ds_default_context();
   st = rp_grow(t, &ncap, 1);
-  pieces = (rp_piece_t *)ds_context_alloc(t->context,
-                                          leaf_capacity * sizeof(rp_piece_t));
+  pieces = (rp_piece_t *)ds_context_alloc_array(
+      t->context, leaf_capacity, sizeof(rp_piece_t));
   scratch =
-      (double *)ds_context_alloc(t->context, (n > 0 ? n : 1) * sizeof(double));
+      (double *)ds_context_alloc_array(
+          t->context, n > 0 ? n : 1, sizeof(double));
   root_idx =
-      (size_t *)ds_context_alloc(t->context, (n > 0 ? n : 1) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array(
+          t->context, n > 0 ? n : 1, sizeof(size_t));
   if (st != DS_OK || pieces == NULL || scratch == NULL || root_idx == NULL) {
     st = DS_ERR_ALLOC;
     goto done;
@@ -1298,8 +1471,8 @@ ds_status_t ds_rplus_build(ds_rplus_t *t, size_t dim, const double *boxes,
         p->stuck = true;
         continue;
       }
-      li = (size_t *)ds_context_alloc(t->context, p->n * sizeof(size_t));
-      ri = (size_t *)ds_context_alloc(t->context, p->n * sizeof(size_t));
+      li = (size_t *)ds_context_alloc_array(t->context, p->n, sizeof(size_t));
+      ri = (size_t *)ds_context_alloc_array(t->context, p->n, sizeof(size_t));
       if (li == NULL || ri == NULL) {
         ds_context_free(t->context, li);
         ds_context_free(t->context, ri);
@@ -1341,8 +1514,9 @@ ds_status_t ds_rplus_build(ds_rplus_t *t, size_t dim, const double *boxes,
     }
     st = rp_grow(t, &ncap, t->nodes + np);
     if (st == DS_OK && wn + np > wcap) {
-      void *q = ds_context_realloc(t->context, work,
-                                   (wn + np) * 2 * sizeof(rp_work_t));
+      void *q = ds_context_resize(
+          t->context, work, wn * sizeof(rp_work_t),
+          (wn + np) * 2 * sizeof(rp_work_t));
       if (q == NULL) {
         st = DS_ERR_ALLOC;
       } else {
@@ -1396,7 +1570,7 @@ void ds_rplus_destroy(ds_rplus_t *t) {
   ds_context_free(t->context, t->leaf);
   ds_context_free(t->context, t->ebox);
   ds_context_free(t->context, t->evalue);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_rplus_t, *t);
 }
 
 ds_status_t ds_rplus_query(const ds_rplus_t *t, const double *box,
@@ -1415,7 +1589,8 @@ ds_status_t ds_rplus_query(const ds_rplus_t *t, const double *box,
     return DS_OK;
   }
   d = t->dim;
-  stack = (size_t *)ds_context_alloc(t->context, t->nodes * sizeof(size_t));
+  stack = (size_t *)ds_context_alloc_array(
+      t->context, t->nodes, sizeof(size_t));
   if (stack == NULL) {
     return DS_ERR_ALLOC;
   }

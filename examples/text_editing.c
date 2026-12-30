@@ -35,7 +35,6 @@ static void add_hit(const ds_aho_corasick_match_t *match, void *user) {
     return;
   }
   hit = &index->records[index->used];
-  memset(hit, 0, sizeof(*hit));
   hit->offset = match->start;
   hit->pattern = match->pattern_id;
   index->status = ds_bplus_tree_insert_ex(index->tree, &hit->node);
@@ -62,13 +61,12 @@ int main(void) {
   ds_rope_t *rope = ds_rope_create(NULL);
   ds_rope_t *footer = ds_rope_from_string("End of file.\n", 13, NULL);
   ds_aho_corasick_t *matcher = ds_aho_corasick_create(NULL);
-  hit_index_t index;
-  hit_t low, high;
+  hit_index_t index = {0};
+  hit_t low = {0}, high = {0};
   ds_status_t st = DS_OK;
   char *text = NULL;
   size_t i, matches = 0;
   int id;
-  memset(&index, 0, sizeof(index));
   index.tree = ds_bplus_tree_create(4, true, compare_hit, NULL);
   if (rope == NULL || footer == NULL || matcher == NULL ||
       index.tree == NULL) {
@@ -97,8 +95,6 @@ int main(void) {
   EDIT(index.status);
   printf("Matched %lu occurrences; B* range for the first 100 bytes:\n",
          (unsigned long)matches);
-  memset(&low, 0, sizeof(low));
-  memset(&high, 0, sizeof(high));
   high.offset = 99;
   ds_bplus_tree_range_walk(index.tree, &low.node, &high.node, show_hit);
 cleanup:

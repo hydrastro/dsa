@@ -142,6 +142,10 @@ ds_status_t ds_indexed_heap_init_buffer(ds_indexed_heap_t *heap,
   if (status != DS_OK) {
     return status;
   }
+  if (max_ids > IHEAP_SIZE_MAX / sizeof(size_t) ||
+      max_ids > IHEAP_SIZE_MAX / config->key_size) {
+    return DS_ERR_OVERFLOW;
+  }
   iheap_apply_config(heap, config);
   heap->heap = heap_buffer;
   heap->pos = pos_buffer;
@@ -291,8 +295,13 @@ size_t ds_indexed_heap_max_ids(const ds_indexed_heap_t *heap) {
 
 ds_status_t ds_indexed_heap_set_max_ids(ds_indexed_heap_t *heap,
                                         size_t max_ids) {
-  void *block;
+  size_t *ids;
+  size_t *pos;
+  unsigned char *keys;
   size_t i;
+  if (heap == NULL) {
+    return DS_ERR_NULL;
+  }
   if (max_ids <= heap->max_ids) {
     /* Shrinking keeps the memory; no live id may fall out of range. */
     for (i = 0; i < heap->size; i++) {
@@ -310,30 +319,37 @@ ds_status_t ds_indexed_heap_set_max_ids(ds_indexed_heap_t *heap,
       max_ids > IHEAP_SIZE_MAX / heap->key_size) {
     return DS_ERR_OVERFLOW;
   }
-  block = heap->heap == NULL
-              ? ds_context_alloc(heap->context, max_ids * sizeof(size_t))
-              : ds_context_realloc(heap->context, heap->heap,
-                                   max_ids * sizeof(size_t));
-  if (block == NULL) {
+  /* Stage all three arrays. A failed reserve must leave even borrowed
+   * key pointers valid. Only keys belonging to live IDs need copying. */
+  ids = ds_context_alloc_array(heap->context, max_ids, sizeof(*ids));
+  if (ids == NULL) {
     return DS_ERR_ALLOC;
   }
-  heap->heap = (size_t *)block;
-  block = heap->keys == NULL
-              ? ds_context_alloc(heap->context, max_ids * heap->key_size)
-              : ds_context_realloc(heap->context, heap->keys,
-                                   max_ids * heap->key_size);
-  if (block == NULL) {
+  pos = ds_context_alloc_array(heap->context, max_ids, sizeof(*pos));
+  if (pos == NULL) {
+    ds_context_free(heap->context, ids);
     return DS_ERR_ALLOC;
   }
-  heap->keys = (unsigned char *)block;
-  block = heap->pos == NULL
-              ? ds_context_alloc(heap->context, max_ids * sizeof(size_t))
-              : ds_context_realloc(heap->context, heap->pos,
-                                   max_ids * sizeof(size_t));
-  if (block == NULL) {
+  keys = ds_context_alloc_array(heap->context, max_ids, heap->key_size);
+  if (keys == NULL) {
+    ds_context_free(heap->context, ids);
+    ds_context_free(heap->context, pos);
     return DS_ERR_ALLOC;
   }
-  heap->pos = (size_t *)block;
+  if (heap->max_ids != 0) {
+    memcpy(pos, heap->pos, heap->max_ids * sizeof(*pos));
+  }
+  for (i = 0; i < heap->size; i++) {
+    size_t off = heap->heap[i] * heap->key_size;
+    ids[i] = heap->heap[i];
+    memcpy(keys + off, heap->keys + off, heap->key_size);
+  }
+  ds_context_free(heap->context, heap->heap);
+  ds_context_free(heap->context, heap->pos);
+  ds_context_free(heap->context, heap->keys);
+  heap->heap = ids;
+  heap->keys = keys;
+  heap->pos = pos;
   for (i = heap->max_ids; i < max_ids; i++) {
     heap->pos[i] = DS_INDEXED_HEAP_NONE;
   }

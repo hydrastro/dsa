@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/image.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/platform.h>
@@ -155,7 +156,7 @@ static ds_status_t sst_grow(ds_context_t *ctx, unsigned char **buf,
     }
     nc *= 2;
   }
-  q = ds_context_realloc(ctx, *buf, nc);
+  q = ds_context_resize(ctx, *buf, *cap, nc);
   if (q == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -235,7 +236,7 @@ static bool sst_at(size_t base, unsigned long rel, size_t limit, size_t *out) {
 
 void ds_sstable_options_init(ds_sstable_options_t *options) {
   if (options != NULL) {
-    memset(options, 0, sizeof(*options));
+    DS_RESET_OBJECT(ds_sstable_options_t, *options);
   }
 }
 
@@ -263,7 +264,7 @@ ds_status_t ds_sstable_builder_init_opts(ds_sstable_builder_t *b,
   if (options->filter != NULL && !sst_amq_usable(options->filter)) {
     return DS_ERR_UNSUPPORTED;
   }
-  memset(b, 0, sizeof(*b));
+  DS_RESET_OBJECT(ds_sstable_builder_t, *b);
   b->block_size = options->block_size == 0 ? 4096 : options->block_size;
   b->restart_interval =
       options->restart_interval == 0 ? 16 : options->restart_interval;
@@ -319,7 +320,7 @@ void ds_sstable_builder_destroy(ds_sstable_builder_t *b) {
   ds_context_free(b->context, b->last_key);
   ds_context_free(b->context, b->index);
   ds_context_free(b->context, b->hashes);
-  memset(b, 0, sizeof(*b));
+  DS_RESET_OBJECT(ds_sstable_builder_t, *b);
 }
 
 static ds_status_t sst_flush_block(ds_sstable_builder_t *b) {
@@ -387,7 +388,7 @@ static ds_status_t sst_reserve_longs(ds_context_t *ctx, unsigned long **arr,
       !ds_size_mul(nc, sizeof(unsigned long), &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  q = ds_context_realloc(ctx, *arr, bytes);
+  q = ds_context_resize(ctx, *arr, *cap * sizeof(unsigned long), bytes);
   if (q == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -748,7 +749,7 @@ static ds_status_t sst_source_read(const ds_sstable_source_t *source,
 
 void ds_sstable_source_init(ds_sstable_source_t *source) {
   if (source != NULL) {
-    memset(source, 0, sizeof(*source));
+    DS_RESET_OBJECT(ds_sstable_source_t, *source);
   }
 }
 
@@ -864,7 +865,7 @@ static ds_status_t sst_metadata(ds_sstable_t *t) {
   if (t->filter_kind == DS_SSTABLE_FILTER_AMQ) {
     ds_amq_image_t info;
     ds_status_t st;
-    memset(&info, 0, sizeof(info));
+    DS_RESET_OBJECT(ds_amq_image_t, info);
     st = ds_amq_image_info(f, t->filter_len, &info);
     t->filter_id = info.id;
     return (st == DS_OK && info.length == t->filter_len) ||
@@ -900,7 +901,7 @@ ds_status_t ds_sstable_open_cmp(ds_sstable_t *t, const void *data, size_t len,
   if (t == NULL) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_sstable_t, *t);
   if (data == NULL) {
     return DS_ERR_NULL;
   }
@@ -922,7 +923,7 @@ ds_status_t ds_sstable_open_cmp(ds_sstable_t *t, const void *data, size_t len,
     st = sst_metadata(t);
   }
   if (st != DS_OK) {
-    memset(t, 0, sizeof(*t));
+    DS_RESET_OBJECT(ds_sstable_t, *t);
   }
   return st;
 }
@@ -954,7 +955,7 @@ ds_status_t ds_sstable_open_reader(ds_sstable_t *t,
   if (t == NULL) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_sstable_t, *t);
   if (source == NULL || source->read == NULL) {
     return DS_ERR_NULL;
   }
@@ -1006,7 +1007,7 @@ ds_status_t ds_sstable_open_reader(ds_sstable_t *t,
     st = DS_ERR_OVERFLOW;
     goto fail;
   }
-  r = (struct ds_sstable_reader *)ds_context_calloc(context, 1, sizeof(*r));
+  DS_ALLOC_ZEROED(struct ds_sstable_reader, r, context, 1);
   if (r == NULL) {
     st = DS_ERR_ALLOC;
     goto fail;
@@ -1048,7 +1049,7 @@ void ds_sstable_close(ds_sstable_t *t) {
     ds_context_free(r->context, r->metadata);
     ds_context_free(r->context, r);
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_sstable_t, *t);
 }
 
 ds_status_t ds_sstable_set_key_hash(ds_sstable_t *t,
@@ -1331,7 +1332,7 @@ ds_status_t ds_sstable_iter_init(ds_sstable_iter_t *it, const ds_sstable_t *t,
   if (it == NULL || t == NULL) {
     return DS_ERR_NULL;
   }
-  memset(it, 0, sizeof(*it));
+  DS_RESET_OBJECT(ds_sstable_iter_t, *it);
   it->table = t;
   it->context = context != NULL ? context : ds_default_context();
   return DS_OK;
@@ -1377,7 +1378,7 @@ static ds_status_t sst_iter_read(ds_sstable_iter_t *it, size_t off,
       return DS_ERR_OVERFLOW;
     }
     if (size > it->block_cap) {
-      void *p = ds_context_realloc(it->context, it->block_data, size);
+      void *p = ds_context_resize(it->context, it->block_data, 0, size);
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
@@ -1412,7 +1413,7 @@ static ds_status_t sst_iter_load(ds_sstable_iter_t *it) {
   }
   if (need > it->key_cap) {
     size_t nc = need <= ((size_t)-1) / 2 ? need * 2 : need;
-    void *q = ds_context_realloc(it->context, it->key, nc);
+    void *q = ds_context_resize(it->context, it->key, it->key_cap, nc);
     if (q == NULL) {
       it->valid = false;
       return DS_ERR_ALLOC;
@@ -1595,11 +1596,12 @@ static ds_status_t sst_keybuf_set(ds_context_t *ctx, sst_keybuf_t *k,
                                   const unsigned char *prefix, size_t shared,
                                   const unsigned char *rest, size_t rest_len) {
   size_t need;
-  if (!ds_size_add(shared, rest_len, &need) || !ds_size_add(need, 1, &need)) {
+  if ((prefix == NULL && shared > k->len) ||
+      !ds_size_add(shared, rest_len, &need) || !ds_size_add(need, 1, &need)) {
     return DS_ERR_INVALID;
   }
   if (need > k->cap) {
-    void *q = ds_context_realloc(ctx, k->p, need);
+    void *q = ds_context_resize(ctx, k->p, prefix == NULL ? shared : 0, need);
     if (q == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -1723,8 +1725,8 @@ ds_status_t ds_sstable_verify(const ds_sstable_t *table, bool check_filter,
       return st;
     }
   }
-  memset(&prev, 0, sizeof(prev));
-  memset(&cur, 0, sizeof(cur));
+  DS_RESET_OBJECT(sst_keybuf_t, prev);
+  DS_RESET_OBJECT(sst_keybuf_t, cur);
   (void)ds_sstable_iter_init(&reader, t, context);
   ipos = index.index_off;
   for (i = 0; i < n && st == DS_OK; i++) {
@@ -1851,8 +1853,7 @@ ds_status_t ds_sstable_merge_opts(const ds_sstable_t *tables, size_t n,
   if (st != DS_OK) {
     return st;
   }
-  its = (ds_sstable_iter_t *)ds_context_calloc(context, n + 1,
-                                               sizeof(ds_sstable_iter_t));
+  DS_ALLOC_ZEROED(ds_sstable_iter_t, its, context, n + 1);
   if (its == NULL) {
     ds_sstable_builder_destroy(&b);
     return DS_ERR_ALLOC;

@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/child_index.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/platform.h>
@@ -63,7 +64,7 @@ ds_status_t ds_louds_from_degrees(ds_louds_t *t, const size_t *degree,
   if (t == NULL || (degree == NULL && n > 0)) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_louds_t, *t);
   if (!ds_size_mul_add(n, 2, 1, &bits) || n > (size_t)-1 / sizeof(*degree)) {
     return DS_ERR_OVERFLOW;
   }
@@ -84,7 +85,7 @@ ds_status_t ds_louds_from_parents(ds_louds_t *t, const size_t *parent,
   if (t == NULL || (parent == NULL && n > 0)) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_louds_t, *t);
   if (!ds_size_mul_add(n, 2, 1, &bits)) {
     return DS_ERR_OVERFLOW;
   }
@@ -95,7 +96,7 @@ ds_status_t ds_louds_from_parents(ds_louds_t *t, const size_t *parent,
   if (st != DS_OK) {
     return st;
   }
-  queue = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
+  queue = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
   if (queue == NULL) {
     child_index_destroy(&children, context);
     return DS_ERR_ALLOC;
@@ -132,7 +133,7 @@ void ds_louds_destroy(ds_louds_t *t) {
     return;
   }
   ds_rs_destroy(&t->bits);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_louds_t, *t);
 }
 
 size_t ds_louds_size(const ds_louds_t *t) { return t == NULL ? 0 : t->n; }

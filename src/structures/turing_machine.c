@@ -1,3 +1,5 @@
+#include "core/reset.h"
+#include "core/grow.h"
 #include <dsa/structures/turing_machine.h>
 #include <string.h>
 
@@ -11,7 +13,7 @@ ds_status_t ds_tm_init(ds_tm_t *tm, size_t states, unsigned symbols,
   if (tm == NULL) {
     return DS_ERR_NULL;
   }
-  memset(tm, 0, sizeof(*tm));
+  DS_RESET_OBJECT(ds_tm_t, *tm);
   if (states == 0 || symbols == 0 || symbols > 256 || tapes == 0 ||
       tapes > DS_TM_MAX_TAPES || blank >= symbols || start >= states) {
     return DS_ERR_INVALID;
@@ -47,7 +49,7 @@ void ds_tm_destroy(ds_tm_t *tm) {
   ds_context_free(tm->context, tm->read);
   ds_context_free(tm->context, tm->write);
   ds_context_free(tm->context, tm->move);
-  memset(tm, 0, sizeof(*tm));
+  DS_RESET_OBJECT(ds_tm_t, *tm);
 }
 
 ds_status_t ds_tm_set_kind(ds_tm_t *tm, size_t state,
@@ -90,15 +92,6 @@ static size_t tm_lower(const ds_tm_t *tm, size_t state, size_t key) {
   return lo;
 }
 
-static ds_status_t tm_grow(ds_context_t *ctx, void **p, size_t bytes) {
-  void *q = ds_context_realloc(ctx, *p, bytes);
-  if (q == NULL) {
-    return DS_ERR_ALLOC;
-  }
-  *p = q;
-  return DS_OK;
-}
-
 ds_status_t ds_tm_add(ds_tm_t *tm, size_t from, const unsigned char *read,
                       size_t to, const unsigned char *write,
                       const ds_tm_move_t *move) {
@@ -123,13 +116,16 @@ ds_status_t ds_tm_add(ds_tm_t *tm, size_t from, const unsigned char *read,
   }
   if (tm->count == tm->capacity) {
     size_t nc = tm->capacity < 8 ? 16 : tm->capacity * 2;
-    if (tm_grow(tm->context, (void **)&tm->from, nc * sizeof(size_t)) ||
-        tm_grow(tm->context, (void **)&tm->to, nc * sizeof(size_t)) ||
-        tm_grow(tm->context, (void **)&tm->key, nc * sizeof(size_t)) ||
-        tm_grow(tm->context, (void **)&tm->read, nc * k) ||
-        tm_grow(tm->context, (void **)&tm->write, nc * k) ||
-        tm_grow(tm->context, (void **)&tm->move, nc * k)) {
-      return DS_ERR_ALLOC;
+    ds_growth_t g;
+    ds_growth_begin(&g, tm->context, tm->capacity, nc);
+    tm->from = ds_growth_field(&g, tm->from, sizeof(size_t));
+    tm->to = ds_growth_field(&g, tm->to, sizeof(size_t));
+    tm->key = ds_growth_field(&g, tm->key, sizeof(size_t));
+    tm->read = ds_growth_field(&g, tm->read, k);
+    tm->write = ds_growth_field(&g, tm->write, k);
+    tm->move = ds_growth_field(&g, tm->move, k);
+    if (g.status != DS_OK) {
+      return g.status;
     }
     tm->capacity = nc;
   }
@@ -368,7 +364,7 @@ ds_status_t ds_tm_config_init(ds_tm_config_t *cfg, const ds_tm_t *tm,
   if (cfg == NULL || tm == NULL || (length > 0 && input == NULL)) {
     return DS_ERR_NULL;
   }
-  memset(cfg, 0, sizeof(*cfg));
+  DS_RESET_OBJECT(ds_tm_config_t, *cfg);
   for (i = 0; i < length; i++) {
     if (input[i] >= tm->symbols) {
       return DS_ERR_RANGE;
@@ -603,8 +599,8 @@ ds_status_t ds_tm_accepts(ds_tm_t *tm, const unsigned char *input,
   if (max_configs == 0) {
     return DS_ERR_INVALID;
   }
-  cur = (ds_tm_config_t *)ds_context_alloc(
-      tm->context, 2 * max_configs * sizeof(ds_tm_config_t));
+  cur = (ds_tm_config_t *)ds_context_alloc_array(
+      tm->context, max_configs, 2 * sizeof(ds_tm_config_t));
   if (cur == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -777,11 +773,11 @@ ds_status_t ds_tm_busy_beaver_search(size_t n, unsigned long max_steps,
   width = 2 * n;
   /* depth <= 2n, at most 4n + 1 children per level */
   cap = (2 * n + 1) * (4 * n + 1);
-  stack = (unsigned char *)ds_context_alloc(context, cap * width);
+  stack = (unsigned char *)ds_context_alloc_array(context, cap, width);
   if (stack == NULL) {
     return DS_ERR_ALLOC;
   }
-  memset(&tape, 0, sizeof(tape));
+  DS_RESET_OBJECT(ds_tm_tape_t, tape);
   memset(stack, BB_UNDEF, width);
   top = 1;
   while (top > 0 && st == DS_OK) {

@@ -83,8 +83,8 @@ static ds_heap_t *heap_create_internal(size_t capacity,
 
   heap->data = (capacity == 0U)
                    ? NULL
-                   : (ds_heap_node_t **)ds_context_alloc(
-                         context, capacity * sizeof(ds_heap_node_t *));
+                   : (ds_heap_node_t **)ds_context_alloc_array(
+                       context, capacity, sizeof(ds_heap_node_t *));
   if (capacity != 0U && heap->data == NULL) {
     ds_context_free(context, heap);
     return NULL;
@@ -136,8 +136,8 @@ ds_status_t ds_heap_insert_with(ds_heap_t *heap, ds_heap_node_t *node,
       return DS_ERR_OVERFLOW;
     }
     new_capacity = heap->capacity == 0U ? 1U : heap->capacity * 2U;
-    new_data = (ds_heap_node_t **)ds_context_alloc(
-        heap->context, new_capacity * sizeof(*new_data));
+    new_data = (ds_heap_node_t **)ds_context_alloc_array(
+        heap->context, new_capacity, sizeof(*new_data));
     if (new_data == NULL) {
       return DS_ERR_ALLOC;
     }

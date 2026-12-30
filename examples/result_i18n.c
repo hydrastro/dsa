@@ -7,9 +7,8 @@
 
 static ds_status_t record_count(ds_diagnostics_t *log, const char *id,
                                 ds_diagnostic_level_t level, size_t count) {
-  ds_diagnostic_t event;
+  ds_diagnostic_t event = {0};
   ds_diagnostic_arg_t arg;
-  memset(&event, 0, sizeof(event));
   arg.name = "count";
   arg.type = DS_ARG_SIZE;
   arg.value.size = count;

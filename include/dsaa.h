@@ -21,6 +21,7 @@
 #include <dsa/core/schema.h>
 #include <dsa/core/stage.h>
 #include <dsa/core/status.h>
+#include <dsa/core/version.h>
 
 #include <dsa/algorithms/adaptive_huffman.h>
 #include <dsa/algorithms/alternating_tm.h>

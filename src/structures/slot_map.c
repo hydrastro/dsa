@@ -9,23 +9,11 @@ static unsigned char *slot_map_value(const ds_slot_map_t *map, size_t dense) {
   return map->values + dense * map->elem_size;
 }
 
-static void *slot_map_resize_block(ds_context_t *context, void *block,
-                                   size_t bytes) {
-  if (block == NULL) {
-    return ds_context_alloc(context, bytes);
-  }
-  return ds_context_realloc(context, block, bytes);
-}
-
-/* Grows the blocks to capacity. The bookkeeping blocks are resized in
- * place; the values move to a new block, into which stage (when given) is
- * copied at the dense end before the old block goes, so stage may be one of
- * the map's own values. Capacity only changes once every block succeeded,
- * so a failure leaves the map consistent (with some blocks merely larger
- * than needed). */
+/* Copy the incoming value while the old storage is still alive. */
 static ds_status_t slot_map_set_capacity(ds_slot_map_t *map, size_t capacity,
                                          const void *stage) {
-  void *block;
+  ds_slot_map_slot_t *slots;
+  size_t *dense;
   unsigned char *values;
   if (map->fixed) {
     return DS_ERR_OVERFLOW;
@@ -34,30 +22,36 @@ static ds_status_t slot_map_set_capacity(ds_slot_map_t *map, size_t capacity,
       capacity > SLOT_MAP_SIZE_MAX / sizeof(ds_slot_map_slot_t)) {
     return DS_ERR_OVERFLOW;
   }
-  block = slot_map_resize_block(map->context, map->dense_slot,
-                                capacity * sizeof(size_t));
-  if (block == NULL) {
+  dense = ds_context_alloc_array(map->context, capacity, sizeof(*dense));
+  if (dense == NULL) {
     return DS_ERR_ALLOC;
   }
-  map->dense_slot = (size_t *)block;
-  block = slot_map_resize_block(map->context, map->slots,
-                                capacity * sizeof(ds_slot_map_slot_t));
-  if (block == NULL) {
+  slots = ds_context_alloc_array(map->context, capacity, sizeof(*slots));
+  if (slots == NULL) {
+    ds_context_free(map->context, dense);
     return DS_ERR_ALLOC;
   }
-  map->slots = (ds_slot_map_slot_t *)block;
-  values = (unsigned char *)ds_context_alloc(map->context,
-                                             capacity * map->elem_size);
+  values = ds_context_alloc_array(map->context, capacity, map->elem_size);
   if (values == NULL) {
+    ds_context_free(map->context, dense);
+    ds_context_free(map->context, slots);
     return DS_ERR_ALLOC;
+  }
+  if (map->slot_count > 0) {
+    memcpy(slots, map->slots, map->slot_count * sizeof(*slots));
   }
   if (map->size > 0) {
+    memcpy(dense, map->dense_slot, map->size * sizeof(*dense));
     memcpy(values, map->values, map->size * map->elem_size);
   }
   if (stage != NULL) {
     memcpy(values + map->size * map->elem_size, stage, map->elem_size);
   }
   ds_context_free(map->context, map->values);
+  ds_context_free(map->context, map->slots);
+  ds_context_free(map->context, map->dense_slot);
+  map->slots = slots;
+  map->dense_slot = dense;
   map->values = values;
   map->capacity = capacity;
   return DS_OK;
@@ -140,6 +134,10 @@ ds_status_t ds_slot_map_init_buffer(ds_slot_map_t *map, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
+  if (capacity > SLOT_MAP_SIZE_MAX / elem_size ||
+      capacity > SLOT_MAP_SIZE_MAX / sizeof(*slots)) {
+    return DS_ERR_OVERFLOW;
+  }
   map->values = (unsigned char *)values;
   map->dense_slot = dense_slot;
   map->slots = slots;
@@ -171,14 +169,10 @@ void ds_slot_map_destroy(ds_slot_map_t *map) {
   map->free_head = SLOT_MAP_NONE;
 }
 
-static void *slot_map_emplace_from(ds_slot_map_t *map,
-                                   ds_slot_map_handle_t *out_handle,
-                                   const void *value) {
+static void *slot_map_publish(ds_slot_map_t *map,
+                              ds_slot_map_handle_t *out_handle) {
   size_t slot;
   size_t dense;
-  if (slot_map_make_room(map, value) != DS_OK) {
-    return NULL;
-  }
   slot = slot_map_acquire(map);
   map->slots[slot].generation++; /* even (free) -> odd (occupied) */
   dense = map->size++;
@@ -193,22 +187,23 @@ static void *slot_map_emplace_from(ds_slot_map_t *map,
 
 void *ds_slot_map_emplace(ds_slot_map_t *map,
                           ds_slot_map_handle_t *out_handle) {
-  return slot_map_emplace_from(map, out_handle, NULL);
+  if (map == NULL || slot_map_make_room(map, NULL) != DS_OK) {
+    return NULL;
+  }
+  return slot_map_publish(map, out_handle);
 }
 
 ds_status_t ds_slot_map_insert(ds_slot_map_t *map, const void *value,
                                ds_slot_map_handle_t *out_handle) {
-  if (value == NULL) {
+  ds_status_t st;
+  if (map == NULL || value == NULL) {
     return DS_ERR_NULL;
   }
-  if (map->free_head == SLOT_MAP_NONE && map->slot_count == map->capacity &&
-      map->fixed) {
-    return DS_ERR_OVERFLOW;
+  st = slot_map_make_room(map, value);
+  if (st == DS_OK) {
+    (void)slot_map_publish(map, out_handle);
   }
-  if (slot_map_emplace_from(map, out_handle, value) == NULL) {
-    return map->fixed ? DS_ERR_OVERFLOW : DS_ERR_ALLOC;
-  }
-  return DS_OK;
+  return st;
 }
 
 bool ds_slot_map_contains(const ds_slot_map_t *map,

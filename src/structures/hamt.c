@@ -146,8 +146,8 @@ static bool hamt_key_equal(ds_hamt_node_t *leaf, const void *key,
 static bool hamt_branch_add(ds_hamt_t *hamt, ds_hamt_node_t *branch,
                             size_t slot, ds_hamt_node_t *child) {
   size_t idx = hamt_child_index(branch->bitmap, slot);
-  ds_hamt_node_t **grown = (ds_hamt_node_t **)ds_context_alloc(
-      hamt->context, (branch->num_children + 1) * sizeof(ds_hamt_node_t *));
+  ds_hamt_node_t **grown = (ds_hamt_node_t **)ds_context_alloc_array_extra(
+      hamt->context, branch->num_children, 1, sizeof(ds_hamt_node_t *));
   size_t i;
   if (grown == NULL) {
     return false;
@@ -197,8 +197,8 @@ static ds_hamt_node_t *hamt_split_leaf(ds_hamt_t *hamt,
     return NULL;
   }
   branch->num_children = es == fs ? 1U : 2U;
-  branch->children = (ds_hamt_node_t **)ds_context_alloc(
-      hamt->context, branch->num_children * sizeof(*branch->children));
+  branch->children = (ds_hamt_node_t **)ds_context_alloc_array(
+      hamt->context, branch->num_children, sizeof(*branch->children));
   if (branch->children == NULL) {
     ds_context_free(hamt->context, branch);
     return NULL;

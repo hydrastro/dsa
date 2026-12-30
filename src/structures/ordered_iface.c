@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/stage.h>
 #include <dsa/structures/ab_tree.h>
@@ -74,7 +75,7 @@ static size_t oa_lower(const oa_t *a, unsigned long x) {
 
 static ds_status_t oa_init(void *s, size_t value_size, ds_context_t *ctx) {
   oa_t *a = (oa_t *)s;
-  memset(a, 0, sizeof(*a));
+  DS_RESET_OBJECT(oa_t, *a);
   a->value_size = value_size;
   a->context = ctx;
   return DS_OK;
@@ -386,7 +387,7 @@ static ot_node_t *ot_find_node(const ot_t *t, unsigned long key) {
 
 static ds_status_t ot_init(void *s, size_t value_size, ds_context_t *ctx) {
   ot_t *t = (ot_t *)s;
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ot_t, *t);
   t->value_size = value_size;
   t->context = ctx;
   t->rng = 0x9E3779B9UL;
@@ -698,8 +699,8 @@ static ds_status_t of_dump2(const ds_fusion_tree_t *a,
   size_t n = ds_fusion_size(a) + (b != NULL ? ds_fusion_size(b) : 0);
   d->value_size = a->value_size;
   d->n = 0;
-  d->keys = (unsigned long *)ds_context_alloc(a->context,
-                                              (n + 1) * sizeof(unsigned long));
+  d->keys = (unsigned long *)ds_context_alloc_array_extra(
+      a->context, n, 1, sizeof(unsigned long));
   d->values =
       (unsigned char *)ds_context_alloc(a->context, n * a->value_size + 1);
   if (d->keys == NULL || d->values == NULL) {

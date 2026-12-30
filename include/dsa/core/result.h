@@ -35,8 +35,7 @@ typedef struct ds_result_value {
  * Contexts/schema callback state must outlive every handle sharing them. */
 void ds_result_value_init(ds_result_value_t *value);
 void ds_result_value_release(ds_result_value_t *value);
-/* Rebinding to the exact same pointer preserves an existing owner, so it
- * cannot turn a live owned value into a dangling borrowed pointer. */
+/* Rebinding to the same view or its non-NULL base preserves the owner. */
 void ds_result_value_borrow(ds_result_value_t *out, void *data);
 ds_status_t ds_result_value_copy(const ds_result_value_t *source,
                                  ds_result_value_t *out);
@@ -94,6 +93,8 @@ ds_status_t ds_result_ok(ds_result_t *out, const ds_result_value_t *value,
 ds_status_t ds_result_err(ds_result_t *out, const ds_result_value_t *error,
                           const ds_diagnostics_t *diagnostics,
                           const ds_result_config_t *config);
+/* Pointer constructors borrow. Replacing an owned Result with a borrow
+ * of the same non-NULL view or original base keeps its existing owner. */
 ds_status_t ds_result_ok_ptr(ds_result_t *out, void *value,
                              const ds_diagnostics_t *diagnostics,
                              const ds_result_config_t *config);
@@ -127,8 +128,9 @@ ds_status_t ds_result_with_diagnostics(const ds_result_t *source,
                                        ds_result_t *out);
 
 /* Callback outputs arrive initialized and empty. Return DS_OK after filling
- * them; an operational failure is a negative status. map receives an owned
- * handle view so it can retain an owner when producing a subview. */
+ * them. An operational failure is a negative status. A borrowed non-NULL
+ * output matching an input view or its original base retains that owner.
+ * Use ds_result_value_view for any other interior address. */
 typedef ds_status_t (*ds_result_map_fn)(const ds_result_value_t *value,
                                         void *user, ds_result_value_t *out);
 typedef ds_status_t (*ds_result_bind_fn)(const ds_result_value_t *value,

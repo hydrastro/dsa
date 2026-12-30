@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/set_words.h"
 #include <dsa/structures/automaton.h>
 #include <limits.h>
@@ -6,15 +7,8 @@
 #define AU_NONE DS_AUTOMATON_NONE
 #define AU_BITS DS_ULONG_BITS
 
-static void *au_realloc(ds_context_t *ctx, void *p, size_t count,
-                        size_t size) {
-  if (count == 0) {
-    count = 1;
-  }
-  if (count > ((size_t)-1) / size) {
-    return NULL;
-  }
-  return ds_context_realloc(ctx, p, count * size);
+static void *au_alloc(ds_context_t *ctx, size_t count, size_t size) {
+  return ds_context_alloc_array(ctx, count == 0 ? 1 : count, size);
 }
 
 /* ---- DFA ------------------------------------------------------------ */
@@ -27,7 +21,7 @@ ds_status_t ds_dfa_init(ds_dfa_t *dfa, size_t alphabet,
   if (alphabet == 0) {
     return DS_ERR_INVALID;
   }
-  memset(dfa, 0, sizeof(*dfa));
+  DS_RESET_OBJECT(ds_dfa_t, *dfa);
   dfa->alphabet = alphabet;
   dfa->start = AU_NONE;
   dfa->context = context != NULL ? context : ds_default_context();
@@ -53,20 +47,25 @@ static ds_status_t dfa_reserve(ds_dfa_t *dfa, size_t states) {
   if (states <= dfa->capacity) {
     return DS_OK;
   }
-  cap = dfa->capacity < 8 ? 8 : dfa->capacity * 2;
+  cap = dfa->capacity < 8 ? 8 : dfa->capacity;
   while (cap < states) {
+    if (cap > (size_t)-1 / 2) {
+      return DS_ERR_OVERFLOW;
+    }
     cap *= 2;
   }
-  if (cap > ((size_t)-1) / dfa->alphabet) {
+  if (cap > (size_t)-1 / dfa->alphabet / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  d = (size_t *)au_realloc(dfa->context, dfa->delta, cap * dfa->alphabet,
-                           sizeof(size_t));
+  d = (size_t *)ds_context_resize_array(
+      dfa->context, dfa->delta, dfa->capacity * dfa->alphabet,
+      cap * dfa->alphabet, sizeof(size_t));
   if (d == NULL) {
     return DS_ERR_ALLOC;
   }
   dfa->delta = d;
-  a = (unsigned char *)au_realloc(dfa->context, dfa->accepting, cap, 1);
+  a = (unsigned char *)ds_context_resize_array(
+      dfa->context, dfa->accepting, dfa->capacity, cap, 1);
   if (a == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -172,7 +171,7 @@ ds_status_t ds_nfa_init(ds_nfa_t *nfa, size_t alphabet,
   if (alphabet == 0) {
     return DS_ERR_INVALID;
   }
-  memset(nfa, 0, sizeof(*nfa));
+  DS_RESET_OBJECT(ds_nfa_t, *nfa);
   nfa->alphabet = alphabet;
   nfa->start = AU_NONE;
   nfa->context = context != NULL ? context : ds_default_context();
@@ -201,8 +200,12 @@ ds_status_t ds_nfa_add_state(ds_nfa_t *nfa, bool accepting,
     return DS_ERR_NULL;
   }
   if (nfa->states == nfa->state_capacity) {
+    if (nfa->state_capacity > (size_t)-1 / 2) {
+      return DS_ERR_OVERFLOW;
+    }
     cap = nfa->state_capacity < 8 ? 8 : nfa->state_capacity * 2;
-    a = (unsigned char *)au_realloc(nfa->context, nfa->accepting, cap, 1);
+    a = (unsigned char *)ds_context_resize_array(
+        nfa->context, nfa->accepting, nfa->state_capacity, cap, 1);
     if (a == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -232,8 +235,11 @@ ds_status_t ds_nfa_add_transition(ds_nfa_t *nfa, size_t from, size_t symbol,
     return DS_ERR_RANGE;
   }
   if (nfa->edges == nfa->edge_capacity) {
+    if (nfa->edge_capacity > (size_t)-1 / 6 / sizeof(size_t)) {
+      return DS_ERR_OVERFLOW;
+    }
     cap = nfa->edge_capacity < 16 ? 16 : nfa->edge_capacity * 2;
-    blk = (size_t *)au_realloc(nfa->context, NULL, 3 * cap, sizeof(size_t));
+    blk = (size_t *)au_alloc(nfa->context, 3 * cap, sizeof(size_t));
     if (blk == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -278,8 +284,8 @@ static ds_status_t csr_build(const ds_nfa_t *nfa, nfa_csr_t *c,
                              ds_context_t *ctx) {
   size_t i;
   c->words = nfa->states / AU_BITS + 1;
-  c->off = (size_t *)au_realloc(ctx, NULL, 2 * nfa->states + nfa->edges + 2,
-                                sizeof(size_t));
+  c->off = (size_t *)au_alloc(
+      ctx, 2 * nfa->states + nfa->edges + 2, sizeof(size_t));
   if (c->off == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -392,8 +398,8 @@ ds_status_t ds_nfa_accepts(const ds_nfa_t *nfa, const size_t *symbols,
   if (st != DS_OK) {
     return st;
   }
-  cur = (unsigned long *)au_realloc(nfa->context, NULL, 2 * c.words,
-                                    sizeof(unsigned long));
+  cur = (unsigned long *)au_alloc(
+      nfa->context, 2 * c.words, sizeof(unsigned long));
   if (cur == NULL) {
     ds_context_free(nfa->context, c.off);
     return DS_ERR_ALLOC;
@@ -440,11 +446,15 @@ typedef struct sc_intern {
 } sc_intern_t;
 
 static ds_status_t sc_rehash(sc_intern_t *sc, size_t count) {
-  size_t ns = sc->tsize * 2;
+  size_t ns;
   size_t *nt;
   size_t i;
   size_t h;
-  nt = (size_t *)au_realloc(sc->ctx, NULL, ns, sizeof(size_t));
+  if (sc->tsize > (size_t)-1 / 2 / sizeof(size_t)) {
+    return DS_ERR_OVERFLOW;
+  }
+  ns = sc->tsize * 2;
+  nt = (size_t *)au_alloc(sc->ctx, ns, sizeof(size_t));
   if (nt == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -487,9 +497,16 @@ static ds_status_t sc_get(sc_intern_t *sc, const ds_nfa_t *nfa, ds_dfa_t *out,
     return st;
   }
   if (id >= sc->set_cap) {
+    if (sc->set_cap > (size_t)-1 / 2) {
+      return DS_ERR_OVERFLOW;
+    }
     sc->set_cap = sc->set_cap < 16 ? 16 : sc->set_cap * 2;
-    grown = (unsigned long *)au_realloc(
-        sc->ctx, sc->sets, sc->set_cap * sc->words, sizeof(unsigned long));
+    if (sc->words > (size_t)-1 / sc->set_cap / sizeof(unsigned long)) {
+      return DS_ERR_OVERFLOW;
+    }
+    grown = (unsigned long *)ds_context_resize_array(
+        sc->ctx, sc->sets, id * sc->words, sc->set_cap * sc->words,
+        sizeof(unsigned long));
     if (grown == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -498,7 +515,7 @@ static ds_status_t sc_get(sc_intern_t *sc, const ds_nfa_t *nfa, ds_dfa_t *out,
   memcpy(sc->sets + id * sc->words, s, sc->words * sizeof(unsigned long));
   sc->table[h] = id;
   *out_id = id;
-  if (2 * out->states > sc->tsize) {
+  if (out->states > sc->tsize / 2) {
     return sc_rehash(sc, out->states);
   }
   return DS_OK;
@@ -531,9 +548,8 @@ ds_status_t ds_nfa_to_dfa(const ds_nfa_t *nfa, ds_dfa_t *out,
   sc.words = c.words;
   sc.max_states = max_states;
   sc.ctx = context;
-  sc.table = (size_t *)au_realloc(context, NULL, sc.tsize, sizeof(size_t));
-  tmp = (unsigned long *)au_realloc(context, NULL, c.words,
-                                    sizeof(unsigned long));
+  sc.table = (size_t *)au_alloc(context, sc.tsize, sizeof(size_t));
+  tmp = (unsigned long *)au_alloc(context, c.words, sizeof(unsigned long));
   if (tmp == NULL || sc.table == NULL) {
     st = DS_ERR_ALLOC;
     goto done;
@@ -660,8 +676,11 @@ ds_status_t ds_dfa_minimize(const ds_dfa_t *dfa, ds_dfa_t *out,
   if (dfa->states == 0) {
     return ds_dfa_add_state(out, false, NULL);
   }
-  map = (size_t *)au_realloc(context, NULL, dfa->states, sizeof(size_t));
-  orig = (size_t *)au_realloc(context, NULL, dfa->states + 1, sizeof(size_t));
+  if (dfa->states >= (size_t)-1 / sizeof(size_t)) {
+    return DS_ERR_OVERFLOW;
+  }
+  map = (size_t *)au_alloc(context, dfa->states, sizeof(size_t));
+  orig = (size_t *)au_alloc(context, dfa->states + 1, sizeof(size_t));
   if (map == NULL || orig == NULL) {
     st = DS_ERR_ALLOC;
     goto done;
@@ -683,15 +702,16 @@ ds_status_t ds_dfa_minimize(const ds_dfa_t *dfa, ds_dfa_t *out,
     }
   }
   dead = n++;
-  if (n > ((size_t)-1) / k) {
+  if (n > ((size_t)-1 / sizeof(size_t) - 1) / k ||
+      n > ((size_t)-1 / sizeof(size_t) - 2) / 11) {
     st = DS_ERR_OVERFLOW;
     goto done;
   }
-  delta = (size_t *)au_realloc(context, NULL, n * k, sizeof(size_t));
-  inv_off = (size_t *)au_realloc(context, NULL, n * k + 1, sizeof(size_t));
-  inv = (size_t *)au_realloc(context, NULL, n * k, sizeof(size_t));
-  elems = (size_t *)au_realloc(context, NULL, 11 * n + 2, sizeof(size_t));
-  inwork = (unsigned char *)au_realloc(context, NULL, n, 1);
+  delta = (size_t *)au_alloc(context, n * k, sizeof(size_t));
+  inv_off = (size_t *)au_alloc(context, n * k + 1, sizeof(size_t));
+  inv = (size_t *)au_alloc(context, n * k, sizeof(size_t));
+  elems = (size_t *)au_alloc(context, 11 * n + 2, sizeof(size_t));
+  inwork = (unsigned char *)au_alloc(context, n, 1);
   if (delta == NULL || inv_off == NULL || inv == NULL || elems == NULL ||
       inwork == NULL) {
     st = DS_ERR_ALLOC;
@@ -959,13 +979,18 @@ static ds_status_t pr_get(pr_intern_t *p, ds_dfa_t *out, size_t x, size_t y,
     return st;
   }
   if (id >= p->cap) {
+    if (p->cap > (size_t)-1 / 2 / sizeof(size_t)) {
+      return DS_ERR_OVERFLOW;
+    }
     p->cap = p->cap < 16 ? 16 : p->cap * 2;
-    g = (size_t *)au_realloc(p->ctx, p->pa, p->cap, sizeof(size_t));
+    g = (size_t *)ds_context_resize_array(
+        p->ctx, p->pa, id, p->cap, sizeof(size_t));
     if (g == NULL) {
       return DS_ERR_ALLOC;
     }
     p->pa = g;
-    g = (size_t *)au_realloc(p->ctx, p->pb, p->cap, sizeof(size_t));
+    g = (size_t *)ds_context_resize_array(
+        p->ctx, p->pb, id, p->cap, sizeof(size_t));
     if (g == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -975,9 +1000,13 @@ static ds_status_t pr_get(pr_intern_t *p, ds_dfa_t *out, size_t x, size_t y,
   p->pb[id] = y;
   p->hash[h] = id;
   *out_id = id;
-  if (2 * out->states > p->hsize) {
-    size_t ns = p->hsize * 2;
-    g = (size_t *)au_realloc(p->ctx, NULL, ns, sizeof(size_t));
+  if (out->states > p->hsize / 2) {
+    size_t ns;
+    if (p->hsize > (size_t)-1 / 2 / sizeof(size_t)) {
+      return DS_ERR_OVERFLOW;
+    }
+    ns = p->hsize * 2;
+    g = (size_t *)au_alloc(p->ctx, ns, sizeof(size_t));
     if (g == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -1028,7 +1057,7 @@ ds_status_t ds_dfa_product(const ds_dfa_t *a, const ds_dfa_t *b,
   p.cap = 0;
   p.hsize = 64;
   p.ctx = context;
-  p.hash = (size_t *)au_realloc(context, NULL, p.hsize, sizeof(size_t));
+  p.hash = (size_t *)au_alloc(context, p.hsize, sizeof(size_t));
   if (p.hash == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -1102,19 +1131,23 @@ ds_status_t ds_mealy_add_state(ds_mealy_t *m, size_t *out_state) {
   if (m == NULL) {
     return DS_ERR_NULL;
   }
-  st = ds_dfa_add_state(&m->dfa, false, out_state);
+  st = dfa_reserve(&m->dfa, m->dfa.states + 1);
   if (st != DS_OK) {
     return st;
   }
   if (m->dfa.capacity > m->output_capacity) {
-    g = (size_t *)au_realloc(m->dfa.context, m->output,
-                             m->dfa.capacity * m->dfa.alphabet,
-                             sizeof(size_t));
+    g = (size_t *)ds_context_resize_array(
+        m->dfa.context, m->output, m->output_capacity * m->dfa.alphabet,
+        m->dfa.capacity * m->dfa.alphabet, sizeof(size_t));
     if (g == NULL) {
       return DS_ERR_ALLOC;
     }
     m->output = g;
     m->output_capacity = m->dfa.capacity;
+  }
+  st = ds_dfa_add_state(&m->dfa, false, out_state);
+  if (st != DS_OK) {
+    return st;
   }
   for (i = 0; i < m->dfa.alphabet; i++) {
     m->output[(m->dfa.states - 1) * m->dfa.alphabet + i] = 0;
@@ -1193,18 +1226,23 @@ ds_status_t ds_moore_add_state(ds_moore_t *m, size_t output,
   if (m == NULL) {
     return DS_ERR_NULL;
   }
-  st = ds_dfa_add_state(&m->dfa, false, out_state);
+  st = dfa_reserve(&m->dfa, m->dfa.states + 1);
   if (st != DS_OK) {
     return st;
   }
   if (m->dfa.capacity > m->output_capacity) {
-    g = (size_t *)au_realloc(m->dfa.context, m->output, m->dfa.capacity,
-                             sizeof(size_t));
+    g = (size_t *)ds_context_resize_array(
+        m->dfa.context, m->output, m->output_capacity, m->dfa.capacity,
+        sizeof(size_t));
     if (g == NULL) {
       return DS_ERR_ALLOC;
     }
     m->output = g;
     m->output_capacity = m->dfa.capacity;
+  }
+  st = ds_dfa_add_state(&m->dfa, false, out_state);
+  if (st != DS_OK) {
+    return st;
   }
   m->output[m->dfa.states - 1] = output;
   return DS_OK;
@@ -1300,13 +1338,16 @@ static ds_status_t mm_get(ds_moore_t *out, size_t **pq, size_t **po,
     return st;
   }
   if (id >= *cap) {
+    if (*cap > (size_t)-1 / 2 / sizeof(size_t)) {
+      return DS_ERR_OVERFLOW;
+    }
     *cap = *cap < 16 ? 16 : *cap * 2;
-    g = (size_t *)au_realloc(ctx, *pq, *cap, sizeof(size_t));
+    g = (size_t *)ds_context_resize_array(ctx, *pq, id, *cap, sizeof(size_t));
     if (g == NULL) {
       return DS_ERR_ALLOC;
     }
     *pq = g;
-    g = (size_t *)au_realloc(ctx, *po, *cap, sizeof(size_t));
+    g = (size_t *)ds_context_resize_array(ctx, *po, id, *cap, sizeof(size_t));
     if (g == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -1397,22 +1438,34 @@ static ds_status_t fst_pool_add(ds_fst_t *t, const size_t *s, size_t len,
   if (len > 0 && s == NULL) {
     return DS_ERR_NULL;
   }
+  if (len > (size_t)-1 / sizeof(size_t) - t->pool_len) {
+    return DS_ERR_OVERFLOW;
+  }
   if (t->pool_len + len > t->pool_capacity) {
-    cap = t->pool_capacity < 16 ? 16 : t->pool_capacity * 2;
+    cap = t->pool_capacity < 16 ? 16 : t->pool_capacity;
     while (cap < t->pool_len + len) {
+      if (cap > (size_t)-1 / sizeof(size_t) / 2) {
+        cap = t->pool_len + len;
+        break;
+      }
       cap *= 2;
     }
-    g = (size_t *)au_realloc(t->dfa.context, t->pool, cap, sizeof(size_t));
+    g = ds_context_alloc_array(t->dfa.context, cap, sizeof(*g));
     if (g == NULL) {
       return DS_ERR_ALLOC;
     }
+    if (t->pool_len != 0) {
+      memcpy(g, t->pool, t->pool_len * sizeof(*g));
+    }
+    /* The input may be the output of an existing transition. */
+    memcpy(g + t->pool_len, s, len * sizeof(*g));
+    ds_context_free(t->dfa.context, t->pool);
     t->pool = g;
     t->pool_capacity = cap;
+  } else if (len > 0) {
+    memmove(t->pool + t->pool_len, s, len * sizeof(*s));
   }
   *out_start = t->pool_len;
-  if (len > 0) {
-    memcpy(t->pool + t->pool_len, s, len * sizeof(size_t));
-  }
   t->pool_len += len;
   return DS_OK;
 }
@@ -1427,14 +1480,27 @@ ds_status_t ds_fst_add_state(ds_fst_t *t, bool final,
   if (t == NULL) {
     return DS_ERR_NULL;
   }
-  st = ds_dfa_add_state(&t->dfa, final, &id);
+  if (final && final_len > 0 && final_output == NULL) {
+    return DS_ERR_NULL;
+  }
+  id = t->dfa.states;
+  st = dfa_reserve(&t->dfa, id + 1);
   if (st != DS_OK) {
     return st;
   }
   if (t->dfa.capacity > t->capacity) {
     size_t tr = t->dfa.capacity * t->dfa.alphabet;
-    g = (size_t *)au_realloc(t->dfa.context, NULL, 2 * tr, sizeof(size_t));
+    size_t *finals;
+    if (tr > (size_t)-1 / 2 / sizeof(size_t)) {
+      return DS_ERR_OVERFLOW;
+    }
+    g = au_alloc(t->dfa.context, 2 * tr, sizeof(size_t));
     if (g == NULL) {
+      return DS_ERR_ALLOC;
+    }
+    finals = au_alloc(t->dfa.context, 2 * t->dfa.capacity, sizeof(size_t));
+    if (finals == NULL) {
+      ds_context_free(t->dfa.context, g);
       return DS_ERR_ALLOC;
     }
     if (t->out_start != NULL) {
@@ -1444,11 +1510,7 @@ ds_status_t ds_fst_add_state(ds_fst_t *t, bool final,
     }
     t->out_start = g;
     t->out_len = g + tr;
-    g = (size_t *)au_realloc(t->dfa.context, NULL, 2 * t->dfa.capacity,
-                             sizeof(size_t));
-    if (g == NULL) {
-      return DS_ERR_ALLOC;
-    }
+    g = finals;
     if (t->final_start != NULL) {
       memcpy(g, t->final_start, id * sizeof(size_t));
       memcpy(g + t->dfa.capacity, t->final_len, id * sizeof(size_t));
@@ -1458,17 +1520,18 @@ ds_status_t ds_fst_add_state(ds_fst_t *t, bool final,
     t->final_len = g + t->dfa.capacity;
     t->capacity = t->dfa.capacity;
   }
+  st = fst_pool_add(t, final_output, final ? final_len : 0,
+                    &t->final_start[id]);
+  if (st != DS_OK) {
+    return st;
+  }
   for (i = 0; i < t->dfa.alphabet; i++) {
     t->out_start[id * t->dfa.alphabet + i] = 0;
     t->out_len[id * t->dfa.alphabet + i] = 0;
   }
   t->final_len[id] = final ? final_len : 0;
-  st = fst_pool_add(t, final_output, final ? final_len : 0,
-                    &t->final_start[id]);
-  if (st == DS_OK && out_state != NULL) {
-    *out_state = id;
-  }
-  return st;
+  /* dfa_reserve above makes this final publication allocation-free. */
+  return ds_dfa_add_state(&t->dfa, final, out_state);
 }
 
 ds_status_t ds_fst_set_transition(ds_fst_t *t, size_t from, size_t symbol,
@@ -1479,13 +1542,18 @@ ds_status_t ds_fst_set_transition(ds_fst_t *t, size_t from, size_t symbol,
   if (t == NULL) {
     return DS_ERR_NULL;
   }
-  st = ds_dfa_set_transition(&t->dfa, from, symbol, to);
+  if (from >= t->dfa.states || symbol >= t->dfa.alphabet ||
+      (to != AU_NONE && to >= t->dfa.states)) {
+    return DS_ERR_RANGE;
+  }
+  idx = from * t->dfa.alphabet + symbol;
+  st = fst_pool_add(t, output, output_len, &t->out_start[idx]);
   if (st != DS_OK) {
     return st;
   }
-  idx = from * t->dfa.alphabet + symbol;
   t->out_len[idx] = output_len;
-  return fst_pool_add(t, output, output_len, &t->out_start[idx]);
+  t->dfa.delta[idx] = to;
+  return DS_OK;
 }
 
 ds_status_t ds_fst_run(const ds_fst_t *t, const size_t *input, size_t n,

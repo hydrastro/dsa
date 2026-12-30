@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/multiset.h>
 #include <string.h>
 
@@ -15,7 +16,7 @@ ds_status_t ds_multiset_init(ds_multiset_t *m, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
-  memset(m, 0, sizeof(*m));
+  DS_RESET_OBJECT(ds_multiset_t, *m);
   m->elem_size = elem_size;
   m->hash = hash;
   m->equal = equal;
@@ -74,7 +75,7 @@ static ds_status_t ms_resize(ds_multiset_t *m, size_t slots) {
     return DS_ERR_OVERFLOW;
   }
   m->keys =
-      (unsigned char *)ds_context_alloc(m->context, slots * m->elem_size);
+      (unsigned char *)ds_context_alloc_array(m->context, slots, m->elem_size);
   m->counts = (size_t *)ds_context_calloc(m->context, slots, sizeof(size_t));
   if (m->keys == NULL || m->counts == NULL) {
     ds_context_free(m->context, m->keys);

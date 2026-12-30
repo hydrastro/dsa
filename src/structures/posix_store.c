@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#include "core/reset.h"
 #include <dsa/structures/posix_store.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -221,7 +222,7 @@ static char *px_dirname(const char *path, ds_context_t *context) {
   } else {
     n = slash == path ? 1 : (size_t)(slash - path);
   }
-  d = (char *)ds_context_alloc(context, n + 1);
+  d = (char *)ds_context_alloc_array_extra(context, n, 1, 1);
   if (d != NULL) {
     memcpy(d, path, n);
     d[n] = '\0';
@@ -245,7 +246,7 @@ static ds_status_t px_adopt(ds_page_store_t *store, int fd, size_t ps,
   if ((off_t)(unsigned long)pages != pages) {
     return DS_ERR_RANGE;
   }
-  p = (px_store_t *)ds_context_calloc(context, 1, sizeof(px_store_t));
+  DS_ALLOC_ZEROED(px_store_t, p, context, 1);
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }

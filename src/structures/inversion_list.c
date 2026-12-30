@@ -106,8 +106,9 @@ ds_status_t ds_inversion_list_reserve(ds_inversion_list_t *list,
   if (cap > ((size_t)-1) / sizeof(unsigned long)) {
     return DS_ERR_OVERFLOW;
   }
-  grown = (unsigned long *)ds_context_realloc(list->context, list->bounds,
-                                              cap * sizeof(unsigned long));
+  grown = (unsigned long *)ds_context_resize_array(
+      list->context, list->bounds, list->capacity, cap,
+      sizeof(unsigned long));
   if (grown == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -494,8 +495,8 @@ ds_status_t ds_inversion_list_combine(ds_inversion_list_t *out,
     return DS_ERR_OVERFLOW;
   }
   ctx = out->context;
-  tmp = (unsigned long *)ds_context_alloc(ctx, (n == 0 ? 1 : n) *
-                                                   sizeof(unsigned long));
+  tmp = (unsigned long *)ds_context_alloc_array(
+      ctx, n == 0 ? 1 : n, sizeof(unsigned long));
   if (tmp == NULL) {
     return DS_ERR_ALLOC;
   }

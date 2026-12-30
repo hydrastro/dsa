@@ -176,8 +176,9 @@ static ds_status_t wh_reserve_bits(ds_weak_heap_t *heap, size_t count) {
     }
     want *= 2;
   }
-  bits = (unsigned char *)ds_context_realloc(heap->context, heap->bits,
-                                             DS_WEAK_HEAP_BITS_SIZE(want));
+  bits = (unsigned char *)ds_context_resize(
+      heap->context, heap->bits, DS_WEAK_HEAP_BITS_SIZE(heap->bits_capacity),
+      DS_WEAK_HEAP_BITS_SIZE(want));
   if (bits == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -246,11 +247,16 @@ ds_status_t ds_weak_heap_assign(ds_weak_heap_t *heap, const void *elems,
   if (status != DS_OK) {
     return status;
   }
-  ds_vec_clear(&heap->items);
-  status = ds_vec_append(&heap->items, elems, count);
+  /* Growth is the last fallible step. A slice of this heap already
+   * fits, so reserve cannot invalidate that source. */
+  status = ds_vec_reserve(&heap->items, count);
   if (status != DS_OK) {
     return status;
   }
+  if (count != 0) {
+    memmove(heap->items.data, elems, count * heap->items.elem_size);
+  }
+  heap->items.size = count;
   wh_view_of(heap, &v);
   if (count > 0) {
     wh_build(&v, count);

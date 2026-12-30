@@ -1,4 +1,5 @@
 #include <dsa/algorithms/tsp.h>
+#include <dsa/core/platform.h>
 #include <dsa/algorithms/weighted_matching.h>
 #include <math.h>
 #include <stdbool.h>
@@ -35,9 +36,12 @@ static ds_status_t ts_held_karp(const double *d, size_t n, size_t *tour,
   if (n > 18) {
     return DS_ERR_UNSUPPORTED;
   }
+  if (m >= DS_SIZE_BITS || ((size_t)1 << m) > (size_t)-1 / m / sizeof(double)) {
+    return DS_ERR_OVERFLOW;
+  }
   full = ((size_t)1 << m) - 1;
-  dp = (double *)ds_context_alloc(context, (full + 1) * m * sizeof(double));
-  par = (unsigned char *)ds_context_alloc(context, (full + 1) * m);
+  dp = (double *)ds_context_alloc_matrix(context, full + 1, m, sizeof(double));
+  par = (unsigned char *)ds_context_alloc_array(context, full + 1, m);
   if (dp == NULL || par == NULL) {
     ds_context_free(context, dp);
     ds_context_free(context, par);
@@ -177,8 +181,8 @@ static ds_status_t ts_matching(const double *d, size_t n, const size_t *odd,
     return DS_ERR_OVERFLOW;
   }
   m = k * (k - 1) / 2;
-  u = (size_t *)ds_context_alloc(context, 2 * m * sizeof(size_t));
-  w = (double *)ds_context_alloc(context, m * sizeof(double));
+  u = (size_t *)ds_context_alloc_array(context, m, 2 * sizeof(size_t));
+  w = (double *)ds_context_alloc_array(context, m, sizeof(double));
   if (u == NULL || w == NULL) {
     ds_context_free(context, u);
     ds_context_free(context, w);
@@ -223,7 +227,7 @@ static ds_status_t ts_christofides(const double *d, size_t n, size_t *tour,
   size_t cnt;
   ds_status_t st;
   par = (size_t *)ds_context_alloc(context, (16 * n + 1) * sizeof(size_t));
-  key = (double *)ds_context_alloc(context, n * sizeof(double));
+  key = (double *)ds_context_alloc_array(context, n, sizeof(double));
   in = (unsigned char *)ds_context_alloc(context, 2 * n * 2 + n);
   if (par == NULL || key == NULL || in == NULL) {
     ds_context_free(context, par);
@@ -364,7 +368,8 @@ ds_status_t ds_tsp(const double *dist, size_t n, ds_tsp_method_t method,
   if (n == 0) {
     return DS_OK;
   }
-  if (n > ((size_t)-1) / (16 * sizeof(size_t))) {
+  if (n > ((size_t)-1 / sizeof(size_t) - 1) / 16 ||
+      n > (size_t)-1 / n / sizeof(double)) {
     return DS_ERR_OVERFLOW;
   }
   if (n <= 2) {
@@ -521,9 +526,13 @@ ds_status_t ds_tsp_bottleneck(const double *dist, size_t n, size_t *tour,
   if (n > 20) {
     return DS_ERR_UNSUPPORTED;
   }
-  w = (double *)ds_context_alloc(context, n * n * sizeof(double));
-  dp = (unsigned long *)ds_context_alloc(context, ((size_t)1 << n) *
-                                                      sizeof(unsigned long));
+  if (n >= DS_SIZE_BITS ||
+      ((size_t)1 << n) > (size_t)-1 / sizeof(unsigned long)) {
+    return DS_ERR_OVERFLOW;
+  }
+  w = (double *)ds_context_alloc_matrix(context, n, n, sizeof(double));
+  dp = (unsigned long *)ds_context_alloc_array(context, (size_t)1 << n,
+                                               sizeof(unsigned long));
   if (w == NULL || dp == NULL) {
     ds_context_free(context, w);
     ds_context_free(context, dp);
@@ -610,9 +619,10 @@ ds_status_t ds_vrp_savings(const double *dist, size_t n, const double *demand,
   if (n > ((size_t)-1) / n / sizeof(ts_saving_t)) {
     return DS_ERR_OVERFLOW;
   }
-  sv = (ts_saving_t *)ds_context_alloc(context, n * n * sizeof(ts_saving_t));
-  route = (size_t *)ds_context_alloc(context, 5 * n * sizeof(size_t));
-  load = (double *)ds_context_alloc(context, n * sizeof(double));
+  sv = (ts_saving_t *)ds_context_alloc_matrix(
+      context, n, n, sizeof(ts_saving_t));
+  route = (size_t *)ds_context_alloc_array(context, n, 5 * sizeof(size_t));
+  load = (double *)ds_context_alloc_array(context, n, sizeof(double));
   if (sv == NULL || route == NULL || load == NULL) {
     ds_context_free(context, sv);
     ds_context_free(context, route);

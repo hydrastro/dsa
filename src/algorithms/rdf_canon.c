@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/octets.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/platform.h>
@@ -29,7 +30,7 @@ static ds_status_t rc_reserve(rc_buf_t *b, size_t extra, ds_context_t *ctx) {
     while (nc < b->len + extra + 1) {
       nc *= 2;
     }
-    q = ds_context_realloc(ctx, b->p, nc);
+    q = ds_context_resize(ctx, b->p, b->cap, nc);
     if (q == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -539,7 +540,8 @@ static ds_status_t rc_add(ds_rdf_dataset_t *d, const ds_rdf_quad_t *q) {
     if (nc <= d->capacity || nc > (size_t)-1 / sizeof(ds_rdf_quad_t)) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_realloc(d->context, d->quads, nc * sizeof(ds_rdf_quad_t));
+    p = ds_context_resize_array(
+        d->context, d->quads, d->capacity, nc, sizeof(ds_rdf_quad_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -895,7 +897,7 @@ ds_status_t ds_rdf_parse_nquads(ds_rdf_dataset_t *dataset, const char *text,
   if (!DS_OCTETS_FIT(text, length)) {
     return DS_ERR_RANGE;
   }
-  memset(&p, 0, sizeof(p));
+  DS_RESET_OBJECT(rc_parser_t, p);
   p.s = text;
   p.n = length;
   p.ctx = dataset->context;
@@ -1047,7 +1049,7 @@ ds_status_t ds_rdf_dataset_nquads(const ds_rdf_dataset_t *dataset, char **out,
   }
   *out = NULL;
   *out_length = 0;
-  memset(&b, 0, sizeof(b));
+  DS_RESET_OBJECT(rc_buf_t, b);
   st = rc_reserve(&b, 0, dataset->context);
   if (st == DS_OK) {
     b.p[0] = '\0';
@@ -1264,7 +1266,8 @@ static ds_status_t rc_first_degree(rc_state_t *s) {
     most = m > most ? m : most;
   }
   lines =
-      (rc_line_t *)ds_context_alloc(s->ctx, (most + 1) * sizeof(rc_line_t));
+      (rc_line_t *)ds_context_alloc_array_extra(
+          s->ctx, most, 1, sizeof(rc_line_t));
   if (lines == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -1363,7 +1366,7 @@ static ds_status_t rc_grow(void **p, size_t *cap, size_t need, size_t elem,
   if (nc > (size_t)-1 / elem) {
     return DS_ERR_OVERFLOW;
   }
-  q = ds_context_realloc(ctx, *p, nc * elem);
+  q = ds_context_resize_array(ctx, *p, *cap, nc, elem);
   if (q == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -1381,12 +1384,14 @@ static ds_status_t rc_build_related(rc_state_t *s, rc_frame_t *f) {
   ds_status_t st = rc_grow(&p, &cap, need + 1, sizeof(rc_rel_t), s->ctx);
   f->rel = (rc_rel_t *)p;
   if (st == DS_OK && cap != f->relcap) {
-    void *q = ds_context_realloc(s->ctx, f->perm, cap * sizeof(size_t));
+    void *q = ds_context_resize_array(
+        s->ctx, f->perm, f->relcap, cap, sizeof(size_t));
     if (q == NULL) {
       return DS_ERR_ALLOC;
     }
     f->perm = (size_t *)q;
-    q = ds_context_realloc(s->ctx, f->rl, cap * sizeof(size_t));
+    q = ds_context_resize_array(
+        s->ctx, f->rl, f->relcap, cap, sizeof(size_t));
     if (q == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -1469,7 +1474,8 @@ static int rc_beyond(const rc_frame_t *f) {
 static ds_status_t rc_ndegree(rc_state_t *s, size_t n, unsigned char *out) {
   ds_status_t st = DS_OK;
   if (s->nframes == 0) {
-    void *p = ds_context_calloc(s->ctx, 4, sizeof(rc_frame_t));
+    rc_frame_t *p;
+    DS_ALLOC_ZEROED(rc_frame_t, p, s->ctx, 4);
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -1553,13 +1559,14 @@ static ds_status_t rc_ndegree(rc_state_t *s, size_t n, unsigned char *out) {
       }
       f->state = RC_AFTER;
       if (s->top == s->nframes) {
-        void *p = ds_context_realloc(s->ctx, s->frames,
-                                     2 * s->nframes * sizeof(rc_frame_t));
+        void *p = ds_context_resize(
+            s->ctx, s->frames, s->nframes * sizeof(rc_frame_t),
+            2 * s->nframes * sizeof(rc_frame_t));
         if (p == NULL) {
           return DS_ERR_ALLOC;
         }
         s->frames = (rc_frame_t *)p;
-        memset(s->frames + s->nframes, 0, s->nframes * sizeof(rc_frame_t));
+        DS_RESET_ARRAY(rc_frame_t, s->frames + s->nframes, s->nframes);
         s->nframes *= 2;
         f = &s->frames[s->top - 1];
       }
@@ -1676,12 +1683,16 @@ static ds_status_t rc_issue_all(rc_state_t *s) {
   size_t pass = 0;
   ds_status_t st = DS_OK;
   order =
-      (rc_bhash_t *)ds_context_alloc(s->ctx, (s->nb + 1) * sizeof(rc_bhash_t));
+      (rc_bhash_t *)ds_context_alloc_array_extra(
+          s->ctx, s->nb, 1, sizeof(rc_bhash_t));
   comp =
-      (rc_comp_t *)ds_context_alloc(s->ctx, (s->nb + 1) * sizeof(rc_comp_t));
+      (rc_comp_t *)ds_context_alloc_array_extra(
+          s->ctx, s->nb, 1, sizeof(rc_comp_t));
   stamp = (size_t *)ds_context_calloc(s->ctx, s->nb + 1, sizeof(size_t));
-  cof = (size_t *)ds_context_alloc(s->ctx, (s->nb + 1) * sizeof(size_t));
-  clist = (size_t *)ds_context_alloc(s->ctx, (s->nb + 1) * sizeof(size_t));
+  cof = (size_t *)ds_context_alloc_array_extra(
+      s->ctx, s->nb, 1, sizeof(size_t));
+  clist = (size_t *)ds_context_alloc_array_extra(
+      s->ctx, s->nb, 1, sizeof(size_t));
   if (order == NULL || comp == NULL || stamp == NULL || cof == NULL ||
       clist == NULL) {
     st = DS_ERR_ALLOC;
@@ -1831,9 +1842,10 @@ static ds_status_t rc_prepare(rc_state_t *s) {
   size_t i;
   size_t k;
   ds_status_t st = DS_OK;
-  refs = (rc_qref_t *)ds_context_alloc(s->ctx,
-                                       (d->count + 1) * sizeof(rc_qref_t));
-  keep = (size_t *)ds_context_alloc(s->ctx, (d->count + 1) * sizeof(size_t));
+  refs = (rc_qref_t *)ds_context_alloc_array_extra(
+      s->ctx, d->count, 1, sizeof(rc_qref_t));
+  keep = (size_t *)ds_context_alloc_array_extra(
+      s->ctx, d->count, 1, sizeof(size_t));
   if (refs == NULL || keep == NULL) {
     st = DS_ERR_ALLOC;
     goto done;
@@ -1862,7 +1874,7 @@ static ds_status_t rc_prepare(rc_state_t *s) {
   while (tcap < 6 * s->nq) {
     tcap *= 2;
   }
-  table = (size_t *)ds_context_alloc(s->ctx, tcap * sizeof(size_t));
+  table = (size_t *)ds_context_alloc_array(s->ctx, tcap, sizeof(size_t));
   s->label = (const char **)ds_context_alloc(s->ctx,
                                              (3 * s->nq + 1) * sizeof(char *));
   s->label_len =
@@ -1914,11 +1926,13 @@ static ds_status_t rc_prepare(rc_state_t *s) {
     goto done;
   }
   /* labels in order; mentions */
-  s->rank = (size_t *)ds_context_alloc(s->ctx, (s->nb + 1) * sizeof(size_t));
+  s->rank = (size_t *)ds_context_alloc_array_extra(
+      s->ctx, s->nb, 1, sizeof(size_t));
   s->by_rank =
-      (size_t *)ds_context_alloc(s->ctx, (s->nb + 1) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(s->ctx, s->nb, 1, sizeof(size_t));
   s->mstart = (size_t *)ds_context_calloc(s->ctx, s->nb + 2, sizeof(size_t));
-  byl = (rc_lref_t *)ds_context_alloc(s->ctx, (s->nb + 1) * sizeof(rc_lref_t));
+  byl = (rc_lref_t *)ds_context_alloc_array_extra(
+      s->ctx, s->nb, 1, sizeof(rc_lref_t));
   if (s->rank == NULL || s->by_rank == NULL || s->mstart == NULL ||
       byl == NULL) {
     st = DS_ERR_ALLOC;
@@ -2044,9 +2058,10 @@ static ds_status_t rc_finish(rc_state_t *s, ds_rdfc_result_t *r) {
       s->nb >= (size_t)-1 / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  memset(&out, 0, sizeof(out));
+  DS_RESET_OBJECT(rc_buf_t, out);
   lines =
-      (rc_line_t *)ds_context_alloc(s->ctx, (s->nq + 1) * sizeof(rc_line_t));
+      (rc_line_t *)ds_context_alloc_array_extra(
+          s->ctx, s->nq, 1, sizeof(rc_line_t));
   all = (size_t *)ds_context_alloc(
       s->ctx, ((s->nq > s->nb ? s->nq : s->nb) + 1) * sizeof(size_t));
   if (lines == NULL || all == NULL) {
@@ -2084,11 +2099,11 @@ static ds_status_t rc_finish(rc_state_t *s, ds_rdfc_result_t *r) {
     st = DS_ERR_OVERFLOW;
     goto done;
   }
-  r->strings = (char *)ds_context_alloc(s->ctx, bytes + 1);
-  r->labels = (ds_rdfc_label_t *)ds_context_alloc(
-      s->ctx, (s->nb + 1) * sizeof(ds_rdfc_label_t));
+  r->strings = (char *)ds_context_alloc_array_extra(s->ctx, bytes, 1, 1);
+  r->labels = (ds_rdfc_label_t *)ds_context_alloc_array_extra(
+      s->ctx, s->nb, 1, sizeof(ds_rdfc_label_t));
   r->by_input =
-      (size_t *)ds_context_alloc(s->ctx, (s->nb + 1) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(s->ctx, s->nb, 1, sizeof(size_t));
   if (r->strings == NULL || r->labels == NULL || r->by_input == NULL) {
     st = DS_ERR_ALLOC;
     goto done;
@@ -2144,7 +2159,7 @@ ds_status_t ds_rdfc_canonicalize(const ds_rdf_dataset_t *dataset,
     ds_rdfc_options_init(&defaults);
     options = &defaults;
   }
-  memset(&s, 0, sizeof(s));
+  DS_RESET_OBJECT(rc_state_t, s);
   s.d = dataset;
   s.ctx = dataset->context;
   s.dg = options->digest != NULL ? options->digest : ds_digest_sha256();
@@ -2162,10 +2177,12 @@ ds_status_t ds_rdfc_canonicalize(const ds_rdf_dataset_t *dataset,
   st = rc_prepare(&s);
   if (st == DS_OK) {
     s.hf = (unsigned char *)ds_context_alloc(s.ctx, (s.nb + 1) * s.hsize);
-    s.canon = (size_t *)ds_context_alloc(s.ctx, (s.nb + 1) * sizeof(size_t));
+    s.canon = (size_t *)ds_context_alloc_array_extra(
+        s.ctx, s.nb, 1, sizeof(size_t));
     s.canon_order =
-        (size_t *)ds_context_alloc(s.ctx, (s.nb + 1) * sizeof(size_t));
-    s.seq = (size_t *)ds_context_alloc(s.ctx, (s.nb + 1) * sizeof(size_t));
+        (size_t *)ds_context_alloc_array_extra(s.ctx, s.nb, 1, sizeof(size_t));
+    s.seq = (size_t *)ds_context_alloc_array_extra(
+        s.ctx, s.nb, 1, sizeof(size_t));
     s.pos = (size_t *)ds_context_calloc(s.ctx, s.nb + 1, sizeof(size_t));
     s.calls = (size_t *)ds_context_calloc(s.ctx, s.nb + 1, sizeof(size_t));
     if (s.hf == NULL || s.canon == NULL || s.canon_order == NULL ||

@@ -3,7 +3,6 @@
  */
 #include <dsa.h>
 #include <stdio.h>
-#include <string.h>
 
 typedef struct measurement {
   int count;
@@ -36,7 +35,7 @@ int main(void) {
   ds_result_config_t config;
   ds_schema_t schema;
   ds_diagnostics_t diagnostics;
-  ds_diagnostic_t event;
+  ds_diagnostic_t event = {0};
   ds_arena_t arena;
   ds_context_t exhausted, context;
   ds_debug_allocator_t debug;
@@ -57,7 +56,6 @@ int main(void) {
   ds_diagnostics_init_context(&diagnostics, &context);
   ds_result_config_init(&config, &context);
   ds_schema_init(&schema, sizeof(sample));
-  memset(&event, 0, sizeof(event));
   event.id = "sample/read";
   event.level = DS_DIAG_INFO;
   for (i = 0; i < 40 && st == DS_OK; ++i) {

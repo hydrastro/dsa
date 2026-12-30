@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/exact_sum.h>
 #include <float.h>
 #include <math.h>
@@ -27,7 +28,7 @@ static double xs_nan(void) {
 
 void ds_xsum_init(ds_xsum_t *s) {
   if (s != NULL) {
-    memset(s, 0, sizeof(*s));
+    DS_RESET_OBJECT(ds_xsum_t, *s);
   }
 }
 

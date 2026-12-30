@@ -298,8 +298,8 @@ static ds_ptrie_node_t **ptrie_path(ds_ptrie_t *trie, ds_ptrie_node_t *root,
   if (len >= (size_t)-1 / sizeof(*path)) {
     return NULL;
   }
-  path = (ds_ptrie_node_t **)ds_context_alloc(trie->config.context,
-                                              (len + 1U) * sizeof(*path));
+  path = (ds_ptrie_node_t **)ds_context_alloc_array_extra(
+      trie->config.context, len, 1U, sizeof(*path));
   if (path == NULL) {
     return NULL;
   }
@@ -871,7 +871,7 @@ static void *ptrie_grow(ds_context_t *context, void *block, size_t *capacity,
   if (new_capacity > (size_t)-1 / width) {
     return NULL;
   }
-  next = ds_context_alloc(context, new_capacity * width);
+  next = ds_context_alloc_array(context, new_capacity, width);
   if (next == NULL) {
     return NULL;
   }
@@ -929,8 +929,8 @@ static ds_status_t ptrie_walk(ptrie_walk_t *walk, ds_ptrie_node_t *node,
   if (node->children == NULL) {
     return DS_OK;
   }
-  stack = (ptrie_walk_frame_t *)ds_context_alloc(walk->context,
-                                                 cap * sizeof(*stack));
+  stack = (ptrie_walk_frame_t *)ds_context_alloc_array(
+      walk->context, cap, sizeof(*stack));
   if (stack == NULL) {
     return DS_ERR_ALLOC;
   }

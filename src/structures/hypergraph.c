@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/hypergraph.h>
 #include <string.h>
@@ -105,7 +106,7 @@ static void hg_detach(ds_hypergraph_t *g, const ds_vec_t *members,
 }
 void ds_hypergraph_config_init(ds_hypergraph_config_t *c) {
   if (c != NULL) {
-    memset(c, 0, sizeof(*c));
+    DS_RESET_OBJECT(ds_hypergraph_config_t, *c);
   }
 }
 ds_status_t ds_hypergraph_init(ds_hypergraph_t *g,
@@ -119,7 +120,7 @@ ds_status_t ds_hypergraph_init(ds_hypergraph_t *g,
       !ds_size_add(offset, c->value_size, &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  memset(g, 0, sizeof(*g));
+  DS_RESET_OBJECT(ds_hypergraph_t, *g);
   g->context = c->context;
   g->value_size = c->value_size;
   g->value_offset = offset;
@@ -160,7 +161,7 @@ void ds_hypergraph_destroy(ds_hypergraph_t *g) {
   ds_context_free(g->context, g->incident);
   ds_vec_destroy(&g->edge_ids);
   ds_map_destroy(&g->edges);
-  memset(g, 0, sizeof(*g));
+  DS_RESET_OBJECT(ds_hypergraph_t, *g);
 }
 ds_status_t ds_hypergraph_resize_vertices(ds_hypergraph_t *g, size_t count) {
   size_t i, bytes;

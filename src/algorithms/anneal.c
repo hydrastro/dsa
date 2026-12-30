@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/anneal.h>
 #include <math.h>
 #include <string.h>
@@ -207,7 +208,7 @@ ds_status_t ds_anneal_run(const ds_anneal_problem_t *problem,
     }
   }
   energy = problem->energy(state, problem->user);
-  memset(&res, 0, sizeof(res));
+  DS_RESET_OBJECT(ds_anneal_result_t, res);
   res.best_energy = energy;
   res.stop = DS_ANNEAL_STOP_ITERATIONS;
   if (best != NULL) {

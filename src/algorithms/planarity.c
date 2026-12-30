@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/planarity.h>
 #include <string.h>
 
@@ -71,7 +72,7 @@ static void *pl_alloc(ds_context_t *ctx, size_t count, size_t size) {
   if (count > ((size_t)-1) / size) {
     return NULL;
   }
-  return ds_context_alloc(ctx, count * size);
+  return ds_context_alloc_array(ctx, count, size);
 }
 
 static void pl_free(pl_t *p) {
@@ -88,7 +89,7 @@ static ds_status_t pl_init(pl_t *p, size_t ncap, size_t mcap,
                            ds_context_t *ctx) {
   size_t total;
   size_t *b;
-  memset(p, 0, sizeof(*p));
+  DS_RESET_OBJECT(pl_t, *p);
   p->ctx = ctx;
   if (ncap > ((size_t)-1) / 32 || mcap > ((size_t)-1) / 32) {
     return DS_ERR_OVERFLOW;
@@ -824,7 +825,7 @@ static ds_status_t pl_collect(const ds_gview_t *g, size_t extra,
 
 static void pl_empty_embedding(ds_planar_embedding_t *e, ds_context_t *ctx) {
   if (e != NULL) {
-    memset(e, 0, sizeof(*e));
+    DS_RESET_OBJECT(ds_planar_embedding_t, *e);
     e->context = ctx;
   }
 }
@@ -1641,7 +1642,7 @@ static ds_status_t kx_init(kx_t *k, size_t n, const size_t *eu,
   size_t *b;
   size_t i;
   ds_status_t st;
-  memset(k, 0, sizeof(*k));
+  DS_RESET_OBJECT(kx_t, *k);
   k->ctx = ctx;
   k->n = n;
   k->m = m;
@@ -2077,7 +2078,7 @@ static ds_status_t dr_init(dr_t *d, const ds_planar_embedding_t *e) {
   size_t *b;
   size_t v;
   size_t h;
-  memset(d, 0, sizeof(*d));
+  DS_RESET_OBJECT(dr_t, *d);
   d->ctx = e->context;
   d->n = n;
   d->hcap = 6 * n + 2 * e->edges + 8;

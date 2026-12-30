@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/structures/persistent_hamt.h>
 #include <string.h>
@@ -559,7 +560,7 @@ void ds_phamt_config_init(ds_phamt_config_t *config) {
   if (config == NULL) {
     return;
   }
-  memset(config, 0, sizeof(*config));
+  DS_RESET_OBJECT(ds_phamt_config_t, *config);
 }
 
 void ds_phamt_init(ds_phamt_t *map, const ds_phamt_config_t *config) {

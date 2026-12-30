@@ -151,7 +151,8 @@ ds_status_t ds_sparse_set_set_universe(ds_sparse_set_t *set, size_t universe) {
   if (universe > SPARSE_SET_SIZE_MAX / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  dense = (size_t *)ds_context_alloc(set->context, universe * sizeof(size_t));
+  dense = (size_t *)ds_context_alloc_array(
+      set->context, universe, sizeof(size_t));
   if (dense == NULL) {
     return DS_ERR_ALLOC;
   }

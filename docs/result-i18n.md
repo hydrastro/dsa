@@ -56,6 +56,12 @@ other than `DS_OK` becomes `DS_ERR_CALLBACK`.
   use `view` when a map callback returns part of its input. A raw borrowed
   pointer to an owned input could otherwise outlive the original Result.
 
+A pointer constructor that replaces an owned Result with a borrow of its
+exact non-NULL view or original base keeps the existing owner. The same
+rule protects an identity callback in `map`, `and_then` and `zip`. For a
+different address inside the object, call `ds_result_value_view` explicitly.
+The library cannot infer which allocation covers an arbitrary pointer.
+
 Sharing is immutable by contract. Callbacks must not mutate the input payload,
 the source Result or its diagnostic records. The pointed-to bytes are not made
 const by the C type system. A schema's callback state and every allocation
@@ -113,9 +119,11 @@ A custom backend provides retain, release, count, indexed access and append.
 Concatenation and traversal are optional; ordered import and indexed traversal
 provide fallbacks. Its states own retained snapshot references. An update must
 return a separately owned state on success and leave inputs unchanged on failure.
-A callback returning a positive status is rejected. The log owns its configuration
-copy; backend state must copy any policy data it needs rather than keep a pointer
-to the operation's temporary configuration. See
+A positive status, an inconsistent count after append or concat, or a walk
+that skips records, supplies NULL or visits too many records gives
+`DS_ERR_CALLBACK`. A walk preserves the first visitor error even if the
+backend ignores it. The log copies its configuration. Backend state must
+copy any policy data it needs from the temporary configuration. See
 [diagnostic_log.h](../include/dsa/core/diagnostic_log.h) for the full contract.
 
 ## Sequential composition and independent validation

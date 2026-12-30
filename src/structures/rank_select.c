@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/word.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/elias_fano.h>
@@ -62,8 +63,9 @@ static size_t rsp_zeros_before_super(const rsp_t *p, size_t j) {
 
 static ds_status_t rsp_build(void **state, const unsigned long *words,
                              size_t n, ds_context_t *ctx) {
-  rsp_t *p = (rsp_t *)ds_context_calloc(ctx, 1, sizeof(rsp_t));
+  rsp_t *p;
   size_t j, w, zeros;
+  DS_ALLOC_ZEROED(rsp_t, p, ctx, 1);
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -300,8 +302,9 @@ static void rsr_destroy(void *state, ds_context_t *ctx) {
 
 static ds_status_t rsr_build(void **state, const unsigned long *words,
                              size_t n, ds_context_t *ctx) {
-  rsr_t *r = (rsr_t *)ds_context_calloc(ctx, 1, sizeof(rsr_t));
+  rsr_t *r;
   size_t b, pos = 0;
+  DS_ALLOC_ZEROED(rsr_t, r, ctx, 1);
   if (r == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -454,7 +457,7 @@ static ds_status_t rse_build(void **state, const unsigned long *words,
   if ((size_t)(unsigned long)n != n) {
     return DS_ERR_OVERFLOW;
   }
-  e = (rse_t *)ds_context_calloc(ctx, 1, sizeof(rse_t));
+  DS_ALLOC_ZEROED(rse_t, e, ctx, 1);
   if (e == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -570,7 +573,7 @@ ds_status_t ds_rs_build(ds_rs_t *rs, const ds_rs_ops_t *ops,
   if (rs == NULL || (words == NULL && n > 0)) {
     return DS_ERR_NULL;
   }
-  memset(rs, 0, sizeof(*rs));
+  DS_RESET_OBJECT(ds_rs_t, *rs);
   if (ops == NULL) {
     ops = ds_rs_plain();
   }
@@ -591,7 +594,7 @@ void ds_rs_destroy(ds_rs_t *rs) {
     return;
   }
   rs->ops->destroy(rs->state, rs->context);
-  memset(rs, 0, sizeof(*rs));
+  DS_RESET_OBJECT(ds_rs_t, *rs);
 }
 
 size_t ds_rs_size(const ds_rs_t *rs) { return rs == NULL ? 0 : rs->n; }

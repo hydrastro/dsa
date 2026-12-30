@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/stage.h>
 #include <dsa/structures/shadow_heap.h>
 #include <string.h>
@@ -108,8 +109,8 @@ static ds_status_t sh_reserve(ds_shadow_heap_t *h, size_t need) {
   if (cap > ((size_t)-1) / h->elem_size) {
     return DS_ERR_OVERFLOW;
   }
-  grown = (unsigned char *)ds_context_realloc(h->context, h->data,
-                                              cap * h->elem_size);
+  grown = (unsigned char *)ds_context_resize_array(
+      h->context, h->data, h->count, cap, h->elem_size);
   if (grown == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -128,7 +129,7 @@ ds_status_t ds_shadow_heap_init(ds_shadow_heap_t *heap, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
-  memset(heap, 0, sizeof(*heap));
+  DS_RESET_OBJECT(ds_shadow_heap_t, *heap);
   heap->elem_size = elem_size;
   heap->compare = compare;
   heap->user = user;

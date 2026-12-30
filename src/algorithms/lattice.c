@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/lattice.h>
 #include <math.h>
 #include <stdlib.h>
@@ -51,9 +52,12 @@ ds_status_t ds_lll_reduce(double *basis, size_t n, size_t m, double delta,
   if (n == 0 || m == 0 || !(delta > 0.25) || !(delta < 1.0)) {
     return DS_ERR_INVALID;
   }
-  bs = (double *)ds_context_alloc(context, n * m * sizeof(double));
-  mu = (double *)ds_context_alloc(context, n * n * sizeof(double));
-  b2 = (double *)ds_context_alloc(context, n * sizeof(double));
+  if (n > (size_t)-1 / (n > m ? n : m) / sizeof(double)) {
+    return DS_ERR_OVERFLOW;
+  }
+  bs = (double *)ds_context_alloc_matrix(context, n, m, sizeof(double));
+  mu = (double *)ds_context_alloc_matrix(context, n, n, sizeof(double));
+  b2 = (double *)ds_context_alloc_array(context, n, sizeof(double));
   if (bs == NULL || mu == NULL || b2 == NULL) {
     ds_context_free(context, bs);
     ds_context_free(context, mu);
@@ -114,9 +118,9 @@ bool ds_lll_is_reduced(const double *basis, size_t n, size_t m, double delta,
   if (!(delta > 0.25) || !(delta < 1.0)) {
     delta = 0.75;
   }
-  bs = (double *)ds_context_alloc(context, n * m * sizeof(double));
-  mu = (double *)ds_context_alloc(context, n * n * sizeof(double));
-  b2 = (double *)ds_context_alloc(context, n * sizeof(double));
+  bs = (double *)ds_context_alloc_matrix(context, n, m, sizeof(double));
+  mu = (double *)ds_context_alloc_matrix(context, n, n, sizeof(double));
+  b2 = (double *)ds_context_alloc_array(context, n, sizeof(double));
   if (bs == NULL || mu == NULL || b2 == NULL) {
     ds_context_free(context, bs);
     ds_context_free(context, mu);
@@ -160,10 +164,13 @@ ds_status_t ds_lattice_shortest(const double *basis, size_t n, size_t m,
   if (n == 0 || n > 32 || m == 0) {
     return DS_ERR_INVALID;
   }
-  b = (double *)ds_context_alloc(context, n * m * sizeof(double));
-  bs = (double *)ds_context_alloc(context, n * m * sizeof(double));
-  mu = (double *)ds_context_alloc(context, n * n * sizeof(double));
-  b2 = (double *)ds_context_alloc(context, n * sizeof(double));
+  if (n > (size_t)-1 / (n > m ? n : m) / sizeof(double)) {
+    return DS_ERR_OVERFLOW;
+  }
+  b = (double *)ds_context_alloc_matrix(context, n, m, sizeof(double));
+  bs = (double *)ds_context_alloc_matrix(context, n, m, sizeof(double));
+  mu = (double *)ds_context_alloc_matrix(context, n, n, sizeof(double));
+  b2 = (double *)ds_context_alloc_array(context, n, sizeof(double));
   if (b == NULL || bs == NULL || mu == NULL || b2 == NULL) {
     st = DS_ERR_ALLOC;
     goto done;
@@ -265,7 +272,7 @@ ds_status_t ds_spectral_test(unsigned long a, unsigned long m, size_t t,
     return DS_ERR_INVALID;
   }
   a %= m;
-  memset(basis, 0, sizeof(basis));
+  DS_RESET_ARRAY(double, basis, sizeof(basis) / sizeof(*basis));
   basis[0] = (double)m;
   for (i = 1; i < t; i++) {
     p = (unsigned long)(((double)p * (double)a) -
@@ -297,7 +304,7 @@ static ds_status_t lt_relation_lll(const double *x, size_t n, double tol,
   size_t i;
   size_t j;
   ds_status_t st;
-  b = (double *)ds_context_calloc(ctx, n * m, sizeof(double));
+  DS_ALLOC_ZEROED(double, b, ctx, n * m);
   if (b == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -344,11 +351,11 @@ static ds_status_t lt_relation_pslq(const double *x0, size_t n, double tol,
   size_t it;
   size_t w = n - 1;
   ds_status_t st = DS_NOT_FOUND;
-  h = (double *)ds_context_calloc(ctx, n * w + 1, sizeof(double));
-  a = (double *)ds_context_calloc(ctx, n * n, sizeof(double));
-  bm = (double *)ds_context_calloc(ctx, n * n, sizeof(double));
-  y = (double *)ds_context_alloc(ctx, n * sizeof(double));
-  s = (double *)ds_context_alloc(ctx, n * sizeof(double));
+  DS_ALLOC_ZEROED(double, h, ctx, n * w + 1);
+  DS_ALLOC_ZEROED(double, a, ctx, n * n);
+  DS_ALLOC_ZEROED(double, bm, ctx, n * n);
+  y = (double *)ds_context_alloc_array(ctx, n, sizeof(double));
+  s = (double *)ds_context_alloc_array(ctx, n, sizeof(double));
   if (h == NULL || a == NULL || bm == NULL || y == NULL || s == NULL) {
     st = DS_ERR_ALLOC;
     goto done;
@@ -499,6 +506,9 @@ ds_status_t ds_integer_relation(const double *x, size_t n,
   if (n < 2 ||
       ((int)method != DS_RELATION_PSLQ && method != DS_RELATION_LLL)) {
     return DS_ERR_INVALID;
+  }
+  if (n == (size_t)-1 || n > (size_t)-1 / (n + 1) / sizeof(double)) {
+    return DS_ERR_OVERFLOW;
   }
   for (i = 0; i < n; i++) {
     if (!(x[i] > -HUGE_VAL && x[i] < HUGE_VAL)) {

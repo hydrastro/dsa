@@ -63,7 +63,8 @@ void ds_weak_heap_destroy(ds_weak_heap_t *heap);
 ds_status_t ds_weak_heap_push(ds_weak_heap_t *heap, const void *elem);
 const void *ds_weak_heap_peek(const ds_weak_heap_t *heap);
 ds_status_t ds_weak_heap_pop(ds_weak_heap_t *heap, void *out);
-/* Replace the contents with `count` elements and heapify in O(n). */
+/* Replace the contents and heapify in O(n). The source may be a slice
+ * of the heap. Failure preserves the items and their order. */
 ds_status_t ds_weak_heap_assign(ds_weak_heap_t *heap, const void *elems,
                                 size_t count);
 size_t ds_weak_heap_size(const ds_weak_heap_t *heap);

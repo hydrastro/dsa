@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "format.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/context.h>
@@ -222,7 +223,7 @@ void ds_diagnostics_init_context(ds_diagnostics_t *d, ds_context_t *context) {
   if (d == NULL) {
     return;
   }
-  memset(d, 0, sizeof(*d));
+  DS_RESET_OBJECT(ds_diagnostics_t, *d);
   d->context = context != NULL ? context : ds_default_context();
 
   d->limit = (size_t)-1;
@@ -563,7 +564,7 @@ ds_status_t ds_diagnostic_build(const ds_diagnostic_schema_t *s,
   if (s == NULL || out == NULL) {
     return DS_ERR_NULL;
   }
-  memset(&r, 0, sizeof(r));
+  DS_RESET_OBJECT(ds_diagnostic_t, r);
   r.id = s->descriptor.id;
   r.module = s->descriptor.module;
   r.message = s->descriptor.message;

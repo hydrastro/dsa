@@ -1,3 +1,5 @@
+#include "core/reset.h"
+#include "core/callback.h"
 #include <dsa/structures/replacement.h>
 #include <string.h>
 
@@ -25,9 +27,11 @@ typedef struct rp_base {
 static ds_status_t rp_init(void *p, size_t frames, ds_context_t *ctx) {
   rp_base_t *b = (rp_base_t *)p;
   size_t i;
-  memset(b, 0, sizeof(*b));
-  b->f = (rp_frame_t *)ds_context_calloc(ctx, frames == 0 ? 1 : frames,
-                                         sizeof(rp_frame_t));
+  DS_RESET_OBJECT(rp_base_t, *b);
+  if (frames > (size_t)-1 / sizeof(*b->f)) {
+    return DS_ERR_OVERFLOW;
+  }
+  DS_ALLOC_ZEROED(rp_frame_t, b->f, ctx, frames == 0 ? 1 : frames);
   if (b->f == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -268,11 +272,18 @@ ds_status_t ds_replacement_init(ds_replacement_t *r,
     ops = ds_replacement_lru();
   }
   r->ops = NULL;
-  r->impl = ds_context_alloc(context, ops->instance_size);
+  r->impl = NULL;
+  if (ops->init == NULL || ops->destroy == NULL || ops->admit == NULL ||
+      ops->touch == NULL || ops->set_evictable == NULL ||
+      ops->victim == NULL || ops->evict == NULL) {
+    return DS_ERR_INVALID;
+  }
+  r->impl = ds_context_alloc(
+      context, ops->instance_size != 0 ? ops->instance_size : 1);
   if (r->impl == NULL) {
     return DS_ERR_ALLOC;
   }
-  st = ops->init(r->impl, frames, context);
+  st = ds_callback_status(ops->init(r->impl, frames, context));
   if (st != DS_OK) {
     ds_context_free(context, r->impl);
     r->impl = NULL;

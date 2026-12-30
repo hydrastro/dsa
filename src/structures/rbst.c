@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/core/stage.h>
 #include <dsa/structures/rbst.h>
@@ -61,7 +62,7 @@ ds_status_t ds_rbst_init(ds_rbst_t *t, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_rbst_t, *t);
   t->root = RB_NONE;
   t->free_list = RB_NONE;
   t->elem_size = elem_size;
@@ -107,27 +108,32 @@ static ds_status_t rb_node(ds_rbst_t *t, const void *elem, size_t *out) {
           cap > ((size_t)-1) / sizeof(size_t)) {
         return DS_ERR_OVERFLOW;
       }
-      p = ds_context_realloc(t->context, t->data, cap * t->elem_size);
+      p = ds_context_resize_array(
+          t->context, t->data, t->capacity, cap, t->elem_size);
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->data = (unsigned char *)p;
-      p = ds_context_realloc(t->context, t->left, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          t->context, t->left, t->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->left = (size_t *)p;
-      p = ds_context_realloc(t->context, t->right, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          t->context, t->right, t->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->right = (size_t *)p;
-      p = ds_context_realloc(t->context, t->size, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          t->context, t->size, t->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->size = (size_t *)p;
-      p = ds_context_realloc(t->context, t->parent, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          t->context, t->parent, t->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }

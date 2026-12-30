@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/dynamization.h>
 #include <string.h>
 
@@ -20,7 +21,7 @@ ds_status_t ds_dynamization_init(ds_dynamization_t *dyn, size_t elem_size,
   if (dyn == NULL || ops == NULL) {
     return DS_ERR_NULL;
   }
-  memset(dyn, 0, sizeof(*dyn));
+  DS_RESET_OBJECT(ds_dynamization_t, *dyn);
   if (elem_size == 0 || base < 2 || !(rebuild_ratio >= 0.0) ||
       ops->build == NULL || ops->destroy == NULL || ops->query == NULL) {
     return DS_ERR_INVALID;
@@ -39,7 +40,7 @@ static void dy_clear_level(ds_dynamization_t *d, ds_dynamization_level_t *l) {
   }
   ds_context_free(d->context, l->items);
   ds_context_free(d->context, l->ids);
-  memset(l, 0, sizeof(*l));
+  DS_RESET_OBJECT(ds_dynamization_level_t, *l);
 }
 
 /* release the items of a level, all of them or only the dead ones */
@@ -67,7 +68,7 @@ void ds_dynamization_destroy(ds_dynamization_t *dyn) {
   }
   ds_context_free(dyn->context, dyn->levels);
   ds_context_free(dyn->context, dyn->dead);
-  memset(dyn, 0, sizeof(*dyn));
+  DS_RESET_OBJECT(ds_dynamization_t, *dyn);
 }
 
 static ds_status_t dy_levels(ds_dynamization_t *d, size_t n) {
@@ -75,7 +76,7 @@ static ds_status_t dy_levels(ds_dynamization_t *d, size_t n) {
   size_t nc;
   if (n <= d->level_capacity) {
     while (d->level_count < n) {
-      memset(&d->levels[d->level_count++], 0, sizeof(ds_dynamization_level_t));
+      DS_RESET_OBJECT(ds_dynamization_level_t, d->levels[d->level_count++]);
     }
     return DS_OK;
   }
@@ -83,8 +84,9 @@ static ds_status_t dy_levels(ds_dynamization_t *d, size_t n) {
   while (nc < n) {
     nc *= 2;
   }
-  nl = (ds_dynamization_level_t *)ds_context_realloc(
-      d->context, d->levels, nc * sizeof(ds_dynamization_level_t));
+  nl = (ds_dynamization_level_t *)ds_context_resize_array(
+      d->context, d->levels, d->level_capacity, nc,
+      sizeof(ds_dynamization_level_t));
   if (nl == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -131,7 +133,8 @@ ds_status_t ds_dynamization_insert(ds_dynamization_t *dyn, const void *item,
   if (dyn->ids >= dyn->dead_capacity) {
     size_t nc = dyn->dead_capacity < 32 ? 64 : dyn->dead_capacity * 2;
     unsigned char *nd =
-        (unsigned char *)ds_context_realloc(dyn->context, dyn->dead, nc);
+        (unsigned char *)ds_context_resize(
+            dyn->context, dyn->dead, dyn->dead_capacity, nc);
     if (nd == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -156,8 +159,9 @@ ds_status_t ds_dynamization_insert(ds_dynamization_t *dyn, const void *item,
     return DS_ERR_OVERFLOW;
   }
   items =
-      (unsigned char *)ds_context_alloc(dyn->context, total * dyn->elem_size);
-  ids = (size_t *)ds_context_alloc(dyn->context, total * sizeof(size_t));
+      (unsigned char *)ds_context_alloc_array(
+          dyn->context, total, dyn->elem_size);
+  ids = (size_t *)ds_context_alloc_array(dyn->context, total, sizeof(size_t));
   if (items == NULL || ids == NULL) {
     ds_context_free(dyn->context, items);
     ds_context_free(dyn->context, ids);
@@ -215,11 +219,11 @@ ds_status_t ds_dynamization_rebuild(ds_dynamization_t *dyn) {
   for (rest = n; rest > 0; rest /= dyn->base) {
     levels++;
   }
-  fresh = (ds_dynamization_level_t *)ds_context_calloc(
-      dyn->context, levels + 1, sizeof(ds_dynamization_level_t));
+  DS_ALLOC_ZEROED(ds_dynamization_level_t, fresh, dyn->context, levels + 1);
   items = (unsigned char *)ds_context_alloc(dyn->context,
                                             (n + 1) * dyn->elem_size);
-  ids = (size_t *)ds_context_alloc(dyn->context, (n + 1) * sizeof(size_t));
+  ids = (size_t *)ds_context_alloc_array_extra(
+      dyn->context, n, 1, sizeof(size_t));
   if (fresh == NULL || items == NULL || ids == NULL) {
     ds_context_free(dyn->context, fresh);
     ds_context_free(dyn->context, items);
@@ -248,10 +252,10 @@ ds_status_t ds_dynamization_rebuild(ds_dynamization_t *dyn) {
       continue;
     }
     {
-      unsigned char *li = (unsigned char *)ds_context_alloc(
-          dyn->context, cnt * dyn->elem_size);
+      unsigned char *li = (unsigned char *)ds_context_alloc_array(
+          dyn->context, cnt, dyn->elem_size);
       size_t *lids =
-          (size_t *)ds_context_alloc(dyn->context, cnt * sizeof(size_t));
+          (size_t *)ds_context_alloc_array(dyn->context, cnt, sizeof(size_t));
       if (li == NULL || lids == NULL) {
         ds_context_free(dyn->context, li);
         ds_context_free(dyn->context, lids);

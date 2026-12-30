@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "format.h"
 #include <dsa/core/context.h>
 #include <dsa/core/error.h>
@@ -147,7 +148,7 @@ ds_status_t ds_error_snapshot_create(const ds_error_t *error,
   if (s == NULL) {
     return DS_ERR_ALLOC;
   }
-  memset(&d, 0, sizeof(d));
+  DS_RESET_OBJECT(ds_diagnostic_t, d);
   d.id = error->id;
   d.module = error->module;
   d.message = error->message;

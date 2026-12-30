@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/aug_treap.h>
 #include <dsa/structures/vec.h>
@@ -164,7 +165,7 @@ static unsigned long aug_random(ds_aug_treap_t *t) {
 }
 
 void ds_aug_treap_config_init(ds_aug_treap_config_t *config) {
-  memset(config, 0, sizeof(*config));
+  DS_RESET_OBJECT(ds_aug_treap_config_t, *config);
 }
 
 ds_status_t ds_aug_treap_init(ds_aug_treap_t *treap,
@@ -451,7 +452,7 @@ ds_status_t ds_aug_treap_range_summary(const ds_aug_treap_t *treap,
   if (ss == 0) {
     return DS_ERR_UNSUPPORTED;
   }
-  work = (unsigned char *)ds_context_alloc(treap->config.context, 2 * ss);
+  work = (unsigned char *)ds_context_alloc_array(treap->config.context, 2, ss);
   if (work == NULL) {
     return DS_ERR_ALLOC;
   }

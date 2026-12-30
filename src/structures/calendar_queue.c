@@ -115,8 +115,8 @@ static ds_vec_t *cq_new_buckets(const ds_calendar_queue_t *q, size_t count) {
   if (count > ((size_t)-1) / sizeof(ds_vec_t)) {
     return NULL;
   }
-  b = (ds_vec_t *)ds_context_alloc(q->config.context,
-                                   count * sizeof(ds_vec_t));
+  b = (ds_vec_t *)ds_context_alloc_array(
+      q->config.context, count, sizeof(ds_vec_t));
   if (b == NULL) {
     return NULL;
   }
@@ -222,7 +222,7 @@ static void cq_resize(ds_calendar_queue_t *q, size_t count) {
 
   k = all.size < q->config.sample_size ? all.size : q->config.sample_size;
   if (k >= 2) {
-    times = (double *)ds_context_alloc(ctx, k * sizeof(double));
+    times = (double *)ds_context_alloc_array(ctx, k, sizeof(double));
     if (times == NULL) {
       ds_vec_destroy(&all);
       return;

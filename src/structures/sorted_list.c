@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/sorted_list.h>
 #include <string.h>
 
@@ -15,7 +16,8 @@ static ds_status_t sl_grow_bytes(ds_context_t *ctx, unsigned char **data,
   if (cap > ((size_t)-1) / elem_size) {
     return DS_ERR_OVERFLOW;
   }
-  d = (unsigned char *)ds_context_realloc(ctx, *data, cap * elem_size);
+  d = (unsigned char *)ds_context_resize_array(
+      ctx, *data, *capacity, cap, elem_size);
   if (d == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -40,7 +42,7 @@ ds_status_t ds_sorted_array_init(ds_sorted_array_t *a, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
-  memset(a, 0, sizeof(*a));
+  DS_RESET_OBJECT(ds_sorted_array_t, *a);
   a->elem_size = elem_size;
   a->compare = compare;
   a->user = user;
@@ -279,7 +281,7 @@ ds_status_t ds_sorted_list_init(ds_sorted_list_t *l, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
-  memset(l, 0, sizeof(*l));
+  DS_RESET_OBJECT(ds_sorted_list_t, *l);
   l->head = SL_END;
   l->free_list = SL_END;
   l->elem_size = elem_size;
@@ -327,12 +329,14 @@ static ds_status_t ol_node(ds_sorted_list_t *l, size_t *out) {
         cap > ((size_t)-1) / sizeof(size_t)) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_realloc(l->context, l->data, cap * l->elem_size);
+    p = ds_context_resize_array(
+        l->context, l->data, l->capacity, cap, l->elem_size);
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
     l->data = (unsigned char *)p;
-    p = ds_context_realloc(l->context, l->next, cap * sizeof(size_t));
+    p = ds_context_resize_array(
+        l->context, l->next, l->capacity, cap, sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -533,7 +537,7 @@ ds_status_t ds_unsorted_list_init(ds_unsorted_list_t *l, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
-  memset(l, 0, sizeof(*l));
+  DS_RESET_OBJECT(ds_unsorted_list_t, *l);
   l->elem_size = elem_size;
   l->equal = equal;
   l->user = user;

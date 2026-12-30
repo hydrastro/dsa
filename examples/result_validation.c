@@ -1,7 +1,6 @@
 /* Independent field validation, typed payload access, and selectable logs. */
 #include <dsa.h>
 #include <stdio.h>
-#include <string.h>
 
 typedef struct issues {
   unsigned fields;
@@ -14,7 +13,7 @@ static ds_status_t validate(int value, int minimum, unsigned field,
                             validation_result *out) {
   ds_result_config_t config;
   ds_diagnostics_t diagnostics;
-  ds_diagnostic_t record;
+  ds_diagnostic_t record = {0};
   ds_schema_t schema;
   ds_result_value_t payload;
   ds_status_t st;
@@ -25,7 +24,6 @@ static ds_status_t validate(int value, int minimum, unsigned field,
   }
   ds_diagnostics_init_context(&diagnostics, context);
   ds_result_value_init(&payload);
-  memset(&record, 0, sizeof(record));
   record.id = name;
   record.level = value >= minimum ? DS_DIAG_INFO : DS_DIAG_ERROR;
   st = ds_diagnostics_add(&diagnostics, &record);
@@ -78,11 +76,10 @@ static ds_status_t run(int age, int quota, bool flat, bool right_flat,
   ds_status_t st;
   const int *number;
   const issues_t *issues;
-  ds_diagnostic_sink_t sink;
+  ds_diagnostic_sink_t sink = {0};
   validation_result_init(&left);
   validation_result_init(&right);
   validation_result_init(&saved);
-  memset(&sink, 0, sizeof(sink));
   sink.emit = print_record;
   st = validate(age, 18, 1, "age", flat, context, &left);
   if (st == DS_OK) {

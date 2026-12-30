@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/k2_tree.h>
 #include <stdlib.h>
 #include <string.h>
@@ -42,7 +43,8 @@ static ds_status_t k2_push_bit(ds_context_t *ctx, unsigned long **v,
                                size_t *bits, size_t *cap, bool one) {
   if (*bits == *cap * 32) {
     size_t nc = *cap < 4 ? 8 : *cap * 2;
-    void *p = ds_context_realloc(ctx, *v, nc * sizeof(unsigned long));
+    void *p = ds_context_resize_array(
+        ctx, *v, *cap, nc, sizeof(unsigned long));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -87,7 +89,7 @@ ds_status_t ds_k2_tree_build(ds_k2_tree_t *t, size_t n, size_t k,
       return DS_ERR_RANGE;
     }
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_k2_tree_t, *t);
   t->n = n;
   t->k = k;
   t->context = context != NULL ? context : ds_default_context();
@@ -102,11 +104,15 @@ ds_status_t ds_k2_tree_build(ds_k2_tree_t *t, size_t n, size_t k,
     t->height++;
   }
   /* sort and deduplicate the cells */
-  cells = (k2_cell_t *)ds_context_alloc(context, (m + 1) * sizeof(k2_cell_t));
-  tmp = (k2_cell_t *)ds_context_alloc(context, (m + 1) * sizeof(k2_cell_t));
-  cnt = (size_t *)ds_context_alloc(context, (kk + 1) * sizeof(size_t));
-  q = (k2_node_t *)ds_context_alloc(context, (m + 1) * sizeof(k2_node_t));
-  nq = (k2_node_t *)ds_context_alloc(context, (m + 1) * sizeof(k2_node_t));
+  cells = (k2_cell_t *)ds_context_alloc_array_extra(
+      context, m, 1, sizeof(k2_cell_t));
+  tmp = (k2_cell_t *)ds_context_alloc_array_extra(
+      context, m, 1, sizeof(k2_cell_t));
+  cnt = (size_t *)ds_context_alloc_array_extra(context, kk, 1, sizeof(size_t));
+  q = (k2_node_t *)ds_context_alloc_array_extra(
+      context, m, 1, sizeof(k2_node_t));
+  nq = (k2_node_t *)ds_context_alloc_array_extra(
+      context, m, 1, sizeof(k2_node_t));
   if (cells == NULL || tmp == NULL || cnt == NULL || q == NULL || nq == NULL) {
     st = DS_ERR_ALLOC;
     goto done;
@@ -211,7 +217,7 @@ void ds_k2_tree_destroy(ds_k2_tree_t *t) {
   ds_context_free(t->context, t->t);
   ds_context_free(t->context, t->t_rank);
   ds_context_free(t->context, t->l);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_k2_tree_t, *t);
 }
 
 size_t ds_k2_tree_ones(const ds_k2_tree_t *t) {

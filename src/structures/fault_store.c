@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/fault_store.h>
 #include <string.h>
@@ -32,12 +33,14 @@ typedef struct fs_store {
 static ds_status_t fs_check(fs_store_t *f, ds_fault_op_t op,
                             unsigned long page) {
   ds_status_t st;
-  f->stats.ops[op]++;
+  if (f->stats.ops[op] != (unsigned long)-1) {
+    f->stats.ops[op]++;
+  }
   if (f->fault == NULL) {
     return DS_OK;
   }
   st = f->fault(op, page, f->stats.ops[op], f->user);
-  if (st != DS_OK) {
+  if (st != DS_OK && f->stats.failures != (unsigned long)-1) {
     f->stats.failures++;
   }
   return st;
@@ -65,7 +68,8 @@ static ds_status_t fs_reserve(fs_store_t *f, bool write) {
     if (!ds_size_mul(cap, sizeof(fs_op_t), &bytes)) {
       return DS_ERR_OVERFLOW;
     }
-    ops = (fs_op_t *)ds_context_realloc(f->context, f->ops, bytes);
+    ops = (fs_op_t *)ds_context_resize(
+        f->context, f->ops, f->nops * sizeof(*ops), bytes);
     if (ops == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -84,7 +88,8 @@ static ds_status_t fs_reserve(fs_store_t *f, bool write) {
     if (!ds_size_mul(cap, f->page_size, &bytes)) {
       return DS_ERR_OVERFLOW;
     }
-    data = (unsigned char *)ds_context_realloc(f->context, f->data, bytes);
+    data = (unsigned char *)ds_context_resize(
+        f->context, f->data, f->nwrites * f->page_size, bytes);
     if (data == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -241,7 +246,7 @@ ds_status_t ds_page_store_fault(ds_page_store_t *store, ds_page_store_t *base,
   if (base->page_size == 0) {
     return DS_ERR_INVALID;
   }
-  f = (fs_store_t *)ds_context_calloc(context, 1, sizeof(fs_store_t));
+  DS_ALLOC_ZEROED(fs_store_t, f, context, 1);
   if (f == NULL) {
     return DS_ERR_ALLOC;
   }

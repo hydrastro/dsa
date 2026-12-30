@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/coordinates.h"
 #include <dsa/structures/p_tree.h>
 #include <math.h>
@@ -92,7 +93,8 @@ static ds_status_t pt_node(ds_p_tree_t *t, bool leaf, size_t *out) {
       size_t nc = t->capacity < 8 ? 8 : t->capacity * 2;
       void *p;
 #define PT_RE(field, type, per)                                               \
-  p = ds_context_realloc(t->context, t->field, nc * (per) * sizeof(type));    \
+  p = ds_context_resize_array(                                                \
+      t->context, t->field, t->capacity, nc, (per) * sizeof(type));           \
   if (p == NULL) {                                                            \
     return DS_ERR_ALLOC;                                                      \
   }                                                                           \
@@ -140,14 +142,14 @@ ds_status_t ds_p_tree_init(ds_p_tree_t *t, size_t dim, const double *dirs,
       k > DS_P_TREE_MAX_DIRS || max_entries < 4 || max_entries > 1024) {
     return DS_ERR_INVALID;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_p_tree_t, *t);
   t->dim = dim;
   t->k = k;
   t->max_entries = max_entries;
   t->min_entries = max_entries * 2 / 5 > 2 ? max_entries * 2 / 5 : 2;
   t->free_list = PT_NONE;
   t->context = context != NULL ? context : ds_default_context();
-  t->dirs = (double *)ds_context_alloc(context, k * dim * sizeof(double));
+  t->dirs = (double *)ds_context_alloc_matrix(context, k, dim, sizeof(double));
   if (t->dirs == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -160,7 +162,7 @@ ds_status_t ds_p_tree_init(ds_p_tree_t *t, size_t dim, const double *dirs,
     }
     memcpy(t->dirs, dirs, k * dim * sizeof(double));
   } else {
-    memset(t->dirs, 0, k * dim * sizeof(double));
+    DS_RESET_ARRAY(double, t->dirs, k * dim);
     j = 0;
     for (a = 0; a < dim; a++) {
       t->dirs[j++ * dim + a] = 1.0;
@@ -194,7 +196,7 @@ void ds_p_tree_destroy(ds_p_tree_t *t) {
   ds_context_free(t->context, t->slab);
   ds_context_free(t->context, t->box);
   ds_context_free(t->context, t->ref);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_p_tree_t, *t);
 }
 
 size_t ds_p_tree_size(const ds_p_tree_t *t) { return t == NULL ? 0 : t->size; }
@@ -453,7 +455,8 @@ ds_status_t ds_p_tree_remove(ds_p_tree_t *t, const double *box, size_t value) {
   }
   pt_box_slab(t, box, s);
   stack =
-      (size_t *)ds_context_alloc(t->context, (t->nodes + 1) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(
+          t->context, t->nodes, 1, sizeof(size_t));
   if (stack == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -499,14 +502,15 @@ ds_status_t ds_p_tree_remove(ds_p_tree_t *t, const double *box, size_t value) {
           }
           if (on == ocap) {
             size_t nc = ocap < 8 ? 16 : ocap * 2;
-            void *q = ds_context_realloc(t->context, obox,
-                                         nc * 2 * t->dim * sizeof(double));
+            void *q = ds_context_resize_array(
+                t->context, obox, ocap, nc, 2 * t->dim * sizeof(double));
             if (q == NULL) {
               st = DS_ERR_ALLOC;
               break;
             }
             obox = (double *)q;
-            q = ds_context_realloc(t->context, oval, nc * sizeof(size_t));
+            q = ds_context_resize_array(
+                t->context, oval, ocap, nc, sizeof(size_t));
             if (q == NULL) {
               st = DS_ERR_ALLOC;
               break;
@@ -564,7 +568,8 @@ ds_status_t ds_p_tree_query(const ds_p_tree_t *t, const double *box,
   d = t->dim;
   pt_box_slab(t, box, s);
   stack =
-      (size_t *)ds_context_alloc(t->context, (t->nodes + 1) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(
+          t->context, t->nodes, 1, sizeof(size_t));
   if (stack == NULL) {
     return DS_ERR_ALLOC;
   }

@@ -57,7 +57,9 @@ ds_status_t ds_diagnostic_log_copy(const ds_diagnostic_log_t *source,
 size_t ds_diagnostic_log_count(const ds_diagnostic_log_t *log);
 /* Walk is allocation-free for both builtins. Neither visit nor callbacks
  * invoked by it may mutate/release the source log. Positive statuses are
- * rejected. The indexed fallback is used when a backend omits walk. */
+ * rejected. A backend must visit exactly count non-NULL snapshots on
+ * success. The first visitor error takes precedence over a backend error.
+ * The indexed fallback is used when a backend omits walk. */
 ds_status_t ds_diagnostic_log_walk(const ds_diagnostic_log_t *log,
                                    ds_diagnostic_log_visit_fn visit,
                                    void *user);

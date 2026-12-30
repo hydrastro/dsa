@@ -629,7 +629,7 @@ ds_status_t ds_mode(const double *values, size_t n, double *out_mode,
       return DS_ERR_INVALID;
     }
   }
-  c = (double *)ds_context_alloc(context, n * sizeof(double));
+  c = (double *)ds_context_alloc_array(context, n, sizeof(double));
   if (c == NULL) {
     return DS_ERR_ALLOC;
   }

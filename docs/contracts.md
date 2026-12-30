@@ -21,6 +21,13 @@ These exclude padding. They may call a function on uncommon targets.
 For a fixed array bound, `DS_STORAGE_BITS(type)` is a constant upper
 bound that includes padding.
 
+Initialize pointer-bearing records with their initializer function or a C
+initializer such as `ds_diagnostic_t event = {0};`. The latter initializes
+pointers to NULL and floating-point fields to zero using their own types.
+A bytewise fill has a different contract. In particular,
+`ds_context_calloc` clears the bytes and has no information about the
+types stored there.
+
 For a native bitmap, `DS_BYTES_FOR_BITS(n)` rounds up without adding
 to `n` first. Use a side-effect-free expression as its argument.
 Inversion lists and weak heaps store bit zero in the low bit of the
@@ -245,6 +252,11 @@ functions should be described with `ds_context_set_resource`.
   capacity. Both check byte sizes before calling an allocator. An
   overflow returns NULL, leaves the original allocation intact and
   records `DS_ERR_OVERFLOW` unless last-error recording is disabled.
+- `ds_context_alloc_array_extra(ctx, n, extra, width)` checks both the sum
+  and the byte count. Use it for arrays with sentinel slots.
+  `ds_context_alloc_matrix(ctx, rows, columns, width)` checks both products
+  for a contiguous row-major matrix. Pass the original dimensions so the
+  caller never evaluates a potentially overflowing product.
 - `ds_context_resize` preserves a known live prefix. It uses general
   `realloc` when available. Otherwise it allocates a new block, copies
   the prefix and releases the old block only after success. On arenas
@@ -259,6 +271,21 @@ functions should be described with `ds_context_set_resource`.
   that, not the same context object. Priority-queue meld and ordered
   split/join check it.
 
+## Graph distances and callbacks
+
+For an owned graph, check `prev[v]` to distinguish a reachable distance of
+`DBL_MAX` from an unreachable vertex. Every reachable vertex except the
+source has a predecessor. In a graph view, `HUGE_VAL` denotes absence.
+A relaxation that would exceed the finite range or collide with the view's
+absence marker reports `DS_ERR_OVERFLOW`. Check the status of
+`ds_gview_floyd_warshall` before using its in-place output.
+
+A view must supply stable degrees and valid vertex IDs for one traversal.
+A backend failure propagates through the algorithm. A callback returning an
+outcome outside its contract gives `DS_ERR_CALLBACK`. For example, a queue
+may report `DS_EMPTY` to an ordinary pop, but a ranked search expecting a
+known number of hits treats an early empty queue as an error.
+
 ## Mutation and failure
 
 [Ownership](ownership.md) describes the two allocation profiles. Where an operation
@@ -267,6 +294,11 @@ says what remains:
 
 | Module | Guarantee |
 |---|---|
+| `dsa/structures/rtree.h` | R-tree and R*-tree edits preserve all entries on failure. Splits and condensation save the nodes they change. Backing storage can move. |
+| `dsa/structures/confluent_list.h` | Release reuses the length field of each node whose last reference is dropped. It needs no allocation. Retain reports reference count overflow. |
+| `dsa/structures/automaton.h` | A failed state addition preserves states, transitions and the caller's output ID. Use IDs across mutations. |
+| `dsa/structures/graph.h` | A minimum spanning tree requires an empty destination. It remains empty on failure and borrows payloads on success. |
+| `dsa/structures/indexed_heap.h` | Failed ID growth preserves key pointers. Reacquire them after successful growth. |
 | `dsa/structures/btree.h` | insert stages every required split node before mutation; removal never allocates and clears the removed node owner; equal keys are allowed as distinct intrusive nodes |
 | `dsa/structures/treap.h` | insertion never allocates and reports duplicate keys; checked clones preserve topology and release accepted clones on failure |
 | `dsa/structures/paged_btree.h` | put and remove prepare every page (splits, borrows, merges) before changing any; pages a failed put took return to the free list |

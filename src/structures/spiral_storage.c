@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/spiral_storage.h>
 #include <math.h>
 #include <string.h>
@@ -65,7 +66,7 @@ ds_status_t ds_spiral_map_init(ds_spiral_map_t *m, size_t key_size,
   if (key_size == 0 || !(growth > 1.0) || growth > 16.0 || !(max_load < 1e9)) {
     return DS_ERR_INVALID;
   }
-  memset(m, 0, sizeof(*m));
+  DS_RESET_OBJECT(ds_spiral_map_t, *m);
   m->key_size = key_size;
   m->value_size = value_size;
   m->hash = hash;
@@ -81,7 +82,7 @@ ds_status_t ds_spiral_map_init(ds_spiral_map_t *m, size_t key_size,
   while (m->cap < sp_end(m, m->first) - m->first) {
     m->cap *= 2;
   }
-  m->head = (size_t *)ds_context_alloc(context, m->cap * sizeof(size_t));
+  m->head = (size_t *)ds_context_alloc_array(context, m->cap, sizeof(size_t));
   if (m->head == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -101,7 +102,7 @@ void ds_spiral_map_destroy(ds_spiral_map_t *m) {
   ds_context_free(m->context, m->keys);
   ds_context_free(m->context, m->values);
   ds_context_free(m->context, m->next);
-  memset(m, 0, sizeof(*m));
+  DS_RESET_OBJECT(ds_spiral_map_t, *m);
 }
 
 size_t ds_spiral_map_size(const ds_spiral_map_t *m) {
@@ -140,7 +141,7 @@ static ds_status_t sp_reserve(ds_spiral_map_t *m, unsigned long first,
     }
     ncap *= 2;
   }
-  nh = (size_t *)ds_context_alloc(m->context, ncap * sizeof(size_t));
+  nh = (size_t *)ds_context_alloc_array(m->context, ncap, sizeof(size_t));
   if (nh == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -266,19 +267,22 @@ ds_status_t ds_spiral_map_put(ds_spiral_map_t *m, const void *key,
   } else {
     if (m->entries == m->entry_capacity) {
       size_t nc = m->entry_capacity < 8 ? 16 : m->entry_capacity * 2;
-      void *q = ds_context_realloc(m->context, m->keys, nc * m->key_size);
+      void *q = ds_context_resize_array(
+          m->context, m->keys, m->entry_capacity, nc, m->key_size);
       if (q == NULL) {
         return DS_ERR_ALLOC;
       }
       m->keys = (unsigned char *)q;
       if (m->value_size > 0) {
-        q = ds_context_realloc(m->context, m->values, nc * m->value_size);
+        q = ds_context_resize_array(
+            m->context, m->values, m->entry_capacity, nc, m->value_size);
         if (q == NULL) {
           return DS_ERR_ALLOC;
         }
         m->values = (unsigned char *)q;
       }
-      q = ds_context_realloc(m->context, m->next, nc * sizeof(size_t));
+      q = ds_context_resize_array(
+          m->context, m->next, m->entry_capacity, nc, sizeof(size_t));
       if (q == NULL) {
         return DS_ERR_ALLOC;
       }

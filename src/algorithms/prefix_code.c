@@ -203,9 +203,9 @@ ds_status_t ds_huffman_lengths(const unsigned long *freqs, size_t n,
     return DS_ERR_OVERFLOW;
   }
   total = 2 * (used + dummies); /* leaves + internal nodes, generously */
-  heap = (pc_item_t *)ds_context_alloc(context,
-                                       (used + dummies) * sizeof(pc_item_t));
-  parent = (size_t *)ds_context_alloc(context, 2 * total * sizeof(size_t));
+  heap = (pc_item_t *)ds_context_alloc_array_extra(
+      context, used, dummies, sizeof(pc_item_t));
+  parent = (size_t *)ds_context_alloc_array(context, total, 2 * sizeof(size_t));
   if (heap == NULL || parent == NULL) {
     ds_context_free(context, heap);
     ds_context_free(context, parent);
@@ -374,7 +374,8 @@ ds_status_t ds_shannon_fano_lengths(const unsigned long *freqs, size_t n,
     return DS_OK;
   }
   order = (size_t *)ds_context_alloc(context, (4 * used + 3) * sizeof(size_t));
-  pre = (double *)ds_context_alloc(context, (used + 1) * sizeof(double));
+  pre = (double *)ds_context_alloc_array_extra(
+      context, used, 1, sizeof(double));
   if (order == NULL || pre == NULL) {
     ds_context_free(context, order);
     ds_context_free(context, pre);
@@ -471,7 +472,7 @@ ds_status_t ds_hu_tucker_lengths(const unsigned long *freqs, size_t n,
     out_lengths[0] = 1;
     return DS_OK;
   }
-  w = (double *)ds_context_alloc(context, n * sizeof(double));
+  w = (double *)ds_context_alloc_array(context, n, sizeof(double));
   node = (size_t *)ds_context_alloc(context, (n + 5 * 2 * n) * sizeof(size_t));
   if (w == NULL || node == NULL) {
     ds_context_free(context, w);
@@ -671,8 +672,9 @@ ds_status_t ds_coding_tree_build(ds_coding_tree_t *tree,
     }
     cap += lengths[i];
   }
-  tree->child = (size_t *)ds_context_alloc(context, 2 * cap * sizeof(size_t));
-  tree->symbol = (size_t *)ds_context_alloc(context, cap * sizeof(size_t));
+  tree->child = (size_t *)ds_context_alloc_array(
+      context, cap, 2 * sizeof(size_t));
+  tree->symbol = (size_t *)ds_context_alloc_array(context, cap, sizeof(size_t));
   tree->capacity = cap;
   tree->nodes = 0;
   tree->context = context != NULL ? context : ds_default_context();

@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/schema.h>
 #include <string.h>
@@ -6,7 +7,7 @@ void ds_schema_init(ds_schema_t *schema, size_t size) {
   if (schema == NULL) {
     return;
   }
-  memset(schema, 0, sizeof(*schema));
+  DS_RESET_OBJECT(ds_schema_t, *schema);
   schema->size = size;
 }
 

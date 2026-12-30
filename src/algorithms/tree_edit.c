@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/tree_edit.h>
 #include <dsa/core/checked.h>
 #include <math.h>
@@ -206,7 +207,7 @@ ds_status_t ds_tree_edit_distance(const ds_tree_edit_forest_t *a,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
-  memset(&c, 0, sizeof(c));
+  DS_RESET_OBJECT(te_ctx_t, c);
   c.elem = elem_size;
   c.costs = costs;
   st = te_prepare(a, elem_size, &c.a, context);

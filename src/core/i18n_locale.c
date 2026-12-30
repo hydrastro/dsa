@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/i18n_locale.h>
 #include <limits.h>
 #include <string.h>
@@ -10,7 +11,7 @@ ds_status_t ds_i18n_decimal_parse(const char *text, ds_i18n_decimal_t *out) {
   if (text == NULL || out == NULL) {
     return DS_ERR_NULL;
   }
-  memset(&n, 0, sizeof(n));
+  DS_RESET_OBJECT(ds_i18n_decimal_t, n);
   p = text;
   if (*p == '+' || *p == '-') {
     n.negative = *p == '-';
@@ -141,7 +142,7 @@ void ds_i18n_number_policy_init(ds_i18n_number_policy_t *p) {
   if (p == NULL) {
     return;
   }
-  memset(p, 0, sizeof(*p));
+  DS_RESET_OBJECT(ds_i18n_number_policy_t, *p);
   p->decimal_separator = ".";
   p->group_separator = "";
   p->minus_sign = "-";
@@ -296,7 +297,7 @@ void ds_i18n_plural_message_init(ds_i18n_plural_message_t *m) {
   if (m == NULL) {
     return;
   }
-  memset(m, 0, sizeof(*m));
+  DS_RESET_OBJECT(ds_i18n_plural_message_t, *m);
   m->count_argument = "count";
 }
 

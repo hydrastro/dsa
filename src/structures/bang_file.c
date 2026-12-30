@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/coordinates.h"
 #include <dsa/structures/bang_file.h>
 #include <math.h>
@@ -127,12 +128,13 @@ static ds_status_t bf_append(ds_context_t *ctx, double **items, size_t **vals,
                              const double *item, size_t value) {
   if (*count == *cap) {
     size_t nc = *cap < 4 ? 4 : *cap * 2;
-    void *p = ds_context_realloc(ctx, *items, nc * width * sizeof(double));
+    void *p = ds_context_resize_array(
+        ctx, *items, *cap, nc, width * sizeof(double));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
     *items = (double *)p;
-    p = ds_context_realloc(ctx, *vals, nc * sizeof(size_t));
+    p = ds_context_resize_array(ctx, *vals, *cap, nc, sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -204,9 +206,10 @@ static ds_status_t bf_knn(ds_context_t *ctx, size_t d, size_t nb,
   size_t found = 0;
   size_t i;
   size_t j;
-  cand = (bf_cand_t *)ds_context_alloc(ctx, (nb + 1) * sizeof(bf_cand_t));
-  dk = (double *)ds_context_alloc(ctx, k * sizeof(double));
-  vk = (size_t *)ds_context_alloc(ctx, k * sizeof(size_t));
+  cand = (bf_cand_t *)ds_context_alloc_array_extra(
+      ctx, nb, 1, sizeof(bf_cand_t));
+  dk = (double *)ds_context_alloc_array(ctx, k, sizeof(double));
+  vk = (size_t *)ds_context_alloc_array(ctx, k, sizeof(size_t));
   if (cand == NULL || dk == NULL || vk == NULL) {
     ds_context_free(ctx, cand);
     ds_context_free(ctx, dk);
@@ -277,7 +280,8 @@ static ds_status_t ex_new_bucket(ds_excell_t *e, size_t *out) {
       size_t nc = e->bucket_capacity < 8 ? 8 : e->bucket_capacity * 2;
       void *p;
 #define EX_RE(field, type)                                                    \
-  p = ds_context_realloc(e->context, e->field, nc * sizeof(type));            \
+  p = ds_context_resize_array(                                                \
+      e->context, e->field, e->bucket_capacity, nc, sizeof(type));            \
   if (p == NULL) {                                                            \
     return DS_ERR_ALLOC;                                                      \
   }                                                                           \
@@ -340,7 +344,7 @@ ds_status_t ds_excell_init(ds_excell_t *e, size_t dim, const double *domain,
   if (bucket < 2 || max_depth > 28 || max_depth > BF_B * dim) {
     return DS_ERR_INVALID;
   }
-  memset(e, 0, sizeof(*e));
+  DS_RESET_OBJECT(ds_excell_t, *e);
   e->dim = dim;
   e->bucket = bucket;
   e->max_depth = max_depth;
@@ -379,7 +383,7 @@ void ds_excell_destroy(ds_excell_t *e) {
   ds_context_free(e->context, e->points);
   ds_context_free(e->context, e->values);
   ds_context_free(e->context, e->alive);
-  memset(e, 0, sizeof(*e));
+  DS_RESET_OBJECT(ds_excell_t, *e);
 }
 
 size_t ds_excell_size(const ds_excell_t *e) { return e == NULL ? 0 : e->size; }
@@ -481,7 +485,7 @@ ds_status_t ds_excell_insert(ds_excell_t *e, const double *point,
       size_t n = (size_t)1 << e->depth;
       size_t i;
       size_t *nd =
-          (size_t *)ds_context_alloc(e->context, 2 * n * sizeof(size_t));
+          (size_t *)ds_context_alloc_array(e->context, n, 2 * sizeof(size_t));
       if (nd == NULL) {
         return DS_ERR_ALLOC;
       }
@@ -534,14 +538,14 @@ ds_status_t ds_excell_remove(ds_excell_t *e, const double *point,
       size_t n;
       bool room = true;
       if (need > e->capacity[b]) {
-        void *p = ds_context_realloc(e->context, e->points[b],
-                                     need * d * sizeof(double));
+        void *p = ds_context_resize_array(
+            e->context, e->points[b], e->count[b], need, d * sizeof(double));
         if (p == NULL) {
           room = false;
         } else {
           e->points[b] = (double *)p;
-          p = ds_context_realloc(e->context, e->values[b],
-                                 need * sizeof(size_t));
+          p = ds_context_resize_array(
+              e->context, e->values[b], e->count[b], need, sizeof(size_t));
           if (p == NULL) {
             room = false;
           } else {
@@ -633,8 +637,8 @@ ds_status_t ds_excell_nearest(const ds_excell_t *e, const double *point,
   if (k == 0 || e->size == 0) {
     return DS_OK;
   }
-  boxes = (double *)ds_context_alloc(e->context,
-                                     e->buckets * 2 * e->dim * sizeof(double));
+  boxes = (double *)ds_context_alloc_matrix(
+      e->context, e->buckets, e->dim, 2 * sizeof(double));
   if (boxes == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -642,7 +646,7 @@ ds_status_t ds_excell_nearest(const ds_excell_t *e, const double *point,
     if (e->alive[b]) {
       ex_cell_box(e, b, boxes + b * 2 * e->dim);
     } else {
-      memset(boxes + b * 2 * e->dim, 0, 2 * e->dim * sizeof(double));
+      DS_RESET_ARRAY(double, boxes + b * 2 * e->dim, 2 * e->dim);
     }
   }
   st = bf_knn(e->context, e->dim, e->buckets, boxes, e->points, e->values,
@@ -709,7 +713,8 @@ static ds_status_t bb_new_node(ds_bang_base_t *t, size_t parent, unsigned bit,
       size_t nc = t->node_capacity < 8 ? 8 : t->node_capacity * 2;
       void *p;
 #define BB_RE(field, type, per)                                               \
-  p = ds_context_realloc(t->context, t->field, nc * (per) * sizeof(type));    \
+  p = ds_context_resize_array(                                                \
+      t->context, t->field, t->node_capacity, nc, (per) * sizeof(type));      \
   if (p == NULL) {                                                            \
     return DS_ERR_ALLOC;                                                      \
   }                                                                           \
@@ -755,7 +760,8 @@ static ds_status_t bb_new_bucket(ds_bang_base_t *t, size_t node, size_t *out) {
       size_t nc = t->bucket_capacity < 8 ? 8 : t->bucket_capacity * 2;
       void *p;
 #define BB_RE(field, type)                                                    \
-  p = ds_context_realloc(t->context, t->field, nc * sizeof(type));            \
+  p = ds_context_resize_array(                                                \
+      t->context, t->field, t->bucket_capacity, nc, sizeof(type));            \
   if (p == NULL) {                                                            \
     return DS_ERR_ALLOC;                                                      \
   }                                                                           \
@@ -830,7 +836,7 @@ static ds_status_t bb_init(ds_bang_base_t *t, size_t dim, size_t width,
   if (bucket < 2) {
     return DS_ERR_INVALID;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_bang_base_t, *t);
   t->dim = dim;
   t->width = width;
   t->bucket = bucket;
@@ -864,7 +870,7 @@ static void bb_destroy(ds_bang_base_t *t) {
   ds_context_free(t->context, t->items);
   ds_context_free(t->context, t->values);
   ds_context_free(t->context, t->alive);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_bang_base_t, *t);
 }
 
 /* The deepest bucket on the path of key q, looking no deeper than limit. */
@@ -957,13 +963,15 @@ static size_t bb_merge_up(ds_bang_base_t *t, size_t b) {
     return BF_NONE;
   }
   if (need > t->capacity[enc]) {
-    void *p = ds_context_realloc(t->context, t->items[enc],
-                                 need * t->width * sizeof(double));
+    void *p = ds_context_resize_array(
+        t->context, t->items[enc], t->count[enc], need,
+        t->width * sizeof(double));
     if (p == NULL) {
       return BF_NONE;
     }
     t->items[enc] = (double *)p;
-    p = ds_context_realloc(t->context, t->values[enc], need * sizeof(size_t));
+    p = ds_context_resize_array(
+        t->context, t->values[enc], t->count[enc], need, sizeof(size_t));
     if (p == NULL) {
       return BF_NONE;
     }
@@ -1067,8 +1075,8 @@ static ds_status_t bang_split(ds_bang_base_t *t, size_t b, size_t *out_nb) {
   ds_status_t st = DS_OK;
   q = (unsigned long *)ds_context_alloc(t->context,
                                         (n + 1) * d * sizeof(unsigned long));
-  in = (unsigned char *)ds_context_alloc(t->context, n + 1);
-  best_in = (unsigned char *)ds_context_alloc(t->context, n + 1);
+  in = (unsigned char *)ds_context_alloc_array_extra(t->context, n, 1, 1);
+  best_in = (unsigned char *)ds_context_alloc_array_extra(t->context, n, 1, 1);
   if (q == NULL || in == NULL || best_in == NULL) {
     ds_context_free(t->context, q);
     ds_context_free(t->context, in);
@@ -1227,8 +1235,8 @@ ds_status_t ds_bang_file_nearest(const ds_bang_file_t *f, const double *point,
     return DS_OK;
   }
   d = t->dim;
-  boxes = (double *)ds_context_alloc(t->context,
-                                     t->buckets * 2 * d * sizeof(double));
+  boxes = (double *)ds_context_alloc_matrix(
+      t->context, t->buckets, d, 2 * sizeof(double));
   if (boxes == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -1238,7 +1246,7 @@ ds_status_t ds_bang_file_nearest(const ds_bang_file_t *f, const double *point,
       bf_cell_box(t->domain, d, t->qlo + v * d, t->depth[v],
                   boxes + b * 2 * d);
     } else {
-      memset(boxes + b * 2 * d, 0, 2 * d * sizeof(double));
+      DS_RESET_ARRAY(double, boxes + b * 2 * d, 2 * d);
     }
   }
   st = bf_knn(t->context, d, t->buckets, boxes, t->items, t->values, t->count,
@@ -1350,8 +1358,9 @@ static ds_status_t rf_split(ds_bang_base_t *t, size_t b, size_t *out_nb) {
   ds_status_t st = DS_OK;
   q = (unsigned long *)ds_context_alloc(t->context,
                                         (n + 1) * d * sizeof(unsigned long));
-  len = (size_t *)ds_context_alloc(t->context, (n + 1) * sizeof(size_t));
-  in = (unsigned char *)ds_context_alloc(t->context, n + 1);
+  len = (size_t *)ds_context_alloc_array_extra(
+      t->context, n, 1, sizeof(size_t));
+  in = (unsigned char *)ds_context_alloc_array_extra(t->context, n, 1, 1);
   if (q == NULL || len == NULL || in == NULL) {
     ds_context_free(t->context, q);
     ds_context_free(t->context, len);

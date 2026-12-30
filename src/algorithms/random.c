@@ -232,10 +232,11 @@ ds_status_t ds_alias_table_init(ds_alias_table_t *table, const double *weights,
   table->context = context != NULL ? context : ds_default_context();
   table->fixed = false;
   table->prob =
-      (double *)ds_context_alloc(table->context, count * sizeof(double));
+      (double *)ds_context_alloc_array(table->context, count, sizeof(double));
   table->alias =
-      (size_t *)ds_context_alloc(table->context, count * sizeof(size_t));
-  work = (size_t *)ds_context_alloc(table->context, count * sizeof(size_t));
+      (size_t *)ds_context_alloc_array(table->context, count, sizeof(size_t));
+  work = (size_t *)ds_context_alloc_array(
+      table->context, count, sizeof(size_t));
   if (table->prob == NULL || table->alias == NULL || work == NULL) {
     ds_context_free(table->context, work);
     ds_alias_table_destroy(table);

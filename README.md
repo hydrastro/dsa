@@ -151,11 +151,11 @@ For operations that need more information, the library has three related tools:
   next operation. `map_error` and `or_else` work on the error branch. `zip`
   combines independently computed Results and their diagnostics.
 
-A Result operation has two outcomes to check: its returned status says whether
-it could perform the operation, and the resulting branch says whether the
-application-level outcome is success or error. For example, constructing an
-error Result can itself succeed with `DS_OK`. Diagnostic severity does not
-select the Result's branch.
+Check the return status before reading a Result. For example, a lookup can
+successfully build a Result that says a record is missing. In that case the
+function returns `DS_OK` and `ds_result_is_err(&result)` is true. If allocating
+the Result failed, the return status reports that failure and the destination
+keeps its previous value.
 
 These tools share the library's allocation contexts. A basic status or borrowed
 error view needs no allocation; copying an error into a snapshot or collecting
@@ -164,11 +164,11 @@ a void diagnostic sink, inspect its `status` and dropped count for completeness.
 Initialize owning handles before use and release them explicitly rather than
 copying them with ordinary struct assignment.
 
-Some modules also record a supplementary error in their context. This is not a
-universal reporting channel: not every failure sets `last_error`, successful
-calls need not clear it, and another call may overwrite it. Use the returned
-status for control flow. Keep separate contexts, or synchronize access, when
-sharing mutable error state between threads.
+Use the returned status for control flow. A context's `last_error` can add
+detail, but successful calls can leave an older error in place. Give each
+worker a context of its own if it needs this information. The
+[diagnostic guide](docs/diagnostics.md#context-errors) explains how to turn
+off those writes for the default context.
 
 Messages can be localized at the point where they are displayed. Code can
 continue to identify errors by stable IDs rather than by their translated text.
@@ -184,6 +184,12 @@ structures keep their links in your records. Contexts and copy/destroy callbacks
 let you choose allocation and lifetime policies. Read [ownership](docs/ownership.md)
 and [mutation and lifetimes](docs/container-lifetimes.md) before sharing values
 or keeping pointers into a container across changes.
+
+A custom allocator can start with just `alloc`, `free` and a user pointer.
+Set the unused callbacks to `NULL` and describe its capabilities with
+`ds_context_set_resource`. Containers can grow by copying live data into a
+new block. With an arena, reserve early because each old block occupies
+space until the arena is reset.
 
 Maps, ordered maps, priority queues, rank/select structures and storage backends
 have interfaces that let you substitute implementations. Their

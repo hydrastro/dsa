@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/graph_np.h>
 #include <string.h>
 
@@ -156,11 +157,11 @@ static ds_status_t bk_alloc(np_bk_t *b, const unsigned char *adj, size_t n,
   if (st != DS_OK || cells > ((size_t)-1) / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  *block = ds_context_alloc(context, (cells + 1) * sizeof(size_t));
+  *block = ds_context_alloc_array_extra(context, cells, 1, sizeof(size_t));
   if (*block == NULL) {
     return DS_ERR_ALLOC;
   }
-  memset(b, 0, sizeof(*b));
+  DS_RESET_OBJECT(np_bk_t, *b);
   b->adj = adj;
   b->n = n;
   b->buf = (size_t *)*block;
@@ -226,7 +227,7 @@ static unsigned char *np_complement(const unsigned char *adj, size_t n,
                                     ds_context_t *context) {
   size_t i;
   size_t j;
-  unsigned char *c = (unsigned char *)ds_context_alloc(context, n * n);
+  unsigned char *c = (unsigned char *)ds_context_alloc_array(context, n, n);
   if (c == NULL) {
     return NULL;
   }
@@ -285,8 +286,8 @@ ds_status_t ds_maximal_independent_set(const unsigned char *adj, size_t n,
     return DS_ERR_NULL;
   }
   alive = (unsigned char *)ds_context_alloc(context, n > 0 ? n : 1);
-  val = (unsigned long *)ds_context_alloc(context, (n > 0 ? n : 1) *
-                                                       sizeof(unsigned long));
+  val = (unsigned long *)ds_context_alloc_array(
+      context, n > 0 ? n : 1, sizeof(unsigned long));
   if (alive == NULL || val == NULL) {
     ds_context_free(context, alive);
     ds_context_free(context, val);
@@ -389,7 +390,7 @@ ds_status_t ds_min_vertex_cover(const unsigned char *adj, size_t n,
   if (n == 0) {
     return DS_OK;
   }
-  is = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
+  is = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
   mark = (unsigned char *)ds_context_calloc(context, n, 1);
   if (is == NULL || mark == NULL) {
     ds_context_free(context, is);
@@ -625,7 +626,7 @@ ds_status_t ds_k_coloring(const unsigned char *adj, size_t n, size_t k,
   if (np_mul(n, n, &sq) != DS_OK || n > ((size_t)-1) / (4 * sizeof(size_t))) {
     return DS_ERR_OVERFLOW;
   }
-  scratch = (size_t *)ds_context_alloc(context, 4 * n * sizeof(size_t));
+  scratch = (size_t *)ds_context_alloc_array(context, n, 4 * sizeof(size_t));
   used = (unsigned char *)ds_context_alloc(context, sq);
   if (scratch == NULL || used == NULL) {
     ds_context_free(context, scratch);
@@ -666,7 +667,7 @@ ds_status_t ds_chromatic_number(const unsigned char *adj, size_t n,
   if (st != DS_OK) {
     return st;
   }
-  clique = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
+  clique = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
   if (clique == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -1091,7 +1092,7 @@ static ds_status_t np_ham_bt(const unsigned char *adj, size_t n, bool cycle,
   size_t v;
   size_t c;
   ds_status_t st = DS_NOT_FOUND;
-  next = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
+  next = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
   used = (unsigned char *)ds_context_calloc(context, n, 1);
   if (next == NULL || used == NULL) {
     ds_context_free(context, next);
@@ -1236,7 +1237,7 @@ ds_status_t ds_path_cover(const unsigned char *adj, size_t n, size_t *path_id,
   if (n == 0) {
     return DS_OK;
   }
-  mr = (size_t *)ds_context_alloc(context, 5 * n * sizeof(size_t));
+  mr = (size_t *)ds_context_alloc_array(context, n, 5 * sizeof(size_t));
   seen = (unsigned char *)ds_context_alloc(context, n);
   if (mr == NULL || seen == NULL) {
     ds_context_free(context, mr);
@@ -1371,7 +1372,7 @@ ds_status_t ds_feedback_vertex_set(const unsigned char *adj, size_t n,
   if (n == 0) {
     return DS_OK;
   }
-  scratch = (size_t *)ds_context_alloc(context, 3 * n * sizeof(size_t));
+  scratch = (size_t *)ds_context_alloc_array(context, n, 3 * sizeof(size_t));
   if (scratch == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -1783,8 +1784,8 @@ ds_status_t ds_graph_bisection(const double *w, size_t n,
     double best_g;
     double run;
     bool improved = true;
-    d = (double *)ds_context_alloc(context, 2 * n * sizeof(double));
-    perm = (size_t *)ds_context_alloc(context, 3 * n * sizeof(size_t));
+    d = (double *)ds_context_alloc_array(context, n, 2 * sizeof(double));
+    perm = (size_t *)ds_context_alloc_array(context, n, 3 * sizeof(size_t));
     locked = (unsigned char *)ds_context_alloc(context, n);
     if (d == NULL || perm == NULL || locked == NULL) {
       ds_context_free(context, d);

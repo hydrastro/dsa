@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/octets.h"
 #include <dsa/algorithms/hsadelta.h>
 #include <dsa/algorithms/sort.h>
@@ -95,7 +96,7 @@ static int hsa_record_compare(const void *a, const void *b, void *user) {
 }
 void ds_hsadelta_config_init(ds_hsadelta_config_t *c) {
   if (c != NULL) {
-    memset(c, 0, sizeof(*c));
+    DS_RESET_OBJECT(ds_hsadelta_config_t, *c);
     c->block_size = 32;
   }
 }
@@ -146,7 +147,7 @@ ds_status_t ds_hsadelta_init(ds_hsadelta_index_t *out, const void *reference,
       quick_bits = 64;
     }
   }
-  s = (hsa_index_t *)ds_context_calloc(context, 1, sizeof(*s));
+  DS_ALLOC_ZEROED(hsa_index_t, s, context, 1);
   if (s == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -171,12 +172,13 @@ ds_status_t ds_hsadelta_init(ds_hsadelta_index_t *out, const void *reference,
   if (blocks > 0) {
     bytes = DS_BYTES_FOR_BITS(quick_bits);
     s->quick = (unsigned char *)ds_context_calloc(context, bytes, 1);
-    s->hashes = (unsigned long *)ds_context_alloc(
-        context, blocks * sizeof(unsigned long));
-    s->suffixes = (size_t *)ds_context_alloc(context, blocks * sizeof(size_t));
-    symbols = (size_t *)ds_context_alloc(context, blocks * sizeof(size_t));
-    records = (hsa_record_t *)ds_context_alloc(context,
-                                               blocks * sizeof(hsa_record_t));
+    s->hashes = (unsigned long *)ds_context_alloc_array(
+        context, blocks, sizeof(unsigned long));
+    s->suffixes = (size_t *)ds_context_alloc_array(
+        context, blocks, sizeof(size_t));
+    symbols = (size_t *)ds_context_alloc_array(context, blocks, sizeof(size_t));
+    records = (hsa_record_t *)ds_context_alloc_array(
+        context, blocks, sizeof(hsa_record_t));
     if (s->quick == NULL || s->hashes == NULL || s->suffixes == NULL ||
         symbols == NULL || records == NULL) {
       st = DS_ERR_ALLOC;
@@ -247,7 +249,7 @@ fail:
 void ds_hsadelta_destroy(ds_hsadelta_index_t *index) {
   if (index != NULL) {
     hsa_free((hsa_index_t *)index->impl, index->context);
-    memset(index, 0, sizeof(*index));
+    DS_RESET_OBJECT(ds_hsadelta_index_t, *index);
   }
 }
 static int hsa_compare(hsa_query_t *q, size_t block) {
@@ -362,8 +364,8 @@ ds_status_t ds_hsadelta_emit(const ds_hsadelta_index_t *index,
   size_t p, last, minimum;
   unsigned long hash;
   ds_status_t st = DS_OK;
-  memset(&progress, 0, sizeof(progress));
-  memset(&q, 0, sizeof(q));
+  DS_RESET_OBJECT(ds_hsadelta_progress_t, progress);
+  DS_RESET_OBJECT(hsa_query_t, q);
   if (index == NULL || emit == NULL || (size > 0 && target == NULL)) {
     st = DS_ERR_NULL;
     goto done;
@@ -379,8 +381,8 @@ ds_status_t ds_hsadelta_emit(const ds_hsadelta_index_t *index,
   p = s->config.block_size;
   minimum = s->config.minimum_match != 0 ? s->config.minimum_match : p;
   if (s->blocks > 0 && size >= p) {
-    q.hashes = (unsigned long *)ds_context_alloc(
-        index->context, s->blocks * sizeof(unsigned long));
+    q.hashes = (unsigned long *)ds_context_alloc_array(
+        index->context, s->blocks, sizeof(unsigned long));
     if (q.hashes == NULL) {
       st = DS_ERR_ALLOC;
       goto done;
@@ -390,7 +392,7 @@ ds_status_t ds_hsadelta_emit(const ds_hsadelta_index_t *index,
     while (q.position <= last) {
       hsa_match_t best;
       size_t window;
-      memset(&best, 0, sizeof(best));
+      DS_RESET_OBJECT(hsa_match_t, best);
       hsa_find(&q, hash, &best);
       if (best.length < minimum) {
         if (q.position < last) {
@@ -454,7 +456,7 @@ void ds_hsadelta_script_destroy(ds_hsadelta_script_t *s) {
   if (s != NULL) {
     ds_vec_destroy(&s->commands);
     ds_vec_destroy(&s->literals);
-    memset(s, 0, sizeof(*s));
+    DS_RESET_OBJECT(ds_hsadelta_script_t, *s);
   }
 }
 ds_status_t ds_hsadelta_build(const ds_hsadelta_index_t *index,
@@ -470,7 +472,7 @@ ds_status_t ds_hsadelta_build(const ds_hsadelta_index_t *index,
   if (s == NULL) {
     return DS_ERR_STATE;
   }
-  memset(&script, 0, sizeof(script));
+  DS_RESET_OBJECT(ds_hsadelta_script_t, script);
   st = ds_vec_init(&script.commands, sizeof(ds_hsadelta_command_t),
                    index->context);
   if (st == DS_OK) {

@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/diet.h>
 #include <limits.h>
 #include <string.h>
@@ -8,7 +9,7 @@ ds_status_t ds_diet_init(ds_diet_t *d, ds_context_t *context) {
   if (d == NULL) {
     return DS_ERR_NULL;
   }
-  memset(d, 0, sizeof(*d));
+  DS_RESET_OBJECT(ds_diet_t, *d);
   d->root = DT_NONE;
   d->free_list = DT_NONE;
   d->context = context != NULL ? context : ds_default_context();
@@ -95,27 +96,31 @@ static ds_status_t dt_node(ds_diet_t *d, unsigned long lo, unsigned long hi,
       if (cap <= d->capacity || cap > ((size_t)-1) / sizeof(size_t)) {
         return DS_ERR_OVERFLOW;
       }
-      p = ds_context_realloc(d->context, d->lo, cap * sizeof(unsigned long));
+      p = ds_context_resize_array(
+          d->context, d->lo, d->capacity, cap, sizeof(unsigned long));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       d->lo = (unsigned long *)p;
-      p = ds_context_realloc(d->context, d->hi, cap * sizeof(unsigned long));
+      p = ds_context_resize_array(
+          d->context, d->hi, d->capacity, cap, sizeof(unsigned long));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       d->hi = (unsigned long *)p;
-      p = ds_context_realloc(d->context, d->left, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          d->context, d->left, d->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       d->left = (size_t *)p;
-      p = ds_context_realloc(d->context, d->right, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          d->context, d->right, d->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       d->right = (size_t *)p;
-      p = ds_context_realloc(d->context, d->height, cap);
+      p = ds_context_resize(d->context, d->height, d->capacity, cap);
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }

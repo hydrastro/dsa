@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/octets.h"
 #include "core/word.h"
 #include <dsa/algorithms/stringology.h>
@@ -208,10 +209,11 @@ static void wm_destroy(void *state, ds_context_t *ctx) {
 
 static ds_status_t wm_build(void **state, const unsigned short *bwt, size_t n,
                             unsigned sigma, ds_context_t *ctx) {
-  fm_wm_t *w = (fm_wm_t *)ds_context_calloc(ctx, 1, sizeof(fm_wm_t));
+  fm_wm_t *w;
   unsigned short *cur, *next, *sw;
   unsigned l, levels = 1;
   size_t i;
+  DS_ALLOC_ZEROED(fm_wm_t, w, ctx, 1);
   if (w == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -390,11 +392,11 @@ const ds_fm_occ_ops_t *ds_fm_occ_wavelet_rrr(void) { return &fm_occ_rrr_ops; }
 
 void ds_fm_config_init(ds_fm_config_t *config) {
   if (config != NULL) {
-    memset(config, 0, sizeof(*config));
+    DS_RESET_OBJECT(ds_fm_config_t, *config);
   }
 }
 
-static void fm_zero(ds_fm_index_t *fm) { memset(fm, 0, sizeof(*fm)); }
+static void fm_zero(ds_fm_index_t *fm) { DS_RESET_OBJECT(ds_fm_index_t, *fm); }
 
 void ds_fm_index_destroy(ds_fm_index_t *fm) {
   if (fm == NULL) {

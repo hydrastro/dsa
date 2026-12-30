@@ -443,8 +443,8 @@ ds_status_t ds_lzw_compress(const unsigned char *in, size_t n,
   z.max = 1UL << max_bits;
   tsize = (size_t)1 << (max_bits + 1);
   z.mask = tsize - 1;
-  z.keys = (unsigned long *)ds_context_alloc(
-      context, 2 * tsize * sizeof(unsigned long));
+  z.keys = (unsigned long *)ds_context_alloc_array(
+      context, tsize, 2 * sizeof(unsigned long));
   if (z.keys == NULL) {
     return DS_ERR_ALLOC;
   }

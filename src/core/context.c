@@ -31,20 +31,24 @@ static void ctx_default_free(void *ptr, void *user) {
 #endif
 
 /* A new context never inherits mutations of the process default. */
-#define CTX_INIT                                                              \
+#define CTX_INIT(options)                                                     \
   { CTX_CALLBACKS, NULL, NULL,                                                \
     {DS_OK, NULL, NULL, NULL, NULL, 0UL, NULL, DS_ERROR_UNCLASSIFIED, NULL, 0}, \
-    0U, CTX_RESOURCE }
+    (options), CTX_RESOURCE }
 
 void ds_context_init(ds_context_t *context) {
-  static const ds_context_t initial = CTX_INIT;
+  static const ds_context_t initial = CTX_INIT(0U);
   if (context != NULL) {
     *context = initial;
   }
 }
 
 ds_context_t *ds_default_context(void) {
-  static ds_context_t context = CTX_INIT;
+#ifdef DS_NO_DEFAULT_LAST_ERROR
+  static ds_context_t context = CTX_INIT(DS_CONTEXT_NO_LAST_ERROR);
+#else
+  static ds_context_t context = CTX_INIT(0U);
+#endif
   return &context;
 }
 
@@ -92,6 +96,26 @@ void *ds_context_alloc_array(ds_context_t *context, size_t count, size_t size) {
   return ds_context_alloc(context, bytes);
 }
 
+void *ds_context_alloc_array_extra(ds_context_t *context, size_t count,
+                                   size_t extra, size_t size) {
+  size_t total;
+  if (!ds_size_add(count, extra, &total)) {
+    DS_CONTEXT_ERROR(context, DS_ERR_OVERFLOW, "ds.alloc/size_overflow",
+                     "context", "Element count overflows size_t");
+    return NULL;
+  }
+  return ds_context_alloc_array(context, total, size);
+}
+
+void *ds_context_alloc_matrix(ds_context_t *context, size_t rows,
+                              size_t columns, size_t size) {
+  size_t count;
+  if (!ctx_bytes(context, rows, columns, &count)) {
+    return NULL;
+  }
+  return ds_context_alloc_array(context, count, size);
+}
+
 void *ds_context_calloc(ds_context_t *context, size_t count, size_t size) {
   void *memory;
   size_t bytes;
@@ -102,9 +126,11 @@ void *ds_context_calloc(ds_context_t *context, size_t count, size_t size) {
     return NULL;
   }
   if (context->calloc == NULL) {
-    DS_CONTEXT_ERROR(context, DS_ERR_UNSUPPORTED, "ds.alloc/calloc_unsupported",
-                     "context", "Allocator callback is unavailable");
-    return NULL;
+    memory = ds_context_alloc(context, bytes);
+    if (memory != NULL && bytes != 0) {
+      memset(memory, 0, bytes);
+    }
+    return memory;
   }
   memory = context->calloc(count, size, context->user);
   if (memory == NULL && bytes != 0) {
@@ -194,7 +220,9 @@ void ds_context_clear_error(ds_context_t *context) {
   if (context == NULL) {
     context = ds_default_context();
   }
-  ds_error_clear(&context->last_error);
+  if ((context->flags & DS_CONTEXT_NO_LAST_ERROR) == 0U) {
+    ds_error_clear(&context->last_error);
+  }
 }
 
 const ds_error_t *ds_context_last_error(const ds_context_t *context) {

@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/core/checked.h>
 #include <dsa/structures/rrb_vector.h>
@@ -230,7 +231,7 @@ void ds_rrb_config_init(ds_rrb_config_t *config, size_t elem_size) {
   if (config == NULL) {
     return;
   }
-  memset(config, 0, sizeof(*config));
+  DS_RESET_OBJECT(ds_rrb_config_t, *config);
   config->elem_size = elem_size;
   config->bits = 5;
 }
@@ -257,7 +258,7 @@ ds_status_t ds_rrb_init(ds_rrb_t *vec, const ds_rrb_config_t *config) {
   if (vec == NULL || config == NULL) {
     return DS_ERR_NULL;
   }
-  memset(vec, 0, sizeof(*vec));
+  DS_RESET_OBJECT(ds_rrb_t, *vec);
   if (config->bits < 2 || config->bits > 8 || config->elem_size == 0 ||
       (config->destroy_elem != NULL && config->copy_elem == NULL)) {
     return DS_ERR_INVALID;
@@ -943,8 +944,8 @@ ds_status_t ds_rrb_split(const ds_rrb_t *vec, size_t at, ds_rrb_t *left,
   if (at > vec->size) {
     return DS_ERR_RANGE;
   }
-  memset(&l, 0, sizeof(l));
-  memset(&r, 0, sizeof(r));
+  DS_RESET_OBJECT(ds_rrb_t, l);
+  DS_RESET_OBJECT(ds_rrb_t, r);
   st = ds_rrb_slice(vec, 0, at, &l);
   if (st == DS_OK) {
     st = ds_rrb_slice(vec, at, vec->size, &r);
@@ -979,9 +980,9 @@ ds_status_t ds_rrb_insert(const ds_rrb_t *vec, size_t at, const void *elem,
   if (at == vec->size) {
     return ds_rrb_push_back(vec, elem, out);
   }
-  memset(&l, 0, sizeof(l));
-  memset(&r, 0, sizeof(r));
-  memset(&lx, 0, sizeof(lx));
+  DS_RESET_OBJECT(ds_rrb_t, l);
+  DS_RESET_OBJECT(ds_rrb_t, r);
+  DS_RESET_OBJECT(ds_rrb_t, lx);
   st = ds_rrb_split(vec, at, &l, &r);
   if (st != DS_OK) {
     return st;
@@ -989,7 +990,7 @@ ds_status_t ds_rrb_insert(const ds_rrb_t *vec, size_t at, const void *elem,
   st = ds_rrb_push_back(&l, elem, &lx);
   if (st == DS_OK) {
     ds_rrb_t res;
-    memset(&res, 0, sizeof(res));
+    DS_RESET_OBJECT(ds_rrb_t, res);
     st = ds_rrb_concat(&lx, &r, &res);
     if (st == DS_OK) {
       rb_assign(out, vec, NULL, res.root, res.height, res.size, vec->config);
@@ -1013,9 +1014,9 @@ ds_status_t ds_rrb_remove(const ds_rrb_t *vec, size_t at, void *out_elem,
   if (at >= vec->size) {
     return DS_ERR_RANGE;
   }
-  memset(&l, 0, sizeof(l));
-  memset(&r, 0, sizeof(r));
-  memset(&res, 0, sizeof(res));
+  DS_RESET_OBJECT(ds_rrb_t, l);
+  DS_RESET_OBJECT(ds_rrb_t, r);
+  DS_RESET_OBJECT(ds_rrb_t, res);
   st = ds_rrb_slice(vec, 0, at, &l);
   if (st == DS_OK) {
     st = ds_rrb_slice(vec, at + 1, vec->size, &r);
@@ -1042,7 +1043,7 @@ void ds_rrb_iter_init(ds_rrb_iter_t *it, const ds_rrb_t *vec, size_t start) {
   if (it == NULL) {
     return;
   }
-  memset(it, 0, sizeof(*it));
+  DS_RESET_OBJECT(ds_rrb_iter_t, *it);
   it->vec = vec;
   it->index = start;
 }

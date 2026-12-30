@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/image64.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/paged_btree.h>
@@ -172,7 +173,7 @@ ds_status_t ds_pbtree_open(ds_pbtree_t *tree, ds_pager_t *pager,
   if (tree == NULL || pager == NULL || pager->store == NULL) {
     return DS_ERR_NULL;
   }
-  memset(tree, 0, sizeof(*tree));
+  DS_RESET_OBJECT(ds_pbtree_t, *tree);
   ps = pager->store->page_size;
   if (DS_ULONG_BITS > 64U) {
     return DS_ERR_UNSUPPORTED;
@@ -870,7 +871,7 @@ ds_status_t ds_pbtree_iter_init(ds_pbtree_iter_t *it, ds_pbtree_t *tree,
   if (it == NULL || tree == NULL || tree->pager == NULL) {
     return DS_ERR_NULL;
   }
-  memset(it, 0, sizeof(*it));
+  DS_RESET_OBJECT(ds_pbtree_iter_t, *it);
   it->tree = tree;
   it->leaves_left = ds_pager_page_count(tree->pager);
   it->value = (unsigned char *)ds_context_alloc(
@@ -914,7 +915,7 @@ void ds_pbtree_iter_destroy(ds_pbtree_iter_t *it) {
     return;
   }
   ds_context_free(it->tree->pager->context, it->value);
-  memset(it, 0, sizeof(*it));
+  DS_RESET_OBJECT(ds_pbtree_iter_t, *it);
 }
 
 /* ---- verification ---- */

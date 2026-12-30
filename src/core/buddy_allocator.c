@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/buddy_allocator.h>
 #include <dsa/core/platform.h>
 #include <string.h>
@@ -41,7 +42,7 @@ ds_status_t ds_buddy_init(ds_buddy_t *b, void *buffer, size_t min_block,
       max_order >= DS_SIZE_BITS - 1U) {
     return DS_ERR_INVALID;
   }
-  memset(b, 0, sizeof(*b));
+  DS_RESET_OBJECT(ds_buddy_t, *b);
   b->min_block = min_block;
   b->max_order = max_order;
   b->blocks = (size_t)1 << max_order;
@@ -50,15 +51,18 @@ ds_status_t ds_buddy_init(ds_buddy_t *b, void *buffer, size_t min_block,
       b->blocks > ((size_t)-1) / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  b->next = (size_t *)ds_context_alloc(context, b->blocks * sizeof(size_t));
-  b->prev = (size_t *)ds_context_alloc(context, b->blocks * sizeof(size_t));
+  b->next = (size_t *)ds_context_alloc_array(
+      context, b->blocks, sizeof(size_t));
+  b->prev = (size_t *)ds_context_alloc_array(
+      context, b->blocks, sizeof(size_t));
   b->order = (unsigned char *)ds_context_alloc(context, b->blocks);
   b->state = (unsigned char *)ds_context_calloc(context, b->blocks, 1);
   b->head =
-      (size_t *)ds_context_alloc(context, (max_order + 1) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(
+          context, max_order, 1, sizeof(size_t));
   if (buffer == NULL) {
     b->arena =
-        (unsigned char *)ds_context_alloc(context, b->blocks * min_block);
+        (unsigned char *)ds_context_alloc_array(context, b->blocks, min_block);
     b->owns_arena = true;
   } else {
     b->arena = (unsigned char *)buffer;
@@ -88,7 +92,7 @@ void ds_buddy_destroy(ds_buddy_t *b) {
   if (b->owns_arena) {
     ds_context_free(b->context, b->arena);
   }
-  memset(b, 0, sizeof(*b));
+  DS_RESET_OBJECT(ds_buddy_t, *b);
 }
 
 static size_t bd_order_for(const ds_buddy_t *b, size_t size) {

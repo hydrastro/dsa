@@ -95,6 +95,9 @@ void ds_indexed_heap_clear(ds_indexed_heap_t *heap);
 size_t ds_indexed_heap_size(const ds_indexed_heap_t *heap);
 bool ds_indexed_heap_is_empty(const ds_indexed_heap_t *heap);
 size_t ds_indexed_heap_max_ids(const ds_indexed_heap_t *heap);
+/* Growth stages all three arrays before releasing the old storage.
+ * Failed growth preserves borrowed key pointers. Successful growth
+ * invalidates them. Shrinking past a live ID returns DS_ERR_STATE. */
 ds_status_t ds_indexed_heap_set_max_ids(ds_indexed_heap_t *heap,
                                         size_t max_ids);
 

@@ -1,3 +1,5 @@
+#include "core/reset.h"
+#include "core/distance.h"
 #include <dsa/algorithms/graph_view.h>
 #include <dsa/core/checked.h>
 #include <dsa/structures/indexed_heap.h>
@@ -102,16 +104,33 @@ static void *g_alloc(ds_context_t *context, size_t count, size_t size) {
   if (count > ((size_t)-1) / size) {
     return NULL;
   }
-  return ds_context_alloc(context, count * size);
+  return ds_context_alloc_array(context, count, size);
 }
 
 static void g_edge(const ds_gview_t *g, size_t v, size_t i, size_t *to,
                    double *w) {
   double weight = 1.0;
+  *to = G_NONE;
   g->edge(g->graph, v, i, to, &weight);
   if (w != NULL) {
     *w = weight;
   }
+}
+
+static ds_status_t g_validate(const ds_gview_t *g, bool weighted) {
+  size_t width = sizeof(size_t);
+  if (g->vertex_count && (g->degree == NULL || g->edge == NULL)) {
+    return DS_ERR_INVALID;
+  }
+  if (weighted && sizeof(double) > width) {
+    width = sizeof(double);
+  }
+  return g->vertex_count > (size_t)-1 / width ? DS_ERR_OVERFLOW : DS_OK;
+}
+
+static bool g_path_sum(double a, double b, double *out) {
+  /* HUGE_VAL may be finite. Never report a reachable vertex as absent. */
+  return ds_distance_add(a, b, out) && *out < HUGE_VAL;
 }
 
 ds_status_t ds_gview_bfs(const ds_gview_t *g, size_t source, size_t *out_hops,
@@ -125,6 +144,12 @@ ds_status_t ds_gview_bfs(const ds_gview_t *g, size_t source, size_t *out_hops,
   size_t to;
   if (g == NULL || out_hops == NULL) {
     return DS_ERR_NULL;
+  }
+  {
+    ds_status_t check = g_validate(g, false);
+    if (check != DS_OK) {
+      return check;
+    }
   }
   if (source >= g->vertex_count) {
     return DS_ERR_RANGE;
@@ -146,7 +171,11 @@ ds_status_t ds_gview_bfs(const ds_gview_t *g, size_t source, size_t *out_hops,
     d = g->degree(g->graph, v);
     for (i = 0; i < d; i++) {
       g_edge(g, v, i, &to, NULL);
-      if (to < g->vertex_count && out_hops[to] == G_NONE) {
+      if (to >= g->vertex_count) {
+        ds_context_free(context, queue);
+        return DS_ERR_CALLBACK;
+      }
+      if (out_hops[to] == G_NONE) {
         out_hops[to] = out_hops[v] + 1;
         if (out_parent != NULL) {
           out_parent[to] = v;
@@ -191,6 +220,12 @@ ds_status_t ds_gview_dijkstra(const ds_gview_t *g, size_t source,
   if (g == NULL || out_dist == NULL) {
     return DS_ERR_NULL;
   }
+  {
+    ds_status_t check = g_validate(g, true);
+    if (check != DS_OK) {
+      return check;
+    }
+  }
   if (source >= g->vertex_count) {
     return DS_ERR_RANGE;
   }
@@ -205,27 +240,41 @@ ds_status_t ds_gview_dijkstra(const ds_gview_t *g, size_t source,
     }
   }
   out_dist[source] = 0.0;
-  ds_indexed_heap_push(&heap, source, &out_dist[source]);
-  while (ds_indexed_heap_pop(&heap, &v, &dv) == DS_OK) {
+  status = ds_indexed_heap_push(&heap, source, &out_dist[source]);
+  while (status == DS_OK && !ds_indexed_heap_is_empty(&heap)) {
+    status = ds_indexed_heap_pop(&heap, &v, &dv);
+    if (status != DS_OK) {
+      break;
+    }
     d = g->degree(g->graph, v);
-    for (i = 0; i < d; i++) {
+    for (i = 0; i < d && status == DS_OK; i++) {
       g_edge(g, v, i, &to, &w);
-      if (w < 0) {
-        ds_indexed_heap_destroy(&heap);
-        return DS_ERR_INVALID; /* Dijkstra needs non-negative weights */
+      if (to >= g->vertex_count) {
+        status = DS_ERR_CALLBACK;
+        break;
       }
-      cand = dv + w;
-      if (to < g->vertex_count && cand < out_dist[to]) {
+      if (!(w >= 0.0 && w <= DBL_MAX)) {
+        status = DS_ERR_INVALID;
+        break;
+      }
+      if (out_dist[to] <= dv) {
+        continue;
+      }
+      if (!g_path_sum(dv, w, &cand)) {
+        status = DS_ERR_OVERFLOW;
+        break;
+      }
+      if (cand < out_dist[to]) {
         out_dist[to] = cand;
         if (out_parent != NULL) {
           out_parent[to] = v;
         }
-        ds_indexed_heap_push_or_update(&heap, to, &cand);
+        status = ds_indexed_heap_push_or_update(&heap, to, &cand);
       }
     }
   }
   ds_indexed_heap_destroy(&heap);
-  return DS_OK;
+  return status;
 }
 
 ds_status_t ds_gview_bellman_ford(const ds_gview_t *g, size_t source,
@@ -240,6 +289,12 @@ ds_status_t ds_gview_bellman_ford(const ds_gview_t *g, size_t source,
   bool changed = true;
   if (g == NULL || out_dist == NULL) {
     return DS_ERR_NULL;
+  }
+  {
+    ds_status_t check = g_validate(g, true);
+    if (check != DS_OK) {
+      return check;
+    }
   }
   if (source >= g->vertex_count) {
     return DS_ERR_RANGE;
@@ -260,9 +315,19 @@ ds_status_t ds_gview_bellman_ford(const ds_gview_t *g, size_t source,
       }
       d = g->degree(g->graph, v);
       for (i = 0; i < d; i++) {
+        double cand;
         g_edge(g, v, i, &to, &w);
-        if (to < g->vertex_count && out_dist[v] + w < out_dist[to]) {
-          out_dist[to] = out_dist[v] + w;
+        if (to >= g->vertex_count) {
+          return DS_ERR_CALLBACK;
+        }
+        if (!ds_weight_finite(w)) {
+          return DS_ERR_INVALID;
+        }
+        if (!g_path_sum(out_dist[v], w, &cand)) {
+          return DS_ERR_OVERFLOW;
+        }
+        if (cand < out_dist[to]) {
+          out_dist[to] = cand;
           if (out_parent != NULL) {
             out_parent[to] = v;
           }
@@ -290,6 +355,12 @@ ds_status_t ds_gview_topological_sort(const ds_gview_t *g, size_t *out_order,
   if (g == NULL || out_order == NULL) {
     return DS_ERR_NULL;
   }
+  {
+    ds_status_t check = g_validate(g, false);
+    if (check != DS_OK) {
+      return check;
+    }
+  }
   n = g->vertex_count;
   indegree = (size_t *)g_alloc(context, n, sizeof(size_t));
   if (indegree == NULL) {
@@ -300,9 +371,11 @@ ds_status_t ds_gview_topological_sort(const ds_gview_t *g, size_t *out_order,
     d = g->degree(g->graph, v);
     for (i = 0; i < d; i++) {
       g_edge(g, v, i, &to, NULL);
-      if (to < n) {
-        indegree[to]++;
+      if (to >= n || indegree[to] == (size_t)-1) {
+        ds_context_free(context, indegree);
+        return to >= n ? DS_ERR_CALLBACK : DS_ERR_OVERFLOW;
       }
+      indegree[to]++;
     }
   }
   /* Kahn's algorithm, using out_order itself as the queue. */
@@ -316,7 +389,11 @@ ds_status_t ds_gview_topological_sort(const ds_gview_t *g, size_t *out_order,
     d = g->degree(g->graph, v);
     for (i = 0; i < d; i++) {
       g_edge(g, v, i, &to, NULL);
-      if (to < n && --indegree[to] == 0) {
+      if (to >= n || indegree[to] == 0) {
+        ds_context_free(context, indegree);
+        return DS_ERR_CALLBACK;
+      }
+      if (--indegree[to] == 0) {
         out_order[tail++] = to;
       }
     }
@@ -338,12 +415,19 @@ ds_status_t ds_gview_scc(const ds_gview_t *g, size_t *out_component,
   size_t sp = 0;
   size_t fp = 0;
   size_t components = 0;
+  ds_status_t status = DS_OK;
   size_t s;
   size_t v;
   size_t w;
   size_t u;
   if (g == NULL || out_component == NULL) {
     return DS_ERR_NULL;
+  }
+  {
+    ds_status_t check = g_validate(g, false);
+    if (check != DS_OK) {
+      return check;
+    }
   }
   n = g->vertex_count;
   index = (size_t *)g_alloc(context, n, sizeof(size_t));
@@ -381,7 +465,8 @@ ds_status_t ds_gview_scc(const ds_gview_t *g, size_t *out_component,
       if (frame_i[fp - 1] < g->degree(g->graph, v)) {
         g_edge(g, v, frame_i[fp - 1]++, &w, NULL);
         if (w >= n) {
-          continue;
+          status = DS_ERR_CALLBACK;
+          goto scc_done;
         }
         if (index[w] == G_NONE) {
           index[w] = low[w] = counter++;
@@ -414,13 +499,14 @@ ds_status_t ds_gview_scc(const ds_gview_t *g, size_t *out_component,
   if (out_count != NULL) {
     *out_count = components;
   }
+scc_done:
   ds_context_free(context, index);
   ds_context_free(context, low);
   ds_context_free(context, stack);
   ds_context_free(context, frame_v);
   ds_context_free(context, frame_i);
   ds_context_free(context, on_stack);
-  return DS_OK;
+  return status;
 }
 
 ds_status_t ds_gview_bipartite(const ds_gview_t *g, unsigned char *out_side,
@@ -438,6 +524,12 @@ ds_status_t ds_gview_bipartite(const ds_gview_t *g, unsigned char *out_side,
   bool ok = true;
   if (g == NULL || out_side == NULL || out_bipartite == NULL) {
     return DS_ERR_NULL;
+  }
+  {
+    ds_status_t check = g_validate(g, false);
+    if (check != DS_OK) {
+      return check;
+    }
   }
   n = g->vertex_count;
   queue = (size_t *)g_alloc(context, n, sizeof(size_t));
@@ -463,7 +555,9 @@ ds_status_t ds_gview_bipartite(const ds_gview_t *g, unsigned char *out_side,
       for (i = 0; i < d; i++) {
         g_edge(g, v, i, &to, NULL);
         if (to >= n) {
-          continue;
+          ds_context_free(context, queue);
+          ds_context_free(context, seen);
+          return DS_ERR_CALLBACK;
         }
         if (!seen[to]) {
           seen[to] = 1;
@@ -499,6 +593,12 @@ ds_status_t ds_gview_prim(const ds_gview_t *g, size_t *out_parent,
   if (g == NULL || out_parent == NULL) {
     return DS_ERR_NULL;
   }
+  {
+    ds_status_t check = g_validate(g, true);
+    if (check != DS_OK) {
+      return check;
+    }
+  }
   n = g->vertex_count;
   status = g_heap(&heap, n, context);
   if (status != DS_OK) {
@@ -518,42 +618,65 @@ ds_status_t ds_gview_prim(const ds_gview_t *g, size_t *out_parent,
     out_parent[v] = G_NONE;
   }
   /* One tree per connected component (a minimum spanning forest). */
-  for (s = 0; s < n; s++) {
+  for (s = 0; s < n && status == DS_OK; s++) {
     if (done[s]) {
       continue;
     }
     best[s] = 0.0;
-    ds_indexed_heap_push(&heap, s, &best[s]);
-    while (ds_indexed_heap_pop(&heap, &v, &key) == DS_OK) {
+    status = ds_indexed_heap_push(&heap, s, &best[s]);
+    while (status == DS_OK && !ds_indexed_heap_is_empty(&heap)) {
+      status = ds_indexed_heap_pop(&heap, &v, &key);
+      if (status != DS_OK) {
+        break;
+      }
       done[v] = 1;
-      total += key;
+      if (out_total != NULL && !ds_distance_add(total, key, &total)) {
+        status = DS_ERR_OVERFLOW;
+        break;
+      }
       d = g->degree(g->graph, v);
-      for (i = 0; i < d; i++) {
+      for (i = 0; i < d && status == DS_OK; i++) {
         g_edge(g, v, i, &to, &w);
-        if (to < n && !done[to] && w < best[to]) {
+        if (to >= n || !ds_weight_finite(w)) {
+          status = to >= n ? DS_ERR_CALLBACK : DS_ERR_INVALID;
+          break;
+        }
+        if (!done[to] && (out_parent[to] == G_NONE || w < best[to])) {
           best[to] = w;
           out_parent[to] = v;
-          ds_indexed_heap_push_or_update(&heap, to, &w);
+          status = ds_indexed_heap_push_or_update(&heap, to, &w);
         }
       }
     }
   }
-  if (out_total != NULL) {
+  if (status == DS_OK && out_total != NULL) {
     *out_total = total;
   }
   ds_context_free(context, done);
   ds_context_free(context, best);
   ds_indexed_heap_destroy(&heap);
-  return DS_OK;
+  return status;
 }
 
-void ds_gview_floyd_warshall(double *dist, size_t n, size_t *out_next) {
+ds_status_t ds_gview_floyd_warshall(double *dist, size_t n,
+                                    size_t *out_next) {
   size_t i;
   size_t j;
   size_t k;
   double via;
+  size_t cells;
   if (dist == NULL) {
-    return;
+    return DS_ERR_NULL;
+  }
+  if (!ds_size_mul(n, n, &cells) ||
+      cells > (size_t)-1 / sizeof(*dist) ||
+      (out_next != NULL && cells > (size_t)-1 / sizeof(*out_next))) {
+    return DS_ERR_OVERFLOW;
+  }
+  for (i = 0; i < cells; i++) {
+    if (!ds_weight_finite(dist[i]) && !(dist[i] >= HUGE_VAL)) {
+      return DS_ERR_INVALID;
+    }
   }
   if (out_next != NULL) {
     for (i = 0; i < n; i++) {
@@ -569,7 +692,12 @@ void ds_gview_floyd_warshall(double *dist, size_t n, size_t *out_next) {
         continue;
       }
       for (j = 0; j < n; j++) {
-        via = dist[i * n + k] + dist[k * n + j];
+        if (dist[k * n + j] >= HUGE_VAL) {
+          continue;
+        }
+        if (!g_path_sum(dist[i * n + k], dist[k * n + j], &via)) {
+          return DS_ERR_OVERFLOW;
+        }
         if (via < dist[i * n + j]) {
           dist[i * n + j] = via;
           if (out_next != NULL) {
@@ -579,6 +707,7 @@ void ds_gview_floyd_warshall(double *dist, size_t n, size_t *out_next) {
       }
     }
   }
+  return DS_OK;
 }
 
 size_t ds_gview_path(const size_t *parent, size_t target, size_t *out_path,
@@ -587,7 +716,17 @@ size_t ds_gview_path(const size_t *parent, size_t target, size_t *out_path,
   size_t v = target;
   size_t i;
   size_t tmp;
+  size_t slow = target;
+  if (parent == NULL) {
+    return 0;
+  }
   while (v != G_NONE) {
+    if (length != 0 && (length & 1U) == 0) {
+      slow = parent[slow];
+    }
+    if (length != 0 && slow == v) {
+      return 0;
+    }
     if (out_path != NULL && length < capacity) {
       out_path[length] = v;
     }
@@ -609,7 +748,7 @@ size_t ds_gview_path(const size_t *parent, size_t target, size_t *out_path,
 
 void ds_gview_policy_init(ds_gview_policy_t *policy) {
   if (policy != NULL) {
-    memset(policy, 0, sizeof(*policy));
+    DS_RESET_OBJECT(ds_gview_policy_t, *policy);
   }
 }
 
@@ -618,7 +757,7 @@ ds_status_t ds_gview_workspace_init(ds_gview_workspace_t *w, size_t vertices,
   if (w == NULL) {
     return DS_ERR_NULL;
   }
-  memset(w, 0, sizeof(*w));
+  DS_RESET_OBJECT(ds_gview_workspace_t, *w);
   w->context = context != NULL ? context : ds_default_context();
   return ds_gview_workspace_reserve(w, vertices);
 }
@@ -640,21 +779,29 @@ ds_status_t ds_gview_workspace_reserve(ds_gview_workspace_t *w,
       !ds_size_mul(vertices, sizeof(double), &kb)) {
     return DS_ERR_OVERFLOW;
   }
-  h = ds_context_realloc(w->context, w->handle, hb);
+  /* Scratch is overwritten at the start of every run. Only publish
+   * the new buffers once all three allocations have succeeded. */
+  h = ds_context_alloc(w->context, hb);
   if (h == NULL) {
     return DS_ERR_ALLOC;
   }
-  w->handle = (ds_pq_handle_t *)h;
-  s = ds_context_realloc(w->context, w->state, vertices);
+  s = ds_context_alloc(w->context, vertices);
   if (s == NULL) {
+    ds_context_free(w->context, h);
     return DS_ERR_ALLOC;
   }
-  w->state = (unsigned char *)s;
-  k = ds_context_realloc(w->context, w->key, kb);
+  k = ds_context_alloc(w->context, kb);
   if (k == NULL) {
+    ds_context_free(w->context, s);
+    ds_context_free(w->context, h);
     return DS_ERR_ALLOC;
   }
-  w->key = (double *)k;
+  ds_context_free(w->context, w->handle);
+  ds_context_free(w->context, w->state);
+  ds_context_free(w->context, w->key);
+  w->handle = h;
+  w->state = s;
+  w->key = k;
   w->capacity = vertices;
   return DS_OK;
 }
@@ -666,7 +813,7 @@ void ds_gview_workspace_destroy(ds_gview_workspace_t *w) {
   ds_context_free(w->context, w->handle);
   ds_context_free(w->context, w->state);
   ds_context_free(w->context, w->key);
-  memset(w, 0, sizeof(*w));
+  DS_RESET_OBJECT(ds_gview_workspace_t, *w);
 }
 
 typedef struct gv_item {
@@ -706,7 +853,7 @@ static ds_status_t gv_begin(gv_run_t *r, size_t n,
     ds_gview_policy_init(&defaults);
     policy = &defaults;
   }
-  memset(r, 0, sizeof(*r));
+  DS_RESET_OBJECT(gv_run_t, *r);
   if (policy->workspace != NULL) {
     r->ws = policy->workspace;
     st = ds_gview_workspace_reserve(r->ws, n);
@@ -725,8 +872,17 @@ static ds_status_t gv_begin(gv_run_t *r, size_t n,
     }
     return st;
   }
-  /* a failed reservation only costs growth later */
-  (void)ds_pq_reserve(&r->pq, n);
+  /* Avoid preallocating unreachable vertices on bounded resources. */
+  if ((r->pq.context->resource & DS_RESOURCE_BOUNDED) == 0) {
+    st = ds_pq_reserve(&r->pq, n);
+    if (st != DS_OK) {
+      ds_pq_destroy(&r->pq);
+      if (r->ws == &r->local) {
+        ds_gview_workspace_destroy(&r->local);
+      }
+      return st;
+    }
+  }
   if (n > 0) {
     memset(r->ws->state, GV_UNSEEN, n);
   }
@@ -752,6 +908,18 @@ static ds_status_t gv_offer(gv_run_t *r, size_t v, double key) {
   return ds_pq_push(&r->pq, &it, &r->ws->handle[v]);
 }
 
+static ds_status_t gv_pop(gv_run_t *r, size_t n, gv_item_t *it) {
+  ds_status_t st = ds_pq_pop(&r->pq, it);
+  if (st == DS_EMPTY && !ds_pq_is_empty(&r->pq)) {
+    return DS_ERR_CALLBACK;
+  }
+  if (st == DS_OK &&
+      (it->vertex >= n || r->ws->state[it->vertex] != GV_QUEUED)) {
+    return DS_ERR_CALLBACK;
+  }
+  return st;
+}
+
 ds_status_t ds_gview_dijkstra_with(const ds_gview_t *g, size_t source,
                                    double *out_dist, size_t *out_parent,
                                    const ds_gview_policy_t *policy) {
@@ -762,6 +930,12 @@ ds_status_t ds_gview_dijkstra_with(const ds_gview_t *g, size_t source,
   size_t v;
   if (g == NULL || out_dist == NULL) {
     return DS_ERR_NULL;
+  }
+  {
+    ds_status_t check = g_validate(g, true);
+    if (check != DS_OK) {
+      return check;
+    }
   }
   n = g->vertex_count;
   if (source >= n) {
@@ -783,7 +957,7 @@ ds_status_t ds_gview_dijkstra_with(const ds_gview_t *g, size_t source,
     size_t u;
     size_t d;
     size_t i;
-    st = ds_pq_pop(&r.pq, &it);
+    st = gv_pop(&r, n, &it);
     if (st == DS_EMPTY) {
       st = DS_OK;
       break;
@@ -799,14 +973,21 @@ ds_status_t ds_gview_dijkstra_with(const ds_gview_t *g, size_t source,
       double w;
       double cand;
       g_edge(g, u, i, &to, &w);
-      if (w < 0) {
+      if (to >= n) {
+        st = DS_ERR_CALLBACK;
+        break;
+      }
+      if (!(w >= 0.0 && w <= DBL_MAX)) {
         st = DS_ERR_INVALID; /* Dijkstra needs non-negative weights */
         break;
       }
-      if (to >= n || r.ws->state[to] == GV_DONE) {
+      if (r.ws->state[to] == GV_DONE || out_dist[to] <= out_dist[u]) {
         continue;
       }
-      cand = out_dist[u] + w;
+      if (!g_path_sum(out_dist[u], w, &cand)) {
+        st = DS_ERR_OVERFLOW;
+        break;
+      }
       if (cand < out_dist[to]) {
         out_dist[to] = cand;
         if (out_parent != NULL) {
@@ -833,6 +1014,12 @@ ds_status_t ds_gview_prim_with(const ds_gview_t *g, size_t *out_parent,
   if (g == NULL || out_parent == NULL) {
     return DS_ERR_NULL;
   }
+  {
+    ds_status_t check = g_validate(g, true);
+    if (check != DS_OK) {
+      return check;
+    }
+  }
   n = g->vertex_count;
   st = gv_begin(&r, n, policy);
   if (st != DS_OK) {
@@ -852,7 +1039,7 @@ ds_status_t ds_gview_prim_with(const ds_gview_t *g, size_t *out_parent,
     while (st == DS_OK) {
       size_t d;
       size_t i;
-      st = ds_pq_pop(&r.pq, &it);
+      st = gv_pop(&r, n, &it);
       if (st == DS_EMPTY) {
         st = DS_OK;
         break;
@@ -862,13 +1049,21 @@ ds_status_t ds_gview_prim_with(const ds_gview_t *g, size_t *out_parent,
       }
       v = it.vertex;
       r.ws->state[v] = GV_DONE;
-      total += it.key;
+      if (out_total != NULL && !ds_distance_add(total, it.key, &total)) {
+        st = DS_ERR_OVERFLOW;
+        break;
+      }
       d = g->degree(g->graph, v);
       for (i = 0; i < d && st == DS_OK; i++) {
         size_t to;
         double w;
         g_edge(g, v, i, &to, &w);
-        if (to < n && r.ws->state[to] != GV_DONE && w < r.ws->key[to]) {
+        if (to >= n || !ds_weight_finite(w)) {
+          st = to >= n ? DS_ERR_CALLBACK : DS_ERR_INVALID;
+          break;
+        }
+        if (r.ws->state[to] == GV_UNSEEN ||
+            (r.ws->state[to] == GV_QUEUED && w < r.ws->key[to])) {
           r.ws->key[to] = w;
           out_parent[to] = v;
           st = gv_offer(&r, to, w);
@@ -898,6 +1093,12 @@ ds_status_t ds_gview_astar_with(const ds_gview_t *g, size_t source,
   if (g == NULL || out_dist == NULL) {
     return DS_ERR_NULL;
   }
+  {
+    ds_status_t check = g_validate(g, true);
+    if (check != DS_OK) {
+      return check;
+    }
+  }
   n = g->vertex_count;
   if (source >= n || target >= n) {
     return DS_ERR_RANGE;
@@ -914,14 +1115,16 @@ ds_status_t ds_gview_astar_with(const ds_gview_t *g, size_t source,
   }
   out_dist[source] = 0.0;
   hs = heuristic == NULL || source == target ? 0.0 : heuristic(source, user);
-  if (hs < HUGE_VAL) {
+  if (!ds_weight_finite(hs) && !(hs >= HUGE_VAL)) {
+    st = DS_ERR_CALLBACK;
+  } else if (hs < HUGE_VAL) {
     st = gv_offer(&r, source, hs);
   }
   while (st == DS_OK) {
     size_t u;
     size_t d;
     size_t i;
-    st = ds_pq_pop(&r.pq, &it);
+    st = gv_pop(&r, n, &it);
     if (st == DS_EMPTY) {
       st = DS_OK;
       break;
@@ -942,14 +1145,18 @@ ds_status_t ds_gview_astar_with(const ds_gview_t *g, size_t source,
       double cand;
       double h;
       g_edge(g, u, i, &to, &w);
-      if (w < 0) {
+      if (to >= n) {
+        st = DS_ERR_CALLBACK;
+        break;
+      }
+      if (!(w >= 0.0 && w <= DBL_MAX)) {
         st = DS_ERR_INVALID;
         break;
       }
-      if (to >= n) {
-        continue;
+      if (!g_path_sum(out_dist[u], w, &cand)) {
+        st = DS_ERR_OVERFLOW;
+        break;
       }
-      cand = out_dist[u] + w;
       if (!(cand < out_dist[to])) {
         continue;
       }
@@ -958,13 +1165,21 @@ ds_status_t ds_gview_astar_with(const ds_gview_t *g, size_t source,
       if (out_parent != NULL) {
         out_parent[to] = u;
       }
-      if (!(h < HUGE_VAL)) {
+      if (!ds_weight_finite(h) && !(h >= HUGE_VAL)) {
+        st = DS_ERR_CALLBACK;
+        break;
+      }
+      if (h >= HUGE_VAL) {
         continue; /* the target is unreachable from there */
       }
       if (r.ws->state[to] == GV_DONE) {
         r.ws->state[to] = GV_UNSEEN; /* reopened by an inconsistent h */
       }
-      st = gv_offer(&r, to, cand + h);
+      if (!ds_distance_add(cand, h, &cand)) {
+        st = DS_ERR_OVERFLOW;
+        break;
+      }
+      st = gv_offer(&r, to, cand);
     }
   }
   gv_end(&r);

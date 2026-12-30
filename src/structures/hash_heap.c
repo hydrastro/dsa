@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/hash_heap.h>
 #include <string.h>
 
@@ -20,7 +21,7 @@ ds_status_t ds_hash_heap_init(ds_hash_heap_t *h, size_t key_size,
   if (key_size == 0 || prio_size == 0 || key_size > ((size_t)-1) - prio_size) {
     return DS_ERR_INVALID;
   }
-  memset(h, 0, sizeof(*h));
+  DS_RESET_OBJECT(ds_hash_heap_t, *h);
   h->key_size = key_size;
   h->prio_size = prio_size;
   h->hash = hash;
@@ -181,12 +182,14 @@ ds_status_t ds_hash_heap_push(ds_hash_heap_t *h, const void *key,
         cap > ((size_t)-1) / h->prio_size) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_realloc(h->context, h->keys, cap * h->key_size);
+    p = ds_context_resize_array(
+        h->context, h->keys, h->capacity, cap, h->key_size);
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
     h->keys = (unsigned char *)p;
-    p = ds_context_realloc(h->context, h->prios, cap * h->prio_size);
+    p = ds_context_resize_array(
+        h->context, h->prios, h->capacity, cap, h->prio_size);
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }

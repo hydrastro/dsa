@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/ab_tree.h>
 #include <string.h>
@@ -79,7 +80,7 @@ ds_status_t ds_ab_init(ds_ab_tree_t *t, size_t a, size_t b, size_t item_size,
   if (t == NULL || compare == NULL) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_ab_tree_t, *t);
   if (a < 2 || b < 2 * a - 1 || item_size == 0) {
     return DS_ERR_INVALID;
   }
@@ -149,7 +150,7 @@ void ds_ab_destroy(ds_ab_tree_t *t) {
     ds_context_free(t->context, x);
   }
   ds_context_free(t->context, t->scratch);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_ab_tree_t, *t);
 }
 
 /* ---- searching ---- */
@@ -1109,7 +1110,7 @@ ds_status_t ds_ab_split(ds_ab_tree_t *t, const void *key,
   if (st != DS_OK) {
     return st;
   }
-  sepl = (unsigned char *)ds_context_alloc(t->context, 2 * t->item_size);
+  sepl = (unsigned char *)ds_context_alloc_array(t->context, 2, t->item_size);
   if (sepl == NULL) {
     return DS_ERR_ALLOC;
   }

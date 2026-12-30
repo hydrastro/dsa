@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/structures/yfast_trie.h>
 #include <limits.h>
@@ -20,7 +21,7 @@ static ds_status_t yf_grow(ds_yfast_t *t) {
   if (capacity > ((size_t)-1) / stride) {
     return DS_ERR_OVERFLOW;
   }
-  ids = (size_t *)ds_context_alloc(t->context, capacity * sizeof(*ids));
+  ids = (size_t *)ds_context_alloc_array(t->context, capacity, sizeof(*ids));
   if (ids == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -84,7 +85,7 @@ ds_status_t ds_yfast_init_buckets(ds_yfast_t *t, unsigned bits,
   if (t == NULL) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_yfast_t, *t);
   if (bits == 0 || bits > YF_MAXBITS ||
       (bucket_ops != NULL &&
        (bucket_ops->split == NULL || bucket_ops->join == NULL))) {
@@ -121,7 +122,7 @@ void ds_yfast_destroy(ds_yfast_t *t) {
   ds_context_free(t->context, t->buckets);
   ds_context_free(t->context, t->free_ids);
   ds_xfast_destroy(&t->reps);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_yfast_t, *t);
 }
 
 size_t ds_yfast_size(const ds_yfast_t *t) { return t == NULL ? 0 : t->count; }

@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/treap.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,7 +30,7 @@ static ds_treap_t *tr_create(int (*compare)(ds_treap_node_t *,
   if (t == NULL) {
     return NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_treap_t, *t);
   t->context = context != NULL ? context : ds_default_context();
 
   t->compare = compare;
@@ -58,7 +59,7 @@ static ds_treap_t *tr_create(int (*compare)(ds_treap_node_t *,
 
 void ds_treap_config_init(ds_treap_config_t *config) {
   if (config != NULL) {
-    memset(config, 0, sizeof(*config));
+    DS_RESET_OBJECT(ds_treap_config_t, *config);
   }
 }
 
@@ -482,7 +483,7 @@ ds_status_t ds_treap_clone_with(const ds_treap_t *t, ds_treap_clone_fn clone,
   if (t == NULL || clone == NULL || destroy == NULL) {
     return DS_ERR_NULL;
   }
-  memset(&callbacks, 0, sizeof(callbacks));
+  DS_RESET_OBJECT(tr_clone_callbacks_t, callbacks);
   callbacks.clone = clone;
   callbacks.destroy = destroy;
   callbacks.user = user;
@@ -496,7 +497,7 @@ ds_treap_t *ds_treap_clone(ds_treap_t *t,
   if (t == NULL || clone == NULL) {
     return NULL;
   }
-  memset(&callbacks, 0, sizeof(callbacks));
+  DS_RESET_OBJECT(tr_clone_callbacks_t, callbacks);
   callbacks.direct = clone;
   (void)tr_clone(t, &callbacks, &out);
   return out;
@@ -514,7 +515,7 @@ ds_status_t ds_treap_clone_ex(const ds_treap_t *t,
   if (t == NULL || clone == NULL || destroy == NULL) {
     return DS_ERR_NULL;
   }
-  memset(&callbacks, 0, sizeof(callbacks));
+  DS_RESET_OBJECT(tr_clone_callbacks_t, callbacks);
   callbacks.direct = clone;
   callbacks.release = destroy;
   return tr_clone(t, &callbacks, out);

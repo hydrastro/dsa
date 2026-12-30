@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/octets.h"
 #include <dsa/structures/suffix_tree.h>
 #include <limits.h>
@@ -13,7 +14,7 @@ static void *st_alloc(ds_context_t *ctx, size_t count, size_t size) {
   if (count > ((size_t)-1) / size) {
     return NULL;
   }
-  return ds_context_alloc(ctx, count * size);
+  return ds_context_alloc_array(ctx, count, size);
 }
 
 static size_t st_hash(size_t node, size_t sym, size_t mask) {
@@ -70,7 +71,7 @@ void ds_suffix_tree_destroy(ds_suffix_tree_t *t) {
   ds_context_free(t->context, t->start);
   ds_context_free(t->context, t->hkey_node);
   ds_context_free(t->context, t->child_off);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_suffix_tree_t, *t);
 }
 
 /* Ukkonen over t->text. */
@@ -192,7 +193,7 @@ ds_status_t ds_suffix_tree_build_multi(ds_suffix_tree_t *t,
   if (count == 0) {
     return DS_ERR_INVALID;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_suffix_tree_t, *t);
   t->context = context != NULL ? context : ds_default_context();
   if (count >= (size_t)-1 / sizeof(size_t) / 8) {
     return DS_ERR_OVERFLOW;

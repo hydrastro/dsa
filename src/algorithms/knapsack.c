@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <limits.h>
 #include <dsa/algorithms/knapsack.h>
 #include <math.h>
@@ -11,7 +12,7 @@ static void *ks_alloc(ds_context_t *ctx, size_t count, size_t size) {
   if (count > ((size_t)-1) / size) {
     return NULL;
   }
-  return ds_context_alloc(ctx, count * size);
+  return ds_context_alloc_array(ctx, count, size);
 }
 
 ds_status_t ds_knapsack_01(const size_t *weights, const double *values,
@@ -35,7 +36,7 @@ ds_status_t ds_knapsack_01(const size_t *weights, const double *values,
       (out_take != NULL && n > 0 && row > (size_t)-1 / n)) {
     return DS_ERR_OVERFLOW;
   }
-  best = (double *)ds_context_calloc(context, capacity + 1, sizeof(double));
+  DS_ALLOC_ZEROED(double, best, context, capacity + 1);
   take = NULL;
   if (out_take != NULL && n != 0) {
     take = (unsigned char *)ds_context_calloc(context, n * row, 1);
@@ -91,7 +92,7 @@ ds_status_t ds_knapsack_unbounded(const size_t *weights, const double *values,
   if (capacity == (size_t)-1) {
     return DS_ERR_OVERFLOW;
   }
-  best = (double *)ds_context_calloc(context, capacity + 1, sizeof(double));
+  DS_ALLOC_ZEROED(double, best, context, capacity + 1);
   pick = (size_t *)ks_alloc(context, capacity + 1, sizeof(size_t));
   if (best == NULL || pick == NULL) {
     ds_context_free(context, best);
@@ -416,7 +417,7 @@ ds_status_t ds_matrix_chain(const size_t *dims, size_t n, double *out_cost,
   if (n > ((size_t)-1) / n / sizeof(double)) {
     return DS_ERR_OVERFLOW;
   }
-  m = (double *)ds_context_calloc(context, n * n, sizeof(double));
+  DS_ALLOC_ZEROED(double, m, context, n * n);
   if (m == NULL) {
     return DS_ERR_ALLOC;
   }

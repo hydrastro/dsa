@@ -10,7 +10,7 @@ int main(int argc, char **argv) {
   ds_page_store_t store;
   ds_lsm_config_t config;
   ds_lsm_t catalog;
-  ds_lsm_iter_t it;
+  ds_lsm_iter_t it = {0};
   ds_status_t st;
   const unsigned char *value;
   size_t value_len, i;
@@ -63,7 +63,6 @@ int main(int argc, char **argv) {
   if (st == DS_OK) {
     printf("book/0042 after reopen: %.*s\n", (int)value_len, value);
   }
-  memset(&it, 0, sizeof(it));
   if (st == DS_OK) {
     st = ds_lsm_iter_init(&it, &catalog);
   }

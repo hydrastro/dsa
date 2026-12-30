@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/structures/dynamic_hash.h>
 #include <string.h>
@@ -38,8 +39,8 @@ static ds_status_t vh_alloc(ds_virtual_hash_t *h, size_t buckets) {
     return DS_ERR_OVERFLOW;
   }
 #define VH_GROW(field, type)                                                  \
-  p = ds_context_realloc(h->context, (void *)h->field,                        \
-                         buckets * sizeof(type));                             \
+  p = ds_context_resize_array(                                                \
+      h->context, (void *)h->field, h->buckets, buckets, sizeof(type));       \
   if (p == NULL) {                                                            \
     return DS_ERR_ALLOC;                                                      \
   }                                                                           \
@@ -82,7 +83,7 @@ ds_status_t ds_virtual_hash_init(ds_virtual_hash_t *h, size_t key_size,
   if (!dh_args(key_size, hash, equal) || n0 > 65536 || bucket_size > 65536) {
     return DS_ERR_INVALID;
   }
-  memset(h, 0, sizeof(*h));
+  DS_RESET_OBJECT(ds_virtual_hash_t, *h);
   h->n0 = n0;
   h->bucket_size = bucket_size;
   h->key_size = key_size;
@@ -173,13 +174,16 @@ static ds_status_t vh_reserve(ds_virtual_hash_t *h, size_t b, size_t n) {
       (h->value_size > 0 && cap > ((size_t)-1) / h->value_size)) {
     return DS_ERR_OVERFLOW;
   }
-  p = ds_context_realloc(h->context, h->bkeys[b], cap * h->key_size);
+  p = ds_context_resize_array(
+      h->context, h->bkeys[b], h->bcap[b], cap, h->key_size);
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   h->bkeys[b] = (unsigned char *)p;
-  p = ds_context_realloc(h->context, h->bvals[b],
-                         h->value_size > 0 ? cap * h->value_size : 1);
+  p = ds_context_resize(
+      h->context, h->bvals[b],
+      h->value_size > 0 ? h->bcap[b] * h->value_size : 1,
+      h->value_size > 0 ? cap * h->value_size : 1);
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -376,17 +380,20 @@ static ds_status_t eh_new_node(ds_expandable_hash_t *h, size_t *out) {
     if (cap <= h->node_capacity || cap > ((size_t)-1) / sizeof(size_t)) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_realloc(h->context, h->left, cap * sizeof(size_t));
+    p = ds_context_resize_array(
+        h->context, h->left, h->node_capacity, cap, sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
     h->left = (size_t *)p;
-    p = ds_context_realloc(h->context, h->right, cap * sizeof(size_t));
+    p = ds_context_resize_array(
+        h->context, h->right, h->node_capacity, cap, sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
     h->right = (size_t *)p;
-    p = ds_context_realloc(h->context, h->bucket, cap * sizeof(size_t));
+    p = ds_context_resize_array(
+        h->context, h->bucket, h->node_capacity, cap, sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -418,18 +425,23 @@ static ds_status_t eh_new_bucket(ds_expandable_hash_t *h, size_t *out) {
         cap > ((size_t)-1) / sizeof(size_t)) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_realloc(h->context, h->keys, cells * h->key_size);
+    p = ds_context_resize_array(
+        h->context, h->keys, (h->bucket_capacity * h->bucket_size), cells,
+        h->key_size);
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
     h->keys = (unsigned char *)p;
-    p = ds_context_realloc(h->context, h->values,
-                           h->value_size > 0 ? cells * h->value_size : 1);
+    p = ds_context_resize(
+        h->context, h->values,
+        h->value_size > 0 ? (h->bucket_capacity * h->bucket_size) * h->value_size : 1,
+        h->value_size > 0 ? cells * h->value_size : 1);
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
     h->values = (unsigned char *)p;
-    p = ds_context_realloc(h->context, h->load, cap * sizeof(size_t));
+    p = ds_context_resize_array(
+        h->context, h->load, h->bucket_capacity, cap, sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -457,7 +469,7 @@ ds_status_t ds_expandable_hash_init(ds_expandable_hash_t *h, size_t key_size,
   if (!dh_args(key_size, hash, equal) || bucket_size > 65536) {
     return DS_ERR_INVALID;
   }
-  memset(h, 0, sizeof(*h));
+  DS_RESET_OBJECT(ds_expandable_hash_t, *h);
   h->node_free = DH_NONE;
   h->bucket_free = DH_NONE;
   h->bucket_size = bucket_size;
@@ -762,9 +774,8 @@ ds_status_t ds_hashbelt_init(ds_hashbelt_t *b, size_t key_size,
       generations > 4096) {
     return DS_ERR_INVALID;
   }
-  memset(b, 0, sizeof(*b));
-  b->gen = (ds_hashbelt_gen_t *)ds_context_calloc(context, generations,
-                                                  sizeof(ds_hashbelt_gen_t));
+  DS_RESET_OBJECT(ds_hashbelt_t, *b);
+  DS_ALLOC_ZEROED(ds_hashbelt_gen_t, b->gen, context, generations);
   if (b->gen == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -783,7 +794,7 @@ static void hb_gen_free(ds_hashbelt_t *b, ds_hashbelt_gen_t *g) {
   ds_context_free(b->context, g->keys);
   ds_context_free(b->context, g->values);
   ds_context_free(b->context, g->used);
-  memset(g, 0, sizeof(*g));
+  DS_RESET_OBJECT(ds_hashbelt_gen_t, *g);
 }
 
 void ds_hashbelt_destroy(ds_hashbelt_t *b) {
@@ -829,7 +840,8 @@ static ds_status_t hb_gen_grow(ds_hashbelt_t *b, ds_hashbelt_gen_t *g) {
       (b->value_size > 0 && ns > ((size_t)-1) / b->value_size)) {
     return DS_ERR_OVERFLOW;
   }
-  g->keys = (unsigned char *)ds_context_alloc(b->context, ns * b->key_size);
+  g->keys = (unsigned char *)ds_context_alloc_array(
+      b->context, ns, b->key_size);
   g->values = (unsigned char *)ds_context_alloc(
       b->context, b->value_size > 0 ? ns * b->value_size : 1);
   g->used = (unsigned char *)ds_context_calloc(b->context, ns, 1);

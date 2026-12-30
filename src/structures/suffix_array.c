@@ -106,9 +106,9 @@ static ds_status_t sa_core(const sa_text_t *s, size_t n, size_t k, size_t *sa,
   if (k == 0 || n > ((size_t)-1) / 4 || k > ((size_t)-1) / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  t = (unsigned char *)ds_context_alloc(ctx, n + 1);
-  cnt = (size_t *)ds_context_alloc(ctx, k * sizeof(size_t));
-  bkt = (size_t *)ds_context_alloc(ctx, k * sizeof(size_t));
+  t = (unsigned char *)ds_context_alloc_array_extra(ctx, n, 1, 1);
+  cnt = (size_t *)ds_context_alloc_array(ctx, k, sizeof(size_t));
+  bkt = (size_t *)ds_context_alloc_array(ctx, k, sizeof(size_t));
   name = (size_t *)ds_context_alloc(ctx, (n / 2 + 1) * sizeof(size_t));
   if (t == NULL || cnt == NULL || bkt == NULL || name == NULL) {
     ds_context_free(ctx, t);
@@ -292,7 +292,7 @@ ds_status_t ds_sa_lcp(const unsigned char *s, size_t n, const size_t *sa,
   if (n > ((size_t)-1) / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  rank = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
+  rank = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
   if (rank == NULL) {
     return DS_ERR_ALLOC;
   }

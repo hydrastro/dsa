@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/core/checked.h>
 #include <dsa/structures/quotient_filter.h>
@@ -49,7 +50,7 @@ ds_status_t ds_quotient_filter_init(ds_quotient_filter_t *f, unsigned q,
   if (f == NULL) {
     return DS_ERR_NULL;
   }
-  memset(f, 0, sizeof(*f));
+  DS_RESET_OBJECT(ds_quotient_filter_t, *f);
   if (q == 0 || r == 0 || q >= QF_W || r > QF_W - q || q >= DS_SIZE_BITS - 1) {
     return DS_ERR_INVALID;
   }
@@ -81,7 +82,7 @@ void ds_quotient_filter_destroy(ds_quotient_filter_t *f) {
   ds_context_free(f->context, f->rem);
   ds_context_free(f->context, f->meta);
   ds_context_free(f->context, f->scratch);
-  memset(f, 0, sizeof(*f));
+  DS_RESET_OBJECT(ds_quotient_filter_t, *f);
 }
 
 static void qf_split(const ds_quotient_filter_t *f, unsigned long hash,
@@ -142,13 +143,16 @@ static ds_status_t qf_decode(ds_quotient_filter_t *f, size_t b, size_t extra,
     len++;
     s = qf_inc(f, s);
   }
+  if (extra > (size_t)-1 - len || len + extra > (size_t)-1 - 16) {
+    return DS_ERR_OVERFLOW;
+  }
   if (len + extra > f->scratch_cap) {
     size_t cap = len + extra + 16, bytes;
     unsigned long *p;
     if (!ds_size_mul(cap, sizeof(unsigned long), &bytes)) {
       return DS_ERR_OVERFLOW;
     }
-    p = (unsigned long *)ds_context_realloc(f->context, f->scratch, bytes);
+    p = (unsigned long *)ds_context_resize(f->context, f->scratch, 0, bytes);
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }

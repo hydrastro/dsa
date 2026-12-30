@@ -4,13 +4,14 @@
 #include <dsa.h>
 #include <stddef.h>
 #include <stdio.h>
-#include <string.h>
 
 typedef struct record {
   ds_btree_node_t by_group;
   ds_treap_node_t by_id;
   unsigned group, id;
 } record_t;
+
+static const record_t empty_record = {0};
 
 typedef struct ordering {
   bool descending;
@@ -58,7 +59,7 @@ static ds_status_t copy_group(const ds_btree_node_t *node, void *user,
   if (copy == NULL) {
     return DS_ERR_ALLOC;
   }
-  memset(copy, 0, sizeof(*copy));
+  *copy = empty_record;
   copy->id = r->id;
   copy->group = r->group;
   *out = &copy->by_group;
@@ -72,7 +73,7 @@ static ds_status_t copy_id(const ds_treap_node_t *node, void *user,
   if (copy == NULL) {
     return DS_ERR_ALLOC;
   }
-  memset(copy, 0, sizeof(*copy));
+  *copy = empty_record;
   copy->id = r->id;
   copy->group = r->group;
   *out = &copy->by_id;
@@ -88,7 +89,7 @@ static void free_id(ds_treap_node_t *node, void *user) {
 }
 
 int main(void) {
-  record_t records[96];
+  record_t records[96] = {0};
   ds_context_t context;
   ordering_t order;
   ds_treap_config_t config;
@@ -96,8 +97,7 @@ int main(void) {
   ds_treap_t *ids = NULL, *id_snapshot = NULL;
   ds_status_t st;
   size_t i;
-  totals_t group_total, id_total;
-  memset(records, 0, sizeof(records));
+  totals_t group_total = {0}, id_total = {0};
   ds_context_init(&context);
   order.descending = false;
   ds_treap_config_init(&config);
@@ -132,8 +132,6 @@ int main(void) {
       st = ds_treap_remove_ex(ids, &records[i].by_id, &id_removed);
     }
   }
-  memset(&group_total, 0, sizeof(group_total));
-  memset(&id_total, 0, sizeof(id_total));
   if (st == DS_OK) {
     st = ds_btree_walk_with(groups, total_group, &group_total);
   }

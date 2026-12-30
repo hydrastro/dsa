@@ -8,7 +8,6 @@
  */
 #include <dsa.h>
 #include <stdio.h>
-#include <string.h>
 
 typedef struct {
   long towns, route_pop, route_max, all_pop;
@@ -77,12 +76,11 @@ static void route(ds_top_tree_t *t, size_t a, size_t b) {
 
 int main(void) {
   static const long pop[8] = {120, 3400, 560, 89, 15000, 230, 4100, 700};
-  ds_top_tree_ops_t ops;
+  ds_top_tree_ops_t ops = {0};
   ds_top_tree_t t;
   route_t r;
   long need = 1000;
   size_t town = 0;
-  memset(&ops, 0, sizeof(ops));
   ops.value_size = sizeof(long);
   ops.path_size = sizeof(route_t);
   ops.point_size = sizeof(region_t);

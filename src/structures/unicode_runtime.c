@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/str.h>
 #include <dsa/structures/str_io.h>
 #include <dsa/structures/str_unicode.h>
@@ -73,7 +74,7 @@ int ds_compose_Hangul(unsigned long *LVT, unsigned long next,
 }
 
 void ds_u32vec_init(u32vec_like *v, ds_str_t *owner) {
-  memset(v, 0, sizeof(*v));
+  DS_RESET_OBJECT(u32vec_like, *v);
   v->owner = owner;
   v->push = ds_u32vec_push;
 }

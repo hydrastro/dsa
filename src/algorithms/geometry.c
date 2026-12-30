@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/geometry.h>
 #include <dsa/algorithms/robust_predicates.h>
 #include <dsa/core/checked.h>
@@ -869,9 +870,9 @@ ds_status_t ds_geo_closest_pair(const ds_point2_t *points, size_t n,
     return DS_ERR_RANGE;
   }
   c.p = points;
-  c.byx = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
-  c.tmp = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
-  c.strip = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
+  c.byx = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
+  c.tmp = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
+  c.strip = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
   if (c.byx == NULL || c.tmp == NULL || c.strip == NULL) {
     ds_context_free(context, c.byx);
     ds_context_free(context, c.tmp);
@@ -947,8 +948,10 @@ ds_status_t ds_geo_polygon_kernel(const ds_point2_t *poly, size_t n,
   if (n < 3) {
     return DS_ERR_INVALID;
   }
-  a = (ds_point2_t *)ds_context_alloc(context, (n + 8) * sizeof(ds_point2_t));
-  b = (ds_point2_t *)ds_context_alloc(context, (n + 8) * sizeof(ds_point2_t));
+  a = (ds_point2_t *)ds_context_alloc_array_extra(
+      context, n, 8, sizeof(ds_point2_t));
+  b = (ds_point2_t *)ds_context_alloc_array_extra(
+      context, n, 8, sizeof(ds_point2_t));
   if (a == NULL || b == NULL) {
     ds_context_free(context, a);
     ds_context_free(context, b);
@@ -1066,9 +1069,9 @@ ds_status_t ds_geo_optimal_triangulation(const ds_point2_t *poly, size_t n,
   if (weight == NULL) {
     weight = geo_perimeter;
   }
-  dp = (double *)ds_context_calloc(context, n * n, sizeof(double));
+  DS_ALLOC_ZEROED(double, dp, context, n * n);
   cut = (size_t *)ds_context_calloc(context, n * n, sizeof(size_t));
-  stack = (size_t *)ds_context_alloc(context, 2 * n * sizeof(size_t));
+  stack = (size_t *)ds_context_alloc_array(context, n, 2 * sizeof(size_t));
   if (dp == NULL || cut == NULL || stack == NULL) {
     ds_context_free(context, dp);
     ds_context_free(context, cut);
@@ -1198,10 +1201,12 @@ ds_status_t ds_geo_slope_selection(const ds_point2_t *points, size_t n,
   if (points == NULL || out_slope == NULL) {
     return DS_ERR_NULL;
   }
-  order = (size_t *)ds_context_alloc(context, (n + 1) * sizeof(size_t));
-  tmp = (size_t *)ds_context_alloc(context, (n + 1) * sizeof(size_t));
-  keys = (geo_key_t *)ds_context_alloc(context, (n + 1) * sizeof(geo_key_t));
-  ktmp = (geo_key_t *)ds_context_alloc(context, (n + 1) * sizeof(geo_key_t));
+  order = (size_t *)ds_context_alloc_array_extra(context, n, 1, sizeof(size_t));
+  tmp = (size_t *)ds_context_alloc_array_extra(context, n, 1, sizeof(size_t));
+  keys = (geo_key_t *)ds_context_alloc_array_extra(
+      context, n, 1, sizeof(geo_key_t));
+  ktmp = (geo_key_t *)ds_context_alloc_array_extra(
+      context, n, 1, sizeof(geo_key_t));
   if (order == NULL || tmp == NULL || keys == NULL || ktmp == NULL) {
     status = DS_ERR_ALLOC;
     goto out;

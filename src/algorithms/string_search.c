@@ -43,7 +43,7 @@ static void *ss_alloc(ss_t *s, size_t count, size_t size) {
     return NULL;
   }
   {
-    void *p = ds_context_alloc(s->ctx, count * size);
+    void *p = ds_context_alloc_array(s->ctx, count, size);
     if (p == NULL && s->error == DS_OK) {
       s->error = DS_ERR_ALLOC;
     }

@@ -229,8 +229,10 @@ ds_status_t ds_set_packing(size_t universe, size_t count, const size_t *off,
   }
   used = (unsigned char *)ds_context_calloc(context, universe + 1, 1);
   cur = (unsigned char *)ds_context_calloc(context, 2 * count + 2, 1);
-  order = (size_t *)ds_context_alloc(context, (count + 1) * sizeof(size_t));
-  suffix = (double *)ds_context_alloc(context, (count + 1) * sizeof(double));
+  order = (size_t *)ds_context_alloc_array_extra(
+      context, count, 1, sizeof(size_t));
+  suffix = (double *)ds_context_alloc_array_extra(
+      context, count, 1, sizeof(double));
   if (used == NULL || cur == NULL || order == NULL || suffix == NULL) {
     ds_context_free(context, used);
     ds_context_free(context, cur);
@@ -745,7 +747,7 @@ ds_status_t ds_p_center(const double *dist, size_t n, size_t p,
   if (n > ((size_t)-1) / n / sizeof(double)) {
     return DS_ERR_OVERFLOW;
   }
-  near = (double *)ds_context_alloc(context, n * sizeof(double));
+  near = (double *)ds_context_alloc_array(context, n, sizeof(double));
   if (near == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -854,8 +856,9 @@ ds_status_t ds_k_clustering(const double *dist, size_t n, size_t k,
     return DS_ERR_INVALID;
   }
   if (method == DS_CLUSTER_K_CENTER) {
-    size_t *centers = (size_t *)ds_context_alloc(context, k * sizeof(size_t));
-    double *near = (double *)ds_context_alloc(context, n * sizeof(double));
+    size_t *centers = (size_t *)ds_context_alloc_array(
+        context, k, sizeof(size_t));
+    double *near = (double *)ds_context_alloc_array(context, n, sizeof(double));
     if (centers == NULL || near == NULL) {
       ds_context_free(context, centers);
       ds_context_free(context, near);
@@ -887,7 +890,7 @@ ds_status_t ds_k_clustering(const double *dist, size_t n, size_t k,
     }
     e = (fc_edge_t *)ds_context_alloc(context,
                                       (n * n / 2 + 1) * sizeof(fc_edge_t));
-    uf = (size_t *)ds_context_alloc(context, 2 * n * sizeof(size_t));
+    uf = (size_t *)ds_context_alloc_array(context, n, 2 * sizeof(size_t));
     if (e == NULL || uf == NULL) {
       ds_context_free(context, e);
       ds_context_free(context, uf);

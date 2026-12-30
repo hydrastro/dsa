@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/self_org_list.h>
 #include <string.h>
 
@@ -18,7 +19,7 @@ ds_status_t ds_self_org_list_init(ds_self_org_list_t *list, size_t elem_size,
   if (elem_size == 0 || (int)policy < 0 || policy >= DS_SOL_CUSTOM) {
     return DS_ERR_INVALID;
   }
-  memset(list, 0, sizeof(*list));
+  DS_RESET_OBJECT(ds_self_org_list_t, *list);
   list->elem_size = elem_size;
   list->compare = compare;
   list->user = user;
@@ -41,7 +42,7 @@ ds_status_t ds_self_org_list_init_buffer(ds_self_org_list_t *list,
   if (elem_size == 0 || (int)policy < 0 || policy >= DS_SOL_CUSTOM) {
     return DS_ERR_INVALID;
   }
-  memset(list, 0, sizeof(*list));
+  DS_RESET_OBJECT(ds_self_org_list_t, *list);
   list->elem_size = elem_size;
   list->compare = compare;
   list->user = user;
@@ -128,14 +129,14 @@ static ds_status_t sol_reserve(ds_self_org_list_t *l, size_t need) {
       cap > ((size_t)-1) / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  d = (unsigned char *)ds_context_realloc(l->context, l->data,
-                                          cap * l->elem_size);
+  d = (unsigned char *)ds_context_resize_array(
+      l->context, l->data, l->capacity, cap, l->elem_size);
   if (d == NULL) {
     return DS_ERR_ALLOC;
   }
   l->data = d;
-  c = (size_t *)ds_context_realloc(l->context, l->counts,
-                                   cap * sizeof(size_t));
+  c = (size_t *)ds_context_resize_array(
+      l->context, l->counts, l->capacity, cap, sizeof(size_t));
   if (c == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -312,7 +313,7 @@ ds_status_t ds_mtr_tree_init(ds_mtr_tree_t *t, size_t elem_size,
   if (elem_size == 0 || (int)policy < 0 || policy > DS_MTR_STATIC) {
     return DS_ERR_INVALID;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_mtr_tree_t, *t);
   t->root = MTR_NONE;
   t->free_list = MTR_NONE;
   t->elem_size = elem_size;
@@ -348,22 +349,26 @@ static ds_status_t mtr_grow(ds_mtr_tree_t *t) {
       cap > ((size_t)-1) / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  p = ds_context_realloc(t->context, t->data, cap * t->elem_size);
+  p = ds_context_resize_array(
+      t->context, t->data, t->capacity, cap, t->elem_size);
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   t->data = (unsigned char *)p;
-  p = ds_context_realloc(t->context, t->left, cap * sizeof(size_t));
+  p = ds_context_resize_array(
+      t->context, t->left, t->capacity, cap, sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   t->left = (size_t *)p;
-  p = ds_context_realloc(t->context, t->right, cap * sizeof(size_t));
+  p = ds_context_resize_array(
+      t->context, t->right, t->capacity, cap, sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   t->right = (size_t *)p;
-  p = ds_context_realloc(t->context, t->parent, cap * sizeof(size_t));
+  p = ds_context_resize_array(
+      t->context, t->parent, t->capacity, cap, sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }

@@ -1,4 +1,6 @@
+#include "core/reset.h"
 #include <dsa/algorithms/flow.h>
+#include <dsa/core/checked.h>
 #include <math.h>
 #include <string.h>
 
@@ -13,15 +15,15 @@ ds_status_t ds_flow_network_init(ds_flow_network_t *net, size_t vertex_count,
   if (net == NULL) {
     return DS_ERR_NULL;
   }
-  memset(net, 0, sizeof *net);
+  DS_RESET_OBJECT(ds_flow_network_t, *net);
   net->context = context != NULL ? context : ds_default_context();
   net->vertex_count = vertex_count;
   net->epsilon = 0;
   if (vertex_count > ((size_t)-1) / 4 / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  net->head = (size_t *)ds_context_alloc(
-      context, (vertex_count == 0 ? 1 : vertex_count) * sizeof(size_t));
+  net->head = (size_t *)ds_context_alloc_array(
+      context, vertex_count == 0 ? 1 : vertex_count, sizeof(size_t));
   if (net->head == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -41,7 +43,7 @@ void ds_flow_network_destroy(ds_flow_network_t *net) {
   ds_context_free(net->context, net->cap);
   ds_context_free(net->context, net->cost);
   ds_context_free(net->context, net->original);
-  memset(net, 0, sizeof *net);
+  DS_RESET_OBJECT(ds_flow_network_t, *net);
 }
 
 static ds_status_t fl_grow(ds_flow_network_t *net) {
@@ -52,31 +54,36 @@ static ds_status_t fl_grow(ds_flow_network_t *net) {
   double *cost;
   double *orig;
   ds_context_t *ctx = net->context;
-  if (c > ((size_t)-1) / 2 / sizeof(double)) {
+  if (c <= net->arc_capacity || c > (size_t)-1 / sizeof(size_t) ||
+      c > (size_t)-1 / sizeof(double)) {
     return DS_ERR_OVERFLOW;
   }
-  nx = (size_t *)ds_context_realloc(ctx, net->next, c * sizeof(size_t));
+  nx = (size_t *)ds_context_resize_array(
+      ctx, net->next, net->arc_capacity, c, sizeof(size_t));
   if (nx == NULL) {
     return DS_ERR_ALLOC;
   }
   net->next = nx;
-  to = (size_t *)ds_context_realloc(ctx, net->to, c * sizeof(size_t));
+  to = (size_t *)ds_context_resize_array(
+      ctx, net->to, net->arc_capacity, c, sizeof(size_t));
   if (to == NULL) {
     return DS_ERR_ALLOC;
   }
   net->to = to;
-  cap = (double *)ds_context_realloc(ctx, net->cap, c * sizeof(double));
+  cap = (double *)ds_context_resize_array(
+      ctx, net->cap, net->arc_capacity, c, sizeof(double));
   if (cap == NULL) {
     return DS_ERR_ALLOC;
   }
   net->cap = cap;
-  cost = (double *)ds_context_realloc(ctx, net->cost, c * sizeof(double));
+  cost = (double *)ds_context_resize_array(
+      ctx, net->cost, net->arc_capacity, c, sizeof(double));
   if (cost == NULL) {
     return DS_ERR_ALLOC;
   }
   net->cost = cost;
-  orig = (double *)ds_context_realloc(ctx, net->original,
-                                      (c / 2) * sizeof(double));
+  orig = (double *)ds_context_resize_array(
+      ctx, net->original, (net->arc_capacity / 2), (c / 2), sizeof(double));
   if (orig == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -204,8 +211,8 @@ ds_status_t ds_flow_edmonds_karp(ds_flow_network_t *net, size_t source,
     return status;
   }
   n = net->vertex_count;
-  parent = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
-  queue = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
+  parent = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
+  queue = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
   if (parent == NULL || queue == NULL) {
     ds_context_free(context, parent);
     ds_context_free(context, queue);
@@ -272,10 +279,10 @@ ds_status_t ds_flow_dinic(ds_flow_network_t *net, size_t source, size_t sink,
     return status;
   }
   n = net->vertex_count;
-  level = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
-  queue = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
-  it = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
-  path = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
+  level = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
+  queue = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
+  it = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
+  path = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
   if (level == NULL || queue == NULL || it == NULL || path == NULL) {
     status = DS_ERR_ALLOC;
     goto out;
@@ -456,6 +463,7 @@ static void mkm_route(fl_mkm_t *m, size_t v, double amount, bool forward) {
 ds_status_t ds_flow_mkm(ds_flow_network_t *net, size_t source, size_t sink,
                         double *out_value, ds_context_t *context) {
   fl_mkm_t m;
+  size_t slots;
   size_t n;
   size_t v;
   size_t a;
@@ -471,18 +479,21 @@ ds_status_t ds_flow_mkm(ds_flow_network_t *net, size_t source, size_t sink,
     return status;
   }
   n = net->vertex_count;
+  if (!ds_size_mul_add(net->arc_count, 2, n, &slots) ||
+      !ds_size_add(slots, 1, &slots) || slots > (size_t)-1 / sizeof(size_t)) {
+    return DS_ERR_OVERFLOW;
+  }
   m.net = net;
   m.s = source;
   m.t = sink;
-  m.level = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
+  m.level = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
   m.alive = (unsigned char *)ds_context_alloc(context, n);
   useful = (unsigned char *)ds_context_alloc(context, n);
-  m.inpot = (double *)ds_context_alloc(context, n * sizeof(double));
-  m.outpot = (double *)ds_context_alloc(context, n * sizeof(double));
-  m.excess = (double *)ds_context_alloc(context, n * sizeof(double));
-  m.queue = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
-  m.stack = (size_t *)ds_context_alloc(context, (2 * net->arc_count + n + 1) *
-                                                    sizeof(size_t));
+  m.inpot = (double *)ds_context_alloc_array(context, n, sizeof(double));
+  m.outpot = (double *)ds_context_alloc_array(context, n, sizeof(double));
+  m.excess = (double *)ds_context_alloc_array(context, n, sizeof(double));
+  m.queue = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
+  m.stack = (size_t *)ds_context_alloc_array(context, slots, sizeof(size_t));
   if (m.level == NULL || m.alive == NULL || useful == NULL ||
       m.inpot == NULL || m.outpot == NULL || m.excess == NULL ||
       m.queue == NULL || m.stack == NULL) {
@@ -590,12 +601,12 @@ ds_status_t ds_flow_push_relabel(ds_flow_network_t *net, size_t source,
     return status;
   }
   n = net->vertex_count;
-  height = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
+  height = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
   count = (size_t *)ds_context_calloc(context, 2 * n + 1, sizeof(size_t));
-  it = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
-  queue = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
+  it = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
+  queue = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
   active = (unsigned char *)ds_context_calloc(context, n, 1);
-  excess = (double *)ds_context_calloc(context, n, sizeof(double));
+  DS_ALLOC_ZEROED(double, excess, context, n);
   if (height == NULL || count == NULL || it == NULL || queue == NULL ||
       active == NULL || excess == NULL) {
     status = DS_ERR_ALLOC;
@@ -719,7 +730,8 @@ ds_status_t ds_flow_min_cut(const ds_flow_network_t *net, size_t source,
     return DS_ERR_RANGE;
   }
   queue =
-      (size_t *)ds_context_alloc(context, net->vertex_count * sizeof(size_t));
+      (size_t *)ds_context_alloc_array(
+          context, net->vertex_count, sizeof(size_t));
   if (queue == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -821,13 +833,13 @@ ds_status_t ds_flow_min_cost_flow(ds_flow_network_t *net, size_t source,
     return status;
   }
   n = net->vertex_count;
-  pot = (double *)ds_context_alloc(context, n * sizeof(double));
-  dist = (double *)ds_context_alloc(context, n * sizeof(double));
-  parent = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
-  heap.key = (double *)ds_context_alloc(context,
-                                        (net->arc_count + n) * sizeof(double));
-  heap.val = (size_t *)ds_context_alloc(context,
-                                        (net->arc_count + n) * sizeof(size_t));
+  pot = (double *)ds_context_alloc_array(context, n, sizeof(double));
+  dist = (double *)ds_context_alloc_array(context, n, sizeof(double));
+  parent = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
+  heap.key = (double *)ds_context_alloc_array_extra(
+      context, net->arc_count, n, sizeof(double));
+  heap.val = (size_t *)ds_context_alloc_array_extra(
+      context, net->arc_count, n, sizeof(size_t));
   if (pot == NULL || dist == NULL || parent == NULL || heap.key == NULL ||
       heap.val == NULL) {
     status = DS_ERR_ALLOC;
@@ -1113,7 +1125,7 @@ ds_status_t ds_flow_min_vertex_cut(const ds_gview_t *g, size_t s, size_t t,
   if (status != DS_OK) {
     return status;
   }
-  side = (unsigned char *)ds_context_alloc(context, 2 * n);
+  side = (unsigned char *)ds_context_alloc_array(context, 2, n);
   if (side == NULL) {
     ds_flow_network_destroy(&net);
     return DS_ERR_ALLOC;

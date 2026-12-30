@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/cellular_automaton.h>
 #include <limits.h>
 #include <string.h>
@@ -37,7 +38,7 @@ ds_status_t ds_ca1_init(ds_ca1_t *ca, size_t width, unsigned states,
   if (ca == NULL) {
     return DS_ERR_NULL;
   }
-  memset(ca, 0, sizeof(*ca));
+  DS_RESET_OBJECT(ds_ca1_t, *ca);
   if (width == 0 || states < 2 || states > 256 ||
       width > (size_t)LONG_MAX / 4 || radius > (size_t)LONG_MAX / 4) {
     return DS_ERR_INVALID;
@@ -49,7 +50,7 @@ ds_status_t ds_ca1_init(ds_ca1_t *ca, size_t width, unsigned states,
     ds_context_free(context, ca->cells);
     ds_context_free(context, ca->next);
     ds_context_free(context, ca->window);
-    memset(ca, 0, sizeof(*ca));
+    DS_RESET_OBJECT(ds_ca1_t, *ca);
     return DS_ERR_ALLOC;
   }
   ca->width = width;
@@ -69,7 +70,7 @@ void ds_ca1_destroy(ds_ca1_t *ca) {
   ds_context_free(ca->context, ca->next);
   ds_context_free(ca->context, ca->window);
   ds_context_free(ca->context, ca->table);
-  memset(ca, 0, sizeof(*ca));
+  DS_RESET_OBJECT(ds_ca1_t, *ca);
 }
 
 void ds_ca1_set_outside(ds_ca1_t *ca, unsigned char value) {
@@ -285,7 +286,7 @@ ds_status_t ds_ca2_init(ds_ca2_t *ca, size_t width, size_t height,
   if (ca == NULL) {
     return DS_ERR_NULL;
   }
-  memset(ca, 0, sizeof(*ca));
+  DS_RESET_OBJECT(ds_ca2_t, *ca);
   if (width == 0 || height == 0 || states < 2 || states > 256 || range == 0 ||
       range > 1024 || width > (size_t)LONG_MAX / 4 ||
       height > (size_t)LONG_MAX / 4) {
@@ -303,7 +304,7 @@ ds_status_t ds_ca2_init(ds_ca2_t *ca, size_t width, size_t height,
     ds_context_free(context, ca->cells);
     ds_context_free(context, ca->next);
     ds_context_free(context, ca->birth);
-    memset(ca, 0, sizeof(*ca));
+    DS_RESET_OBJECT(ds_ca2_t, *ca);
     return DS_ERR_ALLOC;
   }
   ca->survive = ca->birth + m + 1;
@@ -331,7 +332,7 @@ void ds_ca2_destroy(ds_ca2_t *ca) {
   ds_context_free(ca->context, ca->cells);
   ds_context_free(ca->context, ca->next);
   ds_context_free(ca->context, ca->birth);
-  memset(ca, 0, sizeof(*ca));
+  DS_RESET_OBJECT(ds_ca2_t, *ca);
 }
 
 void ds_ca2_set_outside(ds_ca2_t *ca, unsigned char value) {

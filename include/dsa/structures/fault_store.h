@@ -59,7 +59,8 @@ typedef enum ds_fault_op {
   DS_FAULT_TRUNCATE = 3
 } ds_fault_op_t;
 
-/* DS_OK lets the operation through; anything else is returned instead */
+/* DS_OK lets the operation through. Return a negative status to fail it.
+ * The operation counter saturates at ULONG_MAX. */
 typedef ds_status_t (*ds_fault_fn)(ds_fault_op_t op, unsigned long page,
                                    unsigned long nth, void *user);
 

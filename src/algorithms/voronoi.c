@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/robust_predicates.h>
 #include <dsa/algorithms/voronoi.h>
 #include <dsa/core/checked.h>
@@ -103,7 +104,7 @@ void ds_voronoi_destroy(ds_voronoi_t *vd) {
   ds_context_free(ctx, vd->twin);
   ds_context_free(ctx, vd->nbr_start);
   ds_context_free(ctx, vd->nbr);
-  memset(vd, 0, sizeof(*vd));
+  DS_RESET_OBJECT(ds_voronoi_t, *vd);
 }
 
 /* index of v in triangle t, 3 if absent */
@@ -259,7 +260,7 @@ ds_status_t ds_voronoi_from_delaunay(ds_voronoi_t *vd, const ds_delaunay_t *dt,
   if (vd == NULL || dt == NULL || (xy == NULL && dt->points > 0)) {
     return DS_ERR_NULL;
   }
-  memset(vd, 0, sizeof(*vd));
+  DS_RESET_OBJECT(ds_voronoi_t, *vd);
   n = dt->points;
   T = dt->triangles;
   vd->sites = n;
@@ -392,7 +393,7 @@ ds_status_t ds_voronoi_build(ds_voronoi_t *vd, const double *xy, size_t n,
   if (vd == NULL) {
     return DS_ERR_NULL;
   }
-  memset(vd, 0, sizeof(*vd));
+  DS_RESET_OBJECT(ds_voronoi_t, *vd);
   st = ds_delaunay_build(&dt, xy, n, context);
   if (st != DS_OK) {
     return st;
@@ -461,7 +462,8 @@ ds_status_t ds_voronoi_cell_clip(const ds_voronoi_t *vd, const double *xy,
     *count = need;
     return out == NULL ? DS_ERR_NULL : DS_ERR_RANGE;
   }
-  work = (double *)ds_context_alloc(vd->context, 2 * need * sizeof(double));
+  work = (double *)ds_context_alloc_array(
+      vd->context, need, 2 * sizeof(double));
   if (work == NULL) {
     return DS_ERR_ALLOC;
   }

@@ -240,7 +240,7 @@ static int str_grow_keep(ds_str_t *s, size_t need_cap, char **old) {
   if (need_cap > ((size_t)-1) - 1u) {
     return -1;
   }
-  nbuf = (char *)ds_context_alloc(s->context, need_cap + 1u);
+  nbuf = (char *)ds_context_alloc_array_extra(s->context, need_cap, 1u, 1);
   if (!nbuf) {
     return -1;
   }
@@ -578,14 +578,14 @@ ds_status_t ds_str_swap_ex(ds_str_t *a, ds_str_t *b) {
       return DS_ERR_OVERFLOW;
     }
     if (b->buf != NULL) {
-      abuf = (char *)ds_context_alloc(a->context, b->cap + 1);
+      abuf = (char *)ds_context_alloc_array_extra(a->context, b->cap, 1, 1);
       if (abuf == NULL) {
         return DS_ERR_ALLOC;
       }
       memcpy(abuf, b->buf, b->len + 1);
     }
     if (a->buf != NULL) {
-      bbuf = (char *)ds_context_alloc(b->context, a->cap + 1);
+      bbuf = (char *)ds_context_alloc_array_extra(b->context, a->cap, 1, 1);
       if (bbuf == NULL) {
         if (abuf != NULL) {
           ds_context_free(a->context, abuf);

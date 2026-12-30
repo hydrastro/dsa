@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/pushdown.h>
 #include <string.h>
 
@@ -11,7 +12,7 @@ ds_status_t ds_pda_init(ds_pda_t *pda, size_t states, size_t input_symbols,
   if (pda == NULL) {
     return DS_ERR_NULL;
   }
-  memset(pda, 0, sizeof(*pda));
+  DS_RESET_OBJECT(ds_pda_t, *pda);
   if (states == 0 || stack_symbols == 0 || start >= states ||
       (start_stack != PD_EPS && start_stack >= stack_symbols) ||
       states > (size_t)-1 / 8 || stack_symbols > (size_t)-1 / 8) {
@@ -39,7 +40,7 @@ void ds_pda_destroy(ds_pda_t *pda) {
   ds_context_free(pda->context, pda->transitions);
   ds_context_free(pda->context, pda->push_pool);
   ds_context_free(pda->context, pda->output_pool);
-  memset(pda, 0, sizeof(*pda));
+  DS_RESET_OBJECT(ds_pda_t, *pda);
 }
 
 ds_status_t ds_pda_set_accepting(ds_pda_t *pda, size_t state, bool accepting) {
@@ -67,7 +68,7 @@ static ds_status_t pd_reserve(ds_context_t *ctx, void **p, size_t *cap,
     }
     nc *= 2;
   }
-  q = ds_context_realloc(ctx, *p, nc * elem);
+  q = ds_context_resize_array(ctx, *p, *cap, nc, elem);
   if (q == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -180,7 +181,7 @@ static size_t pd_mix(size_t a, size_t b, size_t c) {
 }
 
 static ds_status_t pd_hash_rehash(pd_hash_t *h, size_t ncap) {
-  size_t *s = (size_t *)ds_context_alloc(h->ctx, ncap * sizeof(size_t));
+  size_t *s = (size_t *)ds_context_alloc_array(h->ctx, ncap, sizeof(size_t));
   size_t i;
   if (s == NULL) {
     return DS_ERR_ALLOC;
@@ -541,8 +542,8 @@ ds_status_t ds_pda_accepts(const ds_pda_t *pda, const size_t *input,
       return DS_ERR_RANGE;
     }
   }
-  memset(&b, 0, sizeof(b));
-  memset(&s, 0, sizeof(s));
+  DS_RESET_OBJECT(pd_build_t, b);
+  DS_RESET_OBJECT(pd_solver_t, s);
   b.ctx = pda->context;
   s.ctx = pda->context;
   s.calls.ctx = s.results.ctx = s.items.ctx = pda->context;
@@ -561,8 +562,8 @@ ds_status_t ds_pda_accepts(const ds_pda_t *pda, const size_t *input,
   cells = s.q * s.g;
   s.bucket =
       (size_t *)ds_context_calloc(pda->context, cells + 1, sizeof(size_t));
-  s.tr = (pd_norm_t *)ds_context_alloc(pda->context,
-                                       (b.count + 1) * sizeof(pd_norm_t));
+  s.tr = (pd_norm_t *)ds_context_alloc_array_extra(
+      pda->context, b.count, 1, sizeof(pd_norm_t));
   if (s.bucket == NULL || s.tr == NULL) {
     st = DS_ERR_ALLOC;
     goto done;
@@ -587,7 +588,8 @@ ds_status_t ds_pda_accepts(const ds_pda_t *pda, const size_t *input,
     dots += s.tr[i].length + 1;
   }
   s.dot_tr =
-      (size_t *)ds_context_alloc(pda->context, (dots + 1) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(
+          pda->context, dots, 1, sizeof(size_t));
   if (s.dot_tr == NULL) {
     st = DS_ERR_ALLOC;
     goto done;

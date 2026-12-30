@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/graph_path.h>
 #include <dsa/algorithms/graph_struct.h>
 #include <dsa/structures/vec.h>
@@ -24,7 +25,7 @@ static void *gp_alloc(ds_context_t *ctx, size_t count, size_t size) {
   if (count > ((size_t)-1) / size) {
     return NULL;
   }
-  return ds_context_alloc(ctx, count * size);
+  return ds_context_alloc_array(ctx, count, size);
 }
 
 /* ---- a small lazy-deletion binary heap -----------------------------------
@@ -45,12 +46,18 @@ static ds_status_t gp_heap_push(gp_heap_t *h, double key, size_t val) {
   size_t *v;
   if (h->size == h->capacity) {
     size_t c = h->capacity == 0 ? 64 : h->capacity * 2;
-    k = (double *)ds_context_realloc(h->ctx, h->key, c * sizeof(double));
+    if (c <= h->capacity || c > (size_t)-1 / sizeof(double) ||
+        c > (size_t)-1 / sizeof(size_t)) {
+      return DS_ERR_OVERFLOW;
+    }
+    k = (double *)ds_context_resize_array(
+        h->ctx, h->key, h->size, c, sizeof(double));
     if (k == NULL) {
       return DS_ERR_ALLOC;
     }
     h->key = k;
-    v = (size_t *)ds_context_realloc(h->ctx, h->val, c * sizeof(size_t));
+    v = (size_t *)ds_context_resize_array(
+        h->ctx, h->val, h->size, c, sizeof(size_t));
     if (v == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -209,7 +216,7 @@ ds_status_t ds_gview_johnson(const ds_gview_t *g, double *out_dist,
     return DS_ERR_NULL;
   }
   n = g->vertex_count;
-  h = (double *)ds_context_calloc(context, n + 1, sizeof(double));
+  DS_ALLOC_ZEROED(double, h, context, n + 1);
   dist = (double *)gp_alloc(context, n, sizeof(double));
   parent = (size_t *)gp_alloc(context, n, sizeof(size_t));
   done = (unsigned char *)gp_alloc(context, n, 1);
@@ -799,8 +806,7 @@ ds_status_t ds_gview_min_arborescence(const ds_gview_t *g, size_t root,
   }
   m0 = ds_gview_edge_offsets(g, offsets);
   cap_levels = n0 + 1;
-  levels =
-      (gp_level_t *)ds_context_calloc(context, cap_levels, sizeof(gp_level_t));
+  DS_ALLOC_ZEROED(gp_level_t, levels, context, cap_levels);
   mark = (size_t *)gp_alloc(context, n0, sizeof(size_t));
   if (levels == NULL || mark == NULL) {
     status = DS_ERR_ALLOC;

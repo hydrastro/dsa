@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/bplus_tree.h>
 #include <limits.h>
 #include <stdlib.h>
@@ -60,9 +61,8 @@ static ds_bplus_tree_internal_node_t *bplus_create_node(ds_bplus_tree_t *tree,
   node->next = NULL;
   node->prev = NULL;
   /* allocate room for one extra slot to simplify overflow-before-split */
-  node->keys = (ds_bplus_tree_node_t **)ds_context_alloc(
-      tree->context,
-      (size_t)(tree->order + 1) * sizeof(ds_bplus_tree_node_t *));
+  node->keys = (ds_bplus_tree_node_t **)ds_context_alloc_array_extra(
+      tree->context, (size_t)tree->order, 1, sizeof(*node->keys));
   if (node->keys == NULL) {
     ds_context_free(tree->context, node);
     return NULL;
@@ -70,9 +70,8 @@ static ds_bplus_tree_internal_node_t *bplus_create_node(ds_bplus_tree_t *tree,
   if (is_leaf) {
     node->children = NULL;
   } else {
-    node->children = (ds_bplus_tree_internal_node_t **)ds_context_alloc(
-        tree->context,
-        (size_t)(tree->order + 2) * sizeof(ds_bplus_tree_internal_node_t *));
+    node->children = (ds_bplus_tree_internal_node_t **)ds_context_alloc_array_extra(
+        tree->context, (size_t)tree->order, 2, sizeof(*node->children));
     if (node->children == NULL) {
       ds_context_free(tree->context, node->keys);
       ds_context_free(tree->context, node);
@@ -100,7 +99,9 @@ static ds_bplus_tree_t *bplus_tree_create_internal(
   int clamped = order < 3 ? 3 : order;
   if ((compare == NULL && compare_with == NULL) ||
       clamped > (INT_MAX - 2) / 2 ||
-      (size_t)clamped > (size_t)-1 / sizeof(void *) - 2) {
+      (int)(size_t)clamped != clamped ||
+      (size_t)clamped > (size_t)-1 / sizeof(ds_bplus_tree_node_t *) - 1 ||
+      (size_t)clamped > (size_t)-1 / sizeof(ds_bplus_tree_internal_node_t *) - 2) {
     return NULL;
   }
   tree = (ds_bplus_tree_t *)ds_context_alloc(context, sizeof(ds_bplus_tree_t));
@@ -153,7 +154,9 @@ ds_status_t ds_bplus_tree_create_context(int order, bool bstar,
     return DS_ERR_RANGE;
   }
   if (order > (INT_MAX - 2) / 2 ||
-      (size_t)order > (size_t)-1 / sizeof(void *) - 2) {
+      (int)(size_t)order != order ||
+      (size_t)order > (size_t)-1 / sizeof(ds_bplus_tree_node_t *) - 1 ||
+      (size_t)order > (size_t)-1 / sizeof(ds_bplus_tree_internal_node_t *) - 2) {
     return DS_ERR_OVERFLOW;
   }
   *out = bplus_tree_create_internal(
@@ -563,7 +566,7 @@ static ds_status_t bplus_prepare(ds_bplus_tree_t *tree,
                                  ds_bplus_tree_internal_node_t *node,
                                  bplus_plan_t *plan) {
   bool scratch = false;
-  memset(plan, 0, sizeof(*plan));
+  DS_RESET_OBJECT(bplus_plan_t, *plan);
   while (node != NULL && node->num_keys == bplus_max_keys(tree)) {
     ds_bplus_tree_internal_node_t *fresh;
     if (tree->bstar && bplus_sibling_room(tree, node)) {
@@ -599,10 +602,10 @@ static ds_status_t bplus_prepare(ds_bplus_tree_t *tree,
       bplus_plan_free(tree, plan);
       return DS_ERR_OVERFLOW;
     }
-    plan->keys = (ds_bplus_tree_node_t **)ds_context_alloc(
-        tree->context, n * sizeof(*plan->keys));
-    plan->kids = (ds_bplus_tree_internal_node_t **)ds_context_alloc(
-        tree->context, (n + 1) * sizeof(*plan->kids));
+    plan->keys = (ds_bplus_tree_node_t **)ds_context_alloc_array(
+        tree->context, n, sizeof(*plan->keys));
+    plan->kids = (ds_bplus_tree_internal_node_t **)ds_context_alloc_array_extra(
+        tree->context, n, 1, sizeof(*plan->kids));
     if (plan->keys == NULL || plan->kids == NULL) {
       bplus_plan_free(tree, plan);
       return DS_ERR_ALLOC;

@@ -97,6 +97,11 @@
  * live in cells that never move, so item pointers stay valid
  *
  * Any other heap can be adapted by filling in a ds_pq_ops_t.
+ * init, destroy, push, top, pop and size are required. A non-addressable
+ * queue may omit update and remove (DS_ERR_UNSUPPORTED) and item (NULL).
+ * Status callbacks return DS_OK or a negative error. Only pop may also
+ * return DS_EMPTY. Other positive outcomes become DS_ERR_CALLBACK.
+ * A successful push must supply a non-NULL handle when requested.
  *
  * Melding: the native meld transfers nodes, so it is used only when the
  * two queues have the same order (compare function and user data) and

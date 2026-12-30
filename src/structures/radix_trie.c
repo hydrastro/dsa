@@ -80,9 +80,8 @@ static bool radix_trie_add_child(ds_radix_trie_t *trie,
                                  ds_radix_trie_node_t *child) {
   ds_radix_trie_node_t **grown;
   size_t i;
-  grown = (ds_radix_trie_node_t **)ds_context_alloc(
-      trie->context,
-      (parent->num_children + 1) * sizeof(ds_radix_trie_node_t *));
+  grown = (ds_radix_trie_node_t **)ds_context_alloc_array_extra(
+      trie->context, parent->num_children, 1, sizeof(ds_radix_trie_node_t *));
   if (grown == NULL) {
     return false;
   }
@@ -210,8 +209,8 @@ ds_status_t ds_radix_trie_insert_ex(ds_radix_trie_t *trie, const void *key,
         leaf->is_terminal = true;
         leaf->value = value;
       }
-      split->children = (ds_radix_trie_node_t **)ds_context_alloc(
-          trie->context, slots * sizeof(*split->children));
+      split->children = (ds_radix_trie_node_t **)ds_context_alloc_array(
+          trie->context, slots, sizeof(*split->children));
       if (split->children == NULL) {
         radix_trie_free_new(trie, leaf);
         radix_trie_free_new(trie, split);
@@ -443,8 +442,8 @@ static ds_status_t rt_push_frame(ds_radix_trie_t *trie, rt_frame_t **stack,
     if (*cap > (size_t)-1 / 2 / sizeof(rt_frame_t)) {
       return DS_ERR_OVERFLOW;
     }
-    grown = (rt_frame_t *)ds_context_alloc(trie->context,
-                                           new_cap * sizeof(rt_frame_t));
+    grown = (rt_frame_t *)ds_context_alloc_array(
+        trie->context, new_cap, sizeof(rt_frame_t));
     if (grown == NULL) {
       return DS_ERR_ALLOC;
     }

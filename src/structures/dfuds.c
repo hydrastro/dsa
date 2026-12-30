@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/child_index.h"
 #include <dsa/core/platform.h>
 #include <dsa/structures/dfuds.h>
@@ -15,7 +16,7 @@ ds_status_t ds_dfuds_from_parens(ds_dfuds_t *t, const unsigned long *words,
   if (t == NULL || (bits > 0 && words == NULL)) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_dfuds_t, *t);
   if (bits % 2 != 0) {
     return DS_ERR_INVALID;
   }
@@ -45,7 +46,7 @@ ds_status_t ds_dfuds_from_parents(ds_dfuds_t *t, const size_t *parent,
   if (t == NULL || (n > 0 && parent == NULL)) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_dfuds_t, *t);
   if (n > ((size_t)-1) / 4) {
     return DS_ERR_OVERFLOW;
   }

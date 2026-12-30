@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/core/checked.h>
 #include <dsa/structures/wavelet_matrix.h>
@@ -22,7 +23,7 @@ void ds_wavelet_matrix_destroy(ds_wavelet_matrix_t *wm) {
   }
   ds_context_free(wm->context, wm->levels);
   ds_context_free(wm->context, wm->zeros);
-  memset(wm, 0, sizeof(*wm));
+  DS_RESET_OBJECT(ds_wavelet_matrix_t, *wm);
 }
 
 ds_status_t ds_wavelet_matrix_build(ds_wavelet_matrix_t *wm,
@@ -36,7 +37,7 @@ ds_status_t ds_wavelet_matrix_build(ds_wavelet_matrix_t *wm,
   if (wm == NULL || (values == NULL && n > 0)) {
     return DS_ERR_NULL;
   }
-  memset(wm, 0, sizeof(*wm));
+  DS_RESET_OBJECT(ds_wavelet_matrix_t, *wm);
   if (bits > WM_W) {
     return DS_ERR_INVALID;
   }
@@ -61,12 +62,13 @@ ds_status_t ds_wavelet_matrix_build(ds_wavelet_matrix_t *wm,
   }
   wm->n = n;
   wm->context = context != NULL ? context : ds_default_context();
-  wm->levels = (ds_rs_t *)ds_context_calloc(context, bits, sizeof(ds_rs_t));
+  DS_ALLOC_ZEROED(ds_rs_t, wm->levels, context, bits);
   wm->zeros = (size_t *)ds_context_calloc(context, bits, sizeof(size_t));
   cur = (unsigned long *)ds_context_alloc(context, bytes);
   next = (unsigned long *)ds_context_alloc(context, bytes);
   words =
-      (unsigned long *)ds_context_alloc(context, nw * sizeof(unsigned long));
+      (unsigned long *)ds_context_alloc_array(
+          context, nw, sizeof(unsigned long));
   if (wm->levels == NULL || wm->zeros == NULL || cur == NULL || next == NULL ||
       words == NULL) {
     st = DS_ERR_ALLOC;

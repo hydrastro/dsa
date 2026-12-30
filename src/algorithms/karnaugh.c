@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/karnaugh.h>
 #include <limits.h>
 #include <string.h>
@@ -48,7 +49,7 @@ ds_status_t ds_kmap_init(ds_kmap_t *m, size_t variables, size_t row_variables,
   if (variables > DS_KMAP_MAX_VARIABLES || row_variables > variables) {
     return DS_ERR_RANGE;
   }
-  memset(&stage, 0, sizeof(stage));
+  DS_RESET_OBJECT(ds_kmap_t, stage);
   stage.variables = variables;
   stage.row_variables = row_variables;
   for (i = 0; i < variables; i++) {
@@ -114,7 +115,7 @@ ds_status_t ds_kmap_coordinates(const ds_kmap_t *m, size_t assignment,
 }
 void ds_kmap_policy_init(ds_kmap_policy_t *p) {
   if (p != NULL) {
-    memset(p, 0, sizeof(*p));
+    DS_RESET_OBJECT(ds_kmap_policy_t, *p);
     p->node_budget = 100000;
   }
 }
@@ -257,12 +258,12 @@ ds_status_t ds_kmap_minimize(const ds_kmap_t *m, bool target,
   for (i = 0; i < m->variables; i++) {
     capacity *= 3;
   }
-  s = (km_search_t *)ds_context_calloc(context, 1, sizeof(*s));
+  DS_ALLOC_ZEROED(km_search_t, s, context, 1);
   if (s == NULL) {
     return DS_ERR_ALLOC;
   }
-  s->candidates = (km_candidate_t *)ds_context_alloc(
-      context, capacity * sizeof(km_candidate_t));
+  s->candidates = (km_candidate_t *)ds_context_alloc_array(
+      context, capacity, sizeof(km_candidate_t));
   if (s->candidates == NULL) {
     ds_context_free(context, s);
     return DS_ERR_ALLOC;
@@ -318,10 +319,10 @@ ds_status_t ds_kmap_minimize(const ds_kmap_t *m, bool target,
   }
   km_greedy(s);
   km_search(s, covered, 0, 0, 0);
-  memset(&result, 0, sizeof(result));
+  DS_RESET_OBJECT(ds_kmap_cover_t, result);
   if (s->best_count > 0) {
-    result.cubes = (ds_kmap_cube_t *)ds_context_alloc(
-        context, s->best_count * sizeof(ds_kmap_cube_t));
+    result.cubes = (ds_kmap_cube_t *)ds_context_alloc_array(
+        context, s->best_count, sizeof(ds_kmap_cube_t));
     if (result.cubes == NULL) {
       st = DS_ERR_ALLOC;
       goto done;
@@ -364,6 +365,6 @@ ds_status_t ds_kmap_evaluate(const ds_kmap_cover_t *c, size_t assignment,
 void ds_kmap_cover_destroy(ds_kmap_cover_t *c) {
   if (c != NULL) {
     ds_context_free(c->context, c->cubes);
-    memset(c, 0, sizeof(*c));
+    DS_RESET_OBJECT(ds_kmap_cover_t, *c);
   }
 }

@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/weighted_matching.h>
 #include <dsa/core/checked.h>
 #include <float.h>
@@ -104,7 +105,8 @@ static void wm_push_queue(wm_t *s, long v) {
       return;
     }
     nc = s->qcap * 2;
-    q = (long *)ds_context_realloc(s->ctx, s->queue, bytes);
+    q = (long *)ds_context_resize(
+        s->ctx, s->queue, (size_t)s->qcap * sizeof(long), bytes);
     if (q == NULL) {
       s->st = DS_ERR_ALLOC;
       return;
@@ -813,7 +815,7 @@ static ds_status_t wm_solve(size_t n, const size_t *u, const size_t *v,
   if (n == 0 || m == 0) {
     return DS_OK;
   }
-  memset(&s, 0, sizeof(s));
+  DS_RESET_OBJECT(wm_t, s);
   s.n = (long)n;
   s.m = (long)m;
   s.eu = u;
@@ -832,9 +834,9 @@ static ds_status_t wm_solve(size_t n, const size_t *u, const size_t *v,
   /* one block: five n-sized arrays, nine 2n-sized ones and the 4n work
    * list (27 n longs) */
   s.mate = (long *)ds_context_alloc(context, bytes.block);
-  s.childs = (long **)ds_context_calloc(context, 1, bytes.pointers);
-  s.endps = (long **)ds_context_calloc(context, 1, bytes.pointers);
-  s.bbest = (long **)ds_context_calloc(context, 1, bytes.pointers);
+  DS_ALLOC_ZEROED(long *, s.childs, context, bytes.pointers / sizeof(long *));
+  DS_ALLOC_ZEROED(long *, s.endps, context, bytes.pointers / sizeof(long *));
+  DS_ALLOC_ZEROED(long *, s.bbest, context, bytes.pointers / sizeof(long *));
   s.dual = (double *)ds_context_alloc(context, bytes.duals);
   s.allow = (unsigned char *)ds_context_alloc(context, m);
   s.qcap = (long)n + 16;

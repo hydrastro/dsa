@@ -1,23 +1,10 @@
+#include "core/reset.h"
+#include "core/grow.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/zipper.h>
 #include <string.h>
 
 #define ZE DS_ZIPPER_EMPTY
-
-static ds_status_t zp_grow(ds_context_t *ctx, void **p, size_t elem,
-                           size_t ncap) {
-  size_t bytes;
-  void *q;
-  if (!ds_size_mul(ncap, elem, &bytes)) {
-    return DS_ERR_OVERFLOW;
-  }
-  q = ds_context_realloc(ctx, *p, bytes);
-  if (q == NULL) {
-    return DS_ERR_ALLOC;
-  }
-  *p = q;
-  return DS_OK;
-}
 
 /* the next capacity of a store array (DS_ERR_OVERFLOW past half the
  * address space) */
@@ -37,7 +24,7 @@ ds_status_t ds_zipper_store_init(ds_zipper_store_t *s, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
-  memset(s, 0, sizeof(*s));
+  DS_RESET_OBJECT(ds_zipper_store_t, *s);
   s->elem_size = elem_size;
   s->node_free = ZE;
   s->frame_free = ZE;
@@ -59,7 +46,7 @@ void ds_zipper_store_destroy(ds_zipper_store_t *s) {
   ds_context_free(s->context, s->fup);
   ds_context_free(s->context, s->fdir);
   ds_context_free(s->context, s->frefs);
-  memset(s, 0, sizeof(*s));
+  DS_RESET_OBJECT(ds_zipper_store_t, *s);
 }
 
 size_t ds_zipper_store_nodes(const ds_zipper_store_t *s) {
@@ -151,51 +138,37 @@ void ds_zipper_tree_release(ds_zipper_store_t *s, size_t tree) {
 /* grow every node array to nc slots; capacities only change when all
  * succeed, and a partial growth is harmless (realloc keeps contents) */
 static ds_status_t zp_reserve_nodes(ds_zipper_store_t *s, size_t nc) {
-  ds_status_t st;
+  ds_growth_t g;
   if (nc <= s->node_capacity) {
     return DS_OK;
   }
-  st = zp_grow(s->context, (void **)&s->value, s->elem_size, nc);
-  if (st == DS_OK) {
-    st = zp_grow(s->context, (void **)&s->left, sizeof(size_t), nc);
-  }
-  if (st == DS_OK) {
-    st = zp_grow(s->context, (void **)&s->right, sizeof(size_t), nc);
-  }
-  if (st == DS_OK) {
-    st = zp_grow(s->context, (void **)&s->refs, sizeof(size_t), nc);
-  }
-  if (st == DS_OK) {
-    st = zp_grow(s->context, (void **)&s->count, sizeof(size_t), nc);
-  }
-  if (st == DS_OK) {
+  ds_growth_begin(&g, s->context, s->node_capacity, nc);
+  s->value = ds_growth_field(&g, s->value, s->elem_size);
+  s->left = ds_growth_field(&g, s->left, sizeof(*s->left));
+  s->right = ds_growth_field(&g, s->right, sizeof(*s->right));
+  s->refs = ds_growth_field(&g, s->refs, sizeof(*s->refs));
+  s->count = ds_growth_field(&g, s->count, sizeof(*s->count));
+  if (g.status == DS_OK) {
     s->node_capacity = nc;
   }
-  return st;
+  return g.status;
 }
 
 static ds_status_t zp_reserve_frames(ds_zipper_store_t *s, size_t nc) {
-  ds_status_t st;
+  ds_growth_t g;
   if (nc <= s->frame_capacity) {
     return DS_OK;
   }
-  st = zp_grow(s->context, (void **)&s->fvalue, s->elem_size, nc);
-  if (st == DS_OK) {
-    st = zp_grow(s->context, (void **)&s->fsibling, sizeof(size_t), nc);
-  }
-  if (st == DS_OK) {
-    st = zp_grow(s->context, (void **)&s->fup, sizeof(size_t), nc);
-  }
-  if (st == DS_OK) {
-    st = zp_grow(s->context, (void **)&s->fdir, 1, nc);
-  }
-  if (st == DS_OK) {
-    st = zp_grow(s->context, (void **)&s->frefs, sizeof(size_t), nc);
-  }
-  if (st == DS_OK) {
+  ds_growth_begin(&g, s->context, s->frame_capacity, nc);
+  s->fvalue = ds_growth_field(&g, s->fvalue, s->elem_size);
+  s->fsibling = ds_growth_field(&g, s->fsibling, sizeof(*s->fsibling));
+  s->fup = ds_growth_field(&g, s->fup, sizeof(*s->fup));
+  s->fdir = ds_growth_field(&g, s->fdir, sizeof(*s->fdir));
+  s->frefs = ds_growth_field(&g, s->frefs, sizeof(*s->frefs));
+  if (g.status == DS_OK) {
     s->frame_capacity = nc;
   }
-  return st;
+  return g.status;
 }
 
 ds_status_t ds_zipper_store_reserve(ds_zipper_store_t *s, size_t nodes,

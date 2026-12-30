@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/structures/dynamic_msf.h>
 #include <float.h>
@@ -304,10 +305,12 @@ static ds_status_t dy_grow_slots(ds_dyn_msf_t *g, size_t want) {
   if (nodes > (size_t)-1 / cap / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  tag = (size_t *)ds_context_alloc(g->context, nodes * cap * sizeof(size_t));
-  lazy = (size_t *)ds_context_alloc(g->context, nodes * cap * sizeof(size_t));
-  slot = (ds_dyn_msf_slot_t *)ds_context_realloc(
-      g->context, g->slot, cap * sizeof(ds_dyn_msf_slot_t));
+  tag = (size_t *)ds_context_alloc_matrix(
+      g->context, nodes, cap, sizeof(size_t));
+  lazy = (size_t *)ds_context_alloc_matrix(
+      g->context, nodes, cap, sizeof(size_t));
+  slot = (ds_dyn_msf_slot_t *)ds_context_resize_array(
+      g->context, g->slot, g->slot_capacity, cap, sizeof(ds_dyn_msf_slot_t));
   if (tag == NULL || lazy == NULL || slot == NULL) {
     ds_context_free(g->context, tag);
     ds_context_free(g->context, lazy);
@@ -318,7 +321,7 @@ static ds_status_t dy_grow_slots(ds_dyn_msf_t *g, size_t want) {
   }
   g->slot = slot;
   for (s = g->slot_capacity; s < cap; s++) {
-    memset(&g->slot[s], 0, sizeof(ds_dyn_msf_slot_t));
+    DS_RESET_OBJECT(ds_dyn_msf_slot_t, g->slot[s]);
   }
   for (x = 0; x < nodes; x++) {
     for (s = 0; s < cap; s++) {
@@ -351,30 +354,35 @@ static ds_status_t dy_grow_edges(ds_dyn_msf_t *g) {
       nodes > (size_t)-1 / sizeof(ds_dyn_msf_node_t)) {
     return DS_ERR_OVERFLOW;
   }
-  p = ds_context_realloc(g->context, g->edge, cap * sizeof(ds_dyn_msf_edge_t));
+  p = ds_context_resize_array(
+      g->context, g->edge, g->edge_capacity, cap, sizeof(ds_dyn_msf_edge_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   g->edge = (ds_dyn_msf_edge_t *)p;
-  p = ds_context_realloc(g->context, g->node,
-                         nodes * sizeof(ds_dyn_msf_node_t));
+  p = ds_context_resize_array(
+      g->context, g->node, (g->n + g->edge_capacity), nodes,
+      sizeof(ds_dyn_msf_node_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   g->node = (ds_dyn_msf_node_t *)p;
-  p = ds_context_realloc(g->context, g->path, nodes * sizeof(size_t));
+  p = ds_context_resize_array(
+      g->context, g->path, (g->n + g->edge_capacity), nodes, sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   g->path = (size_t *)p;
-  p = ds_context_realloc(g->context, g->tag,
-                         nodes * g->slot_capacity * sizeof(size_t));
+  p = ds_context_resize_array(
+      g->context, g->tag, (g->n + g->edge_capacity), nodes,
+      g->slot_capacity * sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   g->tag = (size_t *)p;
-  p = ds_context_realloc(g->context, g->lazy,
-                         nodes * g->slot_capacity * sizeof(size_t));
+  p = ds_context_resize_array(
+      g->context, g->lazy, (g->n + g->edge_capacity), nodes,
+      g->slot_capacity * sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -399,7 +407,7 @@ static void dy_slot_clear(ds_dyn_msf_t *g, size_t i) {
   ds_context_free(g->context, s->global);
   ds_context_free(g->context, s->is_super);
   ds_context_free(g->context, s->super_local);
-  memset(s, 0, sizeof(*s));
+  DS_RESET_OBJECT(ds_dyn_msf_slot_t, *s);
 }
 
 typedef struct dy_pair {
@@ -503,23 +511,25 @@ static ds_status_t dy_build_slot(ds_dyn_msf_t *g, size_t j, const size_t *e,
   double *lw = NULL;
   size_t k, i, nends = 0, nloc = 0;
   ds_status_t st = DS_OK;
-  memset(&b, 0, sizeof(b));
+  DS_RESET_OBJECT(dy_build_t, b);
   if (count == 0) {
     return DS_OK;
   }
   b.slot = j;
   b.gen = ++g->generation;
   b.base = g->next_super;
-  ends = (dy_pair_t *)ds_context_alloc(g->context, 2 * count * sizeof(*ends));
+  ends = (dy_pair_t *)ds_context_alloc_array(
+      g->context, count, 2 * sizeof(*ends));
   /* per end: a new super edge, and a split into two (dead records stay) */
   b.super = (dy_super_t *)ds_context_alloc(g->context, (6 * count + 2) *
                                                            sizeof(dy_super_t));
-  b.virt = (size_t *)ds_context_alloc(g->context, 4 * count * sizeof(size_t));
-  loc = (dy_local_t *)ds_context_alloc(g->context,
-                                       5 * count * sizeof(dy_local_t));
-  lu = (size_t *)ds_context_alloc(g->context, 5 * count * sizeof(size_t));
-  lv = (size_t *)ds_context_alloc(g->context, 5 * count * sizeof(size_t));
-  lw = (double *)ds_context_alloc(g->context, 5 * count * sizeof(double));
+  b.virt = (size_t *)ds_context_alloc_array(
+      g->context, count, 4 * sizeof(size_t));
+  loc = (dy_local_t *)ds_context_alloc_array(
+      g->context, count, 5 * sizeof(dy_local_t));
+  lu = (size_t *)ds_context_alloc_array(g->context, count, 5 * sizeof(size_t));
+  lv = (size_t *)ds_context_alloc_array(g->context, count, 5 * sizeof(size_t));
+  lw = (double *)ds_context_alloc_array(g->context, count, 5 * sizeof(double));
   if (ends == NULL || b.super == NULL || b.virt == NULL || loc == NULL ||
       lu == NULL || lv == NULL || lw == NULL) {
     st = DS_ERR_ALLOC;
@@ -601,10 +611,12 @@ static ds_status_t dy_build_slot(ds_dyn_msf_t *g, size_t j, const size_t *e,
     lv[i] = g->local_id[loc[i].end[1]];
     lw[i] = loc[i].weight;
   }
-  slot->global = (size_t *)ds_context_alloc(g->context, nloc * sizeof(size_t));
+  slot->global = (size_t *)ds_context_alloc_array(
+      g->context, nloc, sizeof(size_t));
   slot->is_super = (unsigned char *)ds_context_alloc(g->context, nloc);
   slot->super_local =
-      (size_t *)ds_context_alloc(g->context, (b.supers + 1) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(
+          g->context, b.supers, 1, sizeof(size_t));
   if (slot->global == NULL || slot->is_super == NULL ||
       slot->super_local == NULL) {
     st = DS_ERR_ALLOC;
@@ -669,7 +681,7 @@ static ds_status_t dy_update(ds_dyn_msf_t *g, const size_t *d, size_t dn) {
   for (j = 0; j < g->slots; j++) {
     cap += g->slot[j].edges;
   }
-  c = (size_t *)ds_context_alloc(g->context, cap * sizeof(size_t));
+  c = (size_t *)ds_context_alloc_array(g->context, cap, sizeof(size_t));
   if (c == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -723,7 +735,7 @@ ds_status_t ds_dyn_msf_init(ds_dyn_msf_t *g, size_t n, ds_context_t *context) {
   if (g == NULL) {
     return DS_ERR_NULL;
   }
-  memset(g, 0, sizeof(*g));
+  DS_RESET_OBJECT(ds_dyn_msf_t, *g);
   if (n == 0) {
     return DS_ERR_INVALID;
   }
@@ -734,13 +746,12 @@ ds_status_t ds_dyn_msf_init(ds_dyn_msf_t *g, size_t n, ds_context_t *context) {
   g->context = context != NULL ? context : ds_default_context();
   g->free_edge = DY_NONE;
   g->slot_capacity = 8;
-  g->node = (ds_dyn_msf_node_t *)ds_context_alloc(
-      context, n * sizeof(ds_dyn_msf_node_t));
-  g->path = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
-  g->tag = (size_t *)ds_context_alloc(context, n * 8 * sizeof(size_t));
-  g->lazy = (size_t *)ds_context_alloc(context, n * 8 * sizeof(size_t));
-  g->slot = (ds_dyn_msf_slot_t *)ds_context_calloc(context, 8,
-                                                   sizeof(ds_dyn_msf_slot_t));
+  g->node = (ds_dyn_msf_node_t *)ds_context_alloc_array(
+      context, n, sizeof(ds_dyn_msf_node_t));
+  g->path = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
+  g->tag = (size_t *)ds_context_alloc_array(context, n, 8 * sizeof(size_t));
+  g->lazy = (size_t *)ds_context_alloc_array(context, n, 8 * sizeof(size_t));
+  DS_ALLOC_ZEROED(ds_dyn_msf_slot_t, g->slot, context, 8);
   g->stamp = (size_t *)ds_context_calloc(context, n, sizeof(size_t));
   g->virt = (size_t *)ds_context_calloc(context, n, sizeof(size_t));
   g->local_id = (size_t *)ds_context_calloc(context, n, sizeof(size_t));
@@ -773,7 +784,7 @@ void ds_dyn_msf_destroy(ds_dyn_msf_t *g) {
   ds_context_free(g->context, g->stamp);
   ds_context_free(g->context, g->virt);
   ds_context_free(g->context, g->local_id);
-  memset(g, 0, sizeof(*g));
+  DS_RESET_OBJECT(ds_dyn_msf_t, *g);
 }
 
 ds_status_t ds_dyn_msf_insert(ds_dyn_msf_t *g, size_t u, size_t v, double w,
@@ -1063,9 +1074,10 @@ ds_status_t ds_dyn_msf_rebuild(ds_dyn_msf_t *g) {
     return DS_ERR_NULL;
   }
   g->broken = true;
-  in_forest = (unsigned char *)ds_context_alloc(g->context, g->edge_slots + 1);
-  rest = (size_t *)ds_context_alloc(g->context,
-                                    (g->edge_slots + 1) * sizeof(size_t));
+  in_forest = (unsigned char *)ds_context_alloc_array_extra(
+      g->context, g->edge_slots, 1, 1);
+  rest = (size_t *)ds_context_alloc_array_extra(
+      g->context, g->edge_slots, 1, sizeof(size_t));
   if (in_forest == NULL || rest == NULL) {
     ds_context_free(g->context, in_forest);
     ds_context_free(g->context, rest);
@@ -1119,7 +1131,8 @@ bool ds_dyn_msf_check(ds_dyn_msf_t *g) {
     return false;
   }
   ds_xsum_init(&total);
-  in_forest = (unsigned char *)ds_context_alloc(g->context, g->edge_slots + 1);
+  in_forest = (unsigned char *)ds_context_alloc_array_extra(
+      g->context, g->edge_slots, 1, 1);
   home = (size_t *)ds_context_alloc(g->context,
                                     3 * (g->edge_slots + 1) * sizeof(size_t));
   if (in_forest == NULL || home == NULL || dy_kruskal(g, in_forest) != DS_OK) {

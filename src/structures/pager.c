@@ -1,3 +1,5 @@
+#include "core/reset.h"
+#include "core/callback.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/pager.h>
 #include <errno.h>
@@ -30,6 +32,10 @@ static ds_status_t mem_read(void *impl, unsigned long page, void *buf) {
 
 static ds_status_t mem_write(void *impl, unsigned long page, const void *buf) {
   pg_mem_t *m = (pg_mem_t *)impl;
+  /* Check the original page number before indexing or narrowing it. */
+  if (page == ULONG_MAX || (unsigned long)(size_t)page != page) {
+    return DS_ERR_OVERFLOW;
+  }
   if ((size_t)page >= m->capacity) {
     size_t cap = m->capacity < 8 ? 8 : m->capacity, bytes, i;
     unsigned char **p;
@@ -42,7 +48,8 @@ static ds_status_t mem_write(void *impl, unsigned long page, const void *buf) {
     if (!ds_size_mul(cap, sizeof(*p), &bytes)) {
       return DS_ERR_OVERFLOW;
     }
-    p = (unsigned char **)ds_context_realloc(m->context, m->pages, bytes);
+    p = (unsigned char **)ds_context_resize(
+        m->context, m->pages, m->capacity * sizeof(*p), bytes);
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -113,10 +120,11 @@ ds_status_t ds_page_store_memory(ds_page_store_t *store, size_t page_size,
   if (page_size == 0) {
     return DS_ERR_INVALID;
   }
-  m = (pg_mem_t *)ds_context_calloc(context, 1, sizeof(pg_mem_t));
+  DS_ALLOC_ZEROED(pg_mem_t, m, context, 1);
   if (m == NULL) {
     return DS_ERR_ALLOC;
   }
+  m->pages = NULL;
   m->page_size = page_size;
   m->context = context != NULL ? context : ds_default_context();
   store->ops = &pg_mem_ops;
@@ -173,6 +181,9 @@ static ds_status_t file_write(void *impl, unsigned long page,
                               const void *buf) {
   pg_file_t *p = (pg_file_t *)impl;
   ds_status_t st;
+  if (page >= (unsigned long)LONG_MAX / (unsigned long)p->page_size) {
+    return DS_ERR_RANGE;
+  }
   /* fill a gap with zero pages instead of seeking past the end */
   while (p->count < page) {
     st = file_seek(p, p->count);
@@ -237,7 +248,7 @@ ds_status_t ds_page_store_file(ds_page_store_t *store, const char *path,
   if (page_size == 0 || page_size > (size_t)LONG_MAX) {
     return DS_ERR_INVALID;
   }
-  p = (pg_file_t *)ds_context_calloc(context, 1, sizeof(pg_file_t));
+  DS_ALLOC_ZEROED(pg_file_t, p, context, 1);
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -277,7 +288,9 @@ void ds_page_store_close(ds_page_store_t *store) {
   if (store == NULL || store->ops == NULL) {
     return;
   }
-  store->ops->close(store->impl);
+  if (store->ops->close != NULL) {
+    store->ops->close(store->impl);
+  }
   store->ops = NULL;
   store->impl = NULL;
 }
@@ -287,7 +300,10 @@ ds_status_t ds_page_store_read(ds_page_store_t *store, unsigned long page,
   if (store == NULL || store->ops == NULL || buf == NULL) {
     return DS_ERR_NULL;
   }
-  return store->ops->read(store->impl, page, buf);
+  if (store->ops->read == NULL) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  return ds_callback_status(store->ops->read(store->impl, page, buf));
 }
 
 ds_status_t ds_page_store_write(ds_page_store_t *store, unsigned long page,
@@ -295,21 +311,30 @@ ds_status_t ds_page_store_write(ds_page_store_t *store, unsigned long page,
   if (store == NULL || store->ops == NULL || buf == NULL) {
     return DS_ERR_NULL;
   }
-  return store->ops->write(store->impl, page, buf);
+  if (page == ULONG_MAX) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (store->ops->write == NULL) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  return ds_callback_status(store->ops->write(store->impl, page, buf));
 }
 
 ds_status_t ds_page_store_sync(ds_page_store_t *store) {
   if (store == NULL || store->ops == NULL) {
     return DS_ERR_NULL;
   }
-  return store->ops->sync(store->impl);
+  if (store->ops->sync == NULL) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  return ds_callback_status(store->ops->sync(store->impl));
 }
 
 unsigned long ds_page_store_count(const ds_page_store_t *store) {
   if (store == NULL || store->ops == NULL) {
     return 0;
   }
-  return store->ops->count(store->impl);
+  return store->ops->count != NULL ? store->ops->count(store->impl) : 0;
 }
 
 ds_status_t ds_page_store_truncate(ds_page_store_t *store,
@@ -317,7 +342,10 @@ ds_status_t ds_page_store_truncate(ds_page_store_t *store,
   if (store == NULL || store->ops == NULL) {
     return DS_ERR_NULL;
   }
-  return store->ops->truncate(store->impl, pages);
+  if (store->ops->truncate == NULL) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  return ds_callback_status(store->ops->truncate(store->impl, pages));
 }
 
 /* ---- pager ---- */
@@ -355,17 +383,20 @@ ds_status_t ds_pager_init_policy(ds_pager_t *pager, ds_page_store_t *store,
   if (pager == NULL || store == NULL || store->ops == NULL) {
     return DS_ERR_NULL;
   }
-  memset(pager, 0, sizeof(*pager));
-  if (frames == 0) {
+  DS_RESET_OBJECT(ds_pager_t, *pager);
+  if (frames == 0 || store->page_size == 0 || store->ops->count == NULL ||
+      store->ops->read == NULL || store->ops->write == NULL ||
+      store->ops->sync == NULL) {
     return DS_ERR_INVALID;
   }
-  if (!ds_size_mul(frames, store->page_size, &bytes)) {
+  if (frames > (size_t)-1 / sizeof(*pager->frame) ||
+      frames > (size_t)-1 / sizeof(*pager->free_frames) ||
+      !ds_size_mul(frames, store->page_size, &bytes)) {
     return DS_ERR_OVERFLOW;
   }
   pager->context = context != NULL ? context : ds_default_context();
   pager->data = (unsigned char *)ds_context_alloc(context, bytes);
-  pager->frame = (ds_pager_frame_t *)ds_context_calloc(
-      context, frames, sizeof(ds_pager_frame_t));
+  DS_ALLOC_ZEROED(ds_pager_frame_t, pager->frame, context, frames);
   pager->free_frames =
       (size_t *)ds_context_calloc(context, frames, sizeof(size_t));
   if (pager->data == NULL || pager->frame == NULL ||
@@ -409,7 +440,9 @@ static ds_status_t pg_write_back(ds_pager_t *p, size_t f) {
   st = ds_page_store_write(p->store, fr->page, pg_buf(p, f));
   if (st == DS_OK) {
     fr->dirty = 0;
-    p->writes++;
+    if (p->writes != ULONG_MAX) {
+      p->writes++;
+    }
   }
   return st;
 }
@@ -428,6 +461,9 @@ static ds_status_t pg_claim(ds_pager_t *p, unsigned long page, size_t *out) {
     f = ds_replacement_victim(&p->policy);
     if (f == DS_REPLACEMENT_NONE) {
       return DS_ERR_STATE;
+    }
+    if (f >= p->frames || !p->frame[f].used || p->frame[f].pins != 0) {
+      return DS_ERR_CALLBACK;
     }
   }
   fr = &p->frame[f];
@@ -480,11 +516,16 @@ ds_status_t ds_pager_get(ds_pager_t *pager, unsigned long page, void **data) {
   hit = ds_map_get(&pager->table, &page);
   if (hit != NULL) {
     memcpy(&f, hit, sizeof(f));
+    if (pager->frame[f].pins == (size_t)-1) {
+      return DS_ERR_OVERFLOW;
+    }
     if (pager->frame[f].pins++ == 0) {
       ds_replacement_set_evictable(&pager->policy, f, false);
     }
     ds_replacement_touch(&pager->policy, f);
-    pager->hits++;
+    if (pager->hits != ULONG_MAX) {
+      pager->hits++;
+    }
     *data = pg_buf(pager, f);
     return DS_OK;
   }
@@ -497,7 +538,9 @@ ds_status_t ds_pager_get(ds_pager_t *pager, unsigned long page, void **data) {
     pg_release_frame(pager, f);
     return st;
   }
-  pager->misses++;
+  if (pager->misses != ULONG_MAX) {
+    pager->misses++;
+  }
   *data = pg_buf(pager, f);
   return DS_OK;
 }
@@ -507,6 +550,9 @@ ds_status_t ds_pager_new(ds_pager_t *pager, unsigned long *page, void **data) {
   ds_status_t st;
   if (pager == NULL || page == NULL || data == NULL) {
     return DS_ERR_NULL;
+  }
+  if (pager->pages == ULONG_MAX) {
+    return DS_ERR_OVERFLOW;
   }
   st = pg_claim(pager, pager->pages, &f);
   if (st != DS_OK) {
@@ -584,7 +630,7 @@ void ds_pager_discard(ds_pager_t *pager) {
   ds_map_destroy(&pager->table);
   ds_replacement_destroy(&pager->policy);
   pg_free_all(pager);
-  memset(pager, 0, sizeof(*pager));
+  DS_RESET_OBJECT(ds_pager_t, *pager);
 }
 
 ds_status_t ds_pager_close(ds_pager_t *pager) {

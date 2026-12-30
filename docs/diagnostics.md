@@ -68,8 +68,16 @@ if (DS_FAILED(status)) {
 human-readable reporting, but it should not replace the returned status value.
 The status remains the authoritative control-flow result.
 
-For multi-threaded programs, prefer explicit contexts rather than sharing the
-default context if code reads or writes `last_error` concurrently.
+Give each worker an explicit context if it reads its last error. To share
+the default context without writing that field, compile the library with
+`CPPFLAGS=-DDS_NO_DEFAULT_LAST_ERROR` in a fresh build directory. This sets
+`DS_CONTEXT_NO_LAST_ERROR` on the process default. Explicit contexts still
+start with recording enabled. While the flag is set, recording and clearing
+leave the field alone. Status returns and diagnostic emission still work.
+
+Configure shared contexts before starting workers. Their allocator and sink
+must support concurrent calls. Synchronize mutations of a shared container
+and reference counts on shared Result payloads and snapshots separately.
 
 Allocation through `ds_context_alloc`, `calloc` and `realloc` records nonzero
 allocation failures using stable `ds.alloc` IDs, without allocating or emitting

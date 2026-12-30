@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/core/checked.h>
 #include <dsa/structures/xor_filter.h>
@@ -117,7 +118,7 @@ ds_status_t ds_xor_filter_build(ds_xor_filter_t *f,
   if (f == NULL || (hashes == NULL && n > 0)) {
     return DS_ERR_NULL;
   }
-  memset(f, 0, sizeof(*f));
+  DS_RESET_OBJECT(ds_xor_filter_t, *f);
   if (fp_bits == 0 || fp_bits > 32 || fp_bits >= XF_W) {
     return DS_ERR_INVALID;
   }
@@ -140,8 +141,8 @@ ds_status_t ds_xor_filter_build(ds_xor_filter_t *f,
       return DS_ERR_OVERFLOW;
     }
   }
-  keys = (unsigned long *)ds_context_alloc(context, (n == 0 ? 1 : n) *
-                                                        sizeof(unsigned long));
+  keys = (unsigned long *)ds_context_alloc_array(
+      context, n == 0 ? 1 : n, sizeof(unsigned long));
   if (keys == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -158,16 +159,18 @@ ds_status_t ds_xor_filter_build(ds_xor_filter_t *f,
   f->segment = (m + m / 4 + 32) / 3 + 1; /* capacity ~ 1.25 n + 32 */
   f->capacity = 3 * f->segment;
   words = f->capacity * fp_bits / XF_W + 2;
-  f->table = (unsigned long *)ds_context_alloc(context,
-                                               words * sizeof(unsigned long));
-  counts = (size_t *)ds_context_alloc(context, f->capacity * sizeof(size_t));
-  xors = (unsigned long *)ds_context_alloc(context, f->capacity *
-                                                        sizeof(unsigned long));
-  queue = (size_t *)ds_context_alloc(context, f->capacity * sizeof(size_t));
-  stack_key = (unsigned long *)ds_context_alloc(
-      context, (m == 0 ? 1 : m) * sizeof(unsigned long));
+  f->table = (unsigned long *)ds_context_alloc_array(
+      context, words, sizeof(unsigned long));
+  counts = (size_t *)ds_context_alloc_array(
+      context, f->capacity, sizeof(size_t));
+  xors = (unsigned long *)ds_context_alloc_array(
+      context, f->capacity, sizeof(unsigned long));
+  queue = (size_t *)ds_context_alloc_array(
+      context, f->capacity, sizeof(size_t));
+  stack_key = (unsigned long *)ds_context_alloc_array(
+      context, m == 0 ? 1 : m, sizeof(unsigned long));
   stack_slot =
-      (size_t *)ds_context_alloc(context, (m == 0 ? 1 : m) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array(context, m == 0 ? 1 : m, sizeof(size_t));
   if (f->table == NULL || counts == NULL || xors == NULL || queue == NULL ||
       stack_key == NULL || stack_slot == NULL) {
     st = DS_ERR_ALLOC;
@@ -250,7 +253,7 @@ void ds_xor_filter_destroy(ds_xor_filter_t *f) {
     return;
   }
   ds_context_free(f->context, f->table);
-  memset(f, 0, sizeof(*f));
+  DS_RESET_OBJECT(ds_xor_filter_t, *f);
 }
 
 bool ds_xor_filter_contains(const ds_xor_filter_t *f, unsigned long hash) {

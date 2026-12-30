@@ -1,3 +1,5 @@
+#include "core/reset.h"
+#include "core/callback.h"
 #include <dsa/core/platform.h>
 #include <dsa/core/checked.h>
 #include <dsa/structures/binomial_heap.h>
@@ -224,7 +226,8 @@ static ds_status_t pq_slots_grow(ds_context_t *context, unsigned char **slots,
   if (!ds_size_mul(cap, size, &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  a = (unsigned char *)ds_context_realloc(context, *slots, bytes);
+  a = (unsigned char *)ds_context_resize(context, *slots, *capacity * size,
+                                          bytes);
   if (a == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -243,7 +246,7 @@ static ds_status_t pqk_init(void *pq, size_t item_size,
                             ds_context_t *context) {
   pqk_t *h = (pqk_t *)pq;
   ds_status_t st;
-  memset(h, 0, sizeof(*h));
+  DS_RESET_OBJECT(pqk_t, *h);
   st = pq_base_init(&h->b, sizeof(pqk_cell_t *), item_size, compare, user,
                     context);
   if (st != DS_OK) {
@@ -487,8 +490,9 @@ static ds_status_t pqw_grow(pqw_t *h, size_t need) {
                                  h->b.node_size, need);
   if (st == DS_OK && need > h->bit_capacity) {
     size_t cap = h->capacity; /* bits follow the slots */
-    unsigned char *a = (unsigned char *)ds_context_realloc(
-        h->b.context, h->bits, DS_BYTES_FOR_BITS(cap));
+    unsigned char *a = (unsigned char *)ds_context_resize(
+        h->b.context, h->bits, DS_BYTES_FOR_BITS(h->bit_capacity),
+        DS_BYTES_FOR_BITS(cap));
     if (a == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -504,7 +508,7 @@ static ds_status_t pqw_init(void *pq, size_t item_size,
   pqw_t *h = (pqw_t *)pq;
   size_t two;
   ds_status_t st;
-  memset(h, 0, sizeof(*h));
+  DS_RESET_OBJECT(pqw_t, *h);
   st = pq_base_init(&h->b, sizeof(pqk_cell_t *), item_size, compare, user,
                     context);
   if (st != DS_OK) {
@@ -740,7 +744,8 @@ static ds_status_t pqa_push(void *pq, const void *item,
     if (cap < h->capacity || !ds_size_mul(cap, sizeof(*a), &bytes)) {
       return DS_ERR_OVERFLOW;
     }
-    a = (pqa_node_t **)ds_context_realloc(h->b.context, h->a, bytes);
+    a = (pqa_node_t **)ds_context_resize(
+        h->b.context, h->a, h->n * sizeof(*a), bytes);
     if (a == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -772,7 +777,8 @@ static ds_status_t pqa_reserve(void *pq, size_t count) {
   if (!ds_size_mul(need, sizeof(*a), &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  a = (pqa_node_t **)ds_context_realloc(h->b.context, h->a, bytes);
+  a = (pqa_node_t **)ds_context_resize(
+      h->b.context, h->a, h->n * sizeof(*a), bytes);
   if (a == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -1123,7 +1129,7 @@ static ds_status_t pqp_init(void *pq, size_t item_size,
   q->box->refs = 1;
   q->box->context = context != NULL ? context : ds_default_context();
   ds_pairing_heap_node_init(&q->nil);
-  memset(&q->h, 0, sizeof(q->h));
+  DS_RESET_OBJECT(ds_pairing_heap_t, q->h);
   q->h.root = NULL;
   q->h.nil = &q->nil;
   q->h.size = 0;
@@ -1511,7 +1517,7 @@ static ds_status_t pqt_init(void *pq, size_t size, ds_pq_compare_fn compare,
                             void *user, ds_context_t *context, bool shadow) {
   pqt_t *h = (pqt_t *)pq;
   ds_status_t st;
-  memset(h, 0, sizeof(*h));
+  DS_RESET_OBJECT(pqt_t, *h);
   st = pq_base_init(&h->b, sizeof(pqt_node_t), size, compare, user, context);
   if (st != DS_OK) {
     return st;
@@ -1994,11 +2000,21 @@ ds_status_t ds_pq_init(ds_pq_t *pq, const ds_pq_ops_t *ops, size_t item_size,
   if (ops == NULL) {
     ops = ds_pq_binary_ops();
   }
-  pq->impl = ds_context_alloc(context, ops->instance_size);
+  if (compare == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (item_size == 0 || ops->init == NULL || ops->destroy == NULL ||
+      ops->push == NULL || ops->top == NULL || ops->pop == NULL ||
+      ops->size == NULL) {
+    return DS_ERR_INVALID;
+  }
+  pq->impl = ds_context_alloc(
+      context, ops->instance_size != 0 ? ops->instance_size : 1);
   if (pq->impl == NULL) {
     return DS_ERR_ALLOC;
   }
-  st = ops->init(pq->impl, item_size, compare, user, context);
+  st = ds_callback_status(
+      ops->init(pq->impl, item_size, compare, user, context));
   if (st != DS_OK) {
     ds_context_free(context, pq->impl);
     pq->impl = NULL;
@@ -2027,7 +2043,19 @@ ds_status_t ds_pq_push(ds_pq_t *pq, const void *item,
   if (pq == NULL || pq->ops == NULL || item == NULL) {
     return DS_ERR_NULL;
   }
-  return pq->ops->push(pq->impl, item, out_handle);
+  if (out_handle != NULL) {
+    ds_pq_handle_t handle = NULL;
+    ds_status_t st = pq->ops->push(pq->impl, item, &handle);
+    if (st != DS_OK) {
+      return ds_callback_status(st);
+    }
+    if (handle == NULL) {
+      return DS_ERR_CALLBACK;
+    }
+    *out_handle = handle;
+    return DS_OK;
+  }
+  return ds_callback_status(pq->ops->push(pq->impl, item, NULL));
 }
 
 const void *ds_pq_top(const ds_pq_t *pq) {
@@ -2038,10 +2066,12 @@ const void *ds_pq_top(const ds_pq_t *pq) {
 }
 
 ds_status_t ds_pq_pop(ds_pq_t *pq, void *out_item) {
+  ds_status_t st;
   if (pq == NULL || pq->ops == NULL) {
     return DS_ERR_NULL;
   }
-  return pq->ops->pop(pq->impl, out_item);
+  st = pq->ops->pop(pq->impl, out_item);
+  return st == DS_EMPTY ? st : ds_callback_status(st);
 }
 
 ds_status_t ds_pq_update(ds_pq_t *pq, ds_pq_handle_t handle,
@@ -2049,21 +2079,27 @@ ds_status_t ds_pq_update(ds_pq_t *pq, ds_pq_handle_t handle,
   if (pq == NULL || pq->ops == NULL || handle == NULL || item == NULL) {
     return DS_ERR_NULL;
   }
-  return pq->ops->update(pq->impl, handle, item);
+  if (pq->ops->update == NULL) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  return ds_callback_status(pq->ops->update(pq->impl, handle, item));
 }
 
 ds_status_t ds_pq_remove(ds_pq_t *pq, ds_pq_handle_t handle, void *out_item) {
   if (pq == NULL || pq->ops == NULL || handle == NULL) {
     return DS_ERR_NULL;
   }
-  return pq->ops->remove(pq->impl, handle, out_item);
+  if (pq->ops->remove == NULL) {
+    return DS_ERR_UNSUPPORTED;
+  }
+  return ds_callback_status(pq->ops->remove(pq->impl, handle, out_item));
 }
 
 const void *ds_pq_item(const ds_pq_t *pq, ds_pq_handle_t handle) {
   if (pq == NULL || pq->ops == NULL || handle == NULL) {
     return NULL;
   }
-  return pq->ops->item(pq->impl, handle);
+  return pq->ops->item != NULL ? pq->ops->item(pq->impl, handle) : NULL;
 }
 
 size_t ds_pq_size(const ds_pq_t *pq) {
@@ -2079,7 +2115,9 @@ ds_status_t ds_pq_reserve(ds_pq_t *pq, size_t count) {
   if (pq == NULL || pq->ops == NULL) {
     return DS_ERR_NULL;
   }
-  return pq->ops->reserve == NULL ? DS_OK : pq->ops->reserve(pq->impl, count);
+  return pq->ops->reserve == NULL
+             ? DS_OK
+             : ds_callback_status(pq->ops->reserve(pq->impl, count));
 }
 
 ds_status_t ds_pq_meld(ds_pq_t *pq, ds_pq_t *other) {
@@ -2107,7 +2145,7 @@ ds_status_t ds_pq_meld(ds_pq_t *pq, ds_pq_t *other) {
     return DS_ERR_UNSUPPORTED;
   }
   if (pq->ops->reserve != NULL) {
-    ds_status_t st = pq->ops->reserve(pq->impl, other->ops->size(other->impl));
+    ds_status_t st = ds_pq_reserve(pq, ds_pq_size(other));
     if (st != DS_OK) {
       return st;
     }
@@ -2119,13 +2157,13 @@ ds_status_t ds_pq_meld(ds_pq_t *pq, ds_pq_t *other) {
     if (item == NULL) {
       return DS_ERR_CALLBACK;
     }
-    st = pq->ops->push(pq->impl, item, &copy);
+    st = ds_pq_push(pq, item, &copy);
     if (st != DS_OK) {
       return st;
     }
     /* Commit one transfer at a time. Equal priorities do not identify
      * the copy, and a moving backend may already have relocated it. */
-    st = other->ops->pop(other->impl, NULL);
+    st = ds_pq_pop(other, NULL);
     if (st != DS_OK) {
       if (pq->ops->remove(pq->impl, copy, NULL) != DS_OK) {
         return DS_ERR_INTERNAL;

@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/adj_matrix.h>
 #include <string.h>
@@ -10,7 +11,7 @@ ds_status_t ds_adj_matrix_init(ds_adj_matrix_t *m, size_t n, bool directed,
   if (m == NULL) {
     return DS_ERR_NULL;
   }
-  memset(m, 0, sizeof(*m));
+  DS_RESET_OBJECT(ds_adj_matrix_t, *m);
   if (!ds_size_mul(n, n, &cells) || !ds_size_mul(cells, 3, &bytes) ||
       !ds_size_mul(bytes, sizeof(size_t), &bytes) ||
       !ds_size_mul(cells == 0 ? 1 : cells, sizeof(double), &bytes)) {
@@ -22,11 +23,11 @@ ds_status_t ds_adj_matrix_init(ds_adj_matrix_t *m, size_t n, bool directed,
   if (cells == 0) {
     cells = 1;
   }
-  m->weight = (double *)ds_context_alloc(context, cells * sizeof(double));
-  m->pos = (size_t *)ds_context_alloc(context, cells * sizeof(size_t));
-  m->list = (size_t *)ds_context_alloc(context, cells * sizeof(size_t));
+  m->weight = (double *)ds_context_alloc_array(context, cells, sizeof(double));
+  m->pos = (size_t *)ds_context_alloc_array(context, cells, sizeof(size_t));
+  m->list = (size_t *)ds_context_alloc_array(context, cells, sizeof(size_t));
   m->degree =
-      (size_t *)ds_context_alloc(context, (n == 0 ? 1 : n) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array(context, n == 0 ? 1 : n, sizeof(size_t));
   if (m->weight == NULL || m->pos == NULL || m->list == NULL ||
       m->degree == NULL) {
     ds_adj_matrix_destroy(m);
@@ -49,7 +50,7 @@ void ds_adj_matrix_destroy(ds_adj_matrix_t *m) {
   ds_context_free(m->context, m->pos);
   ds_context_free(m->context, m->list);
   ds_context_free(m->context, m->degree);
-  memset(m, 0, sizeof(*m));
+  DS_RESET_OBJECT(ds_adj_matrix_t, *m);
 }
 
 static bool am_has(const ds_adj_matrix_t *m, size_t u, size_t v) {

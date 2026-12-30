@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/octets.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/r_index.h>
@@ -100,7 +101,7 @@ ds_status_t ds_rindex_build(ds_rindex_t *r, const unsigned char *text,
   if (r == NULL || (n > 0 && text == NULL)) {
     return DS_ERR_NULL;
   }
-  memset(r, 0, sizeof(*r));
+  DS_RESET_OBJECT(ds_rindex_t, *r);
   r->context = context != NULL ? context : ds_default_context();
   r->n = n;
   rows = n + 1;
@@ -137,14 +138,15 @@ ds_status_t ds_rindex_build(ds_rindex_t *r, const unsigned char *text,
     return DS_ERR_OVERFLOW;
   }
   r->runs = runs;
-  r->start = (size_t *)ds_context_alloc(context, (runs + 1) * sizeof(size_t));
-  r->sym = (unsigned short *)ds_context_alloc(context,
-                                              runs * sizeof(unsigned short));
-  r->list = (size_t *)ds_context_alloc(context, runs * sizeof(size_t));
-  r->cum = (size_t *)ds_context_alloc(context, runs * sizeof(size_t));
-  r->end_sa = (size_t *)ds_context_alloc(context, runs * sizeof(size_t));
-  r->phi_pos = (size_t *)ds_context_alloc(context, runs * sizeof(size_t));
-  r->phi_val = (size_t *)ds_context_alloc(context, runs * sizeof(size_t));
+  r->start = (size_t *)ds_context_alloc_array_extra(
+      context, runs, 1, sizeof(size_t));
+  r->sym = (unsigned short *)ds_context_alloc_array(
+      context, runs, sizeof(unsigned short));
+  r->list = (size_t *)ds_context_alloc_array(context, runs, sizeof(size_t));
+  r->cum = (size_t *)ds_context_alloc_array(context, runs, sizeof(size_t));
+  r->end_sa = (size_t *)ds_context_alloc_array(context, runs, sizeof(size_t));
+  r->phi_pos = (size_t *)ds_context_alloc_array(context, runs, sizeof(size_t));
+  r->phi_val = (size_t *)ds_context_alloc_array(context, runs, sizeof(size_t));
   if (r->start == NULL || r->sym == NULL || r->list == NULL ||
       r->cum == NULL || r->end_sa == NULL || r->phi_pos == NULL ||
       r->phi_val == NULL) {

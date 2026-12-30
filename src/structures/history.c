@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/image64.h"
 #include <dsa/structures/history.h>
 #include <dsa/structures/ordered_iface.h>
@@ -1780,7 +1781,7 @@ ds_status_t ds_history_archive_init_ex(ds_history_archive_t *a,
   if (a == NULL) {
     return DS_ERR_NULL;
   }
-  memset(a, 0, sizeof(*a));
+  DS_RESET_OBJECT(ds_history_archive_t, *a);
   a->context = context != NULL ? context : ds_default_context();
   return DS_OK;
 }
@@ -1924,7 +1925,7 @@ bool ds_history_serialize_portable(
 
 void ds_history_load_options_init(ds_history_load_options_t *options) {
   if (options != NULL) {
-    memset(options, 0, sizeof(*options));
+    DS_RESET_OBJECT(ds_history_load_options_t, *options);
   }
 }
 
@@ -1952,8 +1953,8 @@ ds_status_t ds_history_deserialize_portable_ex(
     ds_history_load_options_init(&defaults);
     options = &defaults;
   }
-  memset(&branch_ids, 0, sizeof(branch_ids));
-  memset(&operation_ids, 0, sizeof(operation_ids));
+  DS_RESET_OBJECT(ds_ordered_t, branch_ids);
+  DS_RESET_OBJECT(ds_ordered_t, operation_ids);
   if (!read(got_magic, sizeof(got_magic), io_user) ||
       memcmp(got_magic, magic, sizeof(magic)) != 0 ||
       !ds_history_read_size(read, io_user, &branches) ||
@@ -2042,7 +2043,7 @@ ds_status_t ds_history_deserialize_portable_ex(
         st = DS_ERR_ALLOC;
         goto done;
       }
-      memset(b, 0, sizeof(*b));
+      DS_RESET_OBJECT(ds_history_branch_t, *b);
       b->history = h;
       b->id = id;
       b->fork_time = fork;

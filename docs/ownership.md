@@ -94,8 +94,12 @@ pool allocators have stricter behavior than `malloc`:
   O(1) unless the block's data happen to look like a free block's mark);
 - debug allocator statistics expose allocation counts and sizes.
 
-Use the default context or a debug allocator when a module requires general
-`realloc` behavior.
+An allocator can supply `alloc` and `free` alone. Set `calloc` and `realloc` to
+NULL and omit `DS_RESOURCE_REALLOC`. `ds_context_calloc` can allocate and clear
+bytes, and `ds_context_resize` can allocate, copy and release. A direct call
+to `ds_context_realloc` still needs the callback. A resizing fallback needs
+space for both allocations during the copy. A fixed pool must also accept
+the new block size. Check the traits required by custom backends.
 
 Every allocating container uses `ds_context_t`. Pass a context to its constructor
 (or configuration), or pass NULL for the default context. The selected context
@@ -155,17 +159,15 @@ share immutable AVL subtrees while preparing a replacement root; a failed edit
 leaves the old root intact. The rope's public node fields are read-only, and
 concatenation requires compatible contexts (`ds_context_compatible`).
 
-**Allocator capability limits are not memory exhaustion.** A fixed pool
-running out of blocks and an arena refusing to `realloc` an existing
-pointer are limits of those allocators. Fallible APIs report both as
-`DS_ERR_ALLOC`, indistinguishable from exhaustion by status alone, so pick
-an allocator whose limits suit the structure. Vectors and built-in maps
-can grow by copying into a fresh block through `ds_context_resize`. A
-custom map can require general resizing with `DS_MAP_REQUIRES_REALLOC`,
-which lets a caller detect an unsupported context before allocating.
+**Allocator limits.** A fixed pool can refuse an oversized request even
+with free slots. An arena can grow a container by allocating another
+block, but the original block still consumes space until reset. Either
+limit can surface as `DS_ERR_ALLOC`. Custom maps can request general
+resizing through `DS_MAP_REQUIRES_REALLOC`. The caller can check that
+requirement before allocating.
 
-**Other failures are separate.** I/O errors (`DS_ERR_STATE`, as in
-`dsa/algorithms/external_sort.h` and `dsa/structures/pager.h`), integer overflow
+**Other failures.** I/O errors (including `DS_ERR_IO` from POSIX stores),
+integer overflow
 (`DS_ERR_OVERFLOW`), ownership mismatches (`DS_ERR_INVALID` or
 `DS_ERR_UNSUPPORTED`, e.g. an element destructor without a copy function
 where values are shared) and unsupported operations are reported in their

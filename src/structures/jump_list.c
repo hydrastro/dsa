@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/jump_list.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,7 +48,7 @@ ds_status_t ds_jump_list_init(ds_jump_list_t *l, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
-  memset(l, 0, sizeof(*l));
+  DS_RESET_OBJECT(ds_jump_list_t, *l);
   l->elem_size = elem_size;
   l->compare = compare;
   l->user = user;
@@ -68,7 +69,7 @@ void ds_jump_list_destroy(ds_jump_list_t *l) {
   ds_context_free(l->context, l->back);
   ds_context_free(l->context, l->cubes);
   ds_context_free(l->context, l->window);
-  memset(l, 0, sizeof(*l));
+  DS_RESET_OBJECT(ds_jump_list_t, *l);
 }
 
 size_t ds_jump_list_size(const ds_jump_list_t *l) {
@@ -138,7 +139,8 @@ static ds_status_t jl_rejump(ds_jump_list_t *l, size_t v, size_t lo,
   }
   if (far - lo + 1 > l->window_capacity) {
     size_t nc = (far - lo + 1) * 2;
-    void *p = ds_context_realloc(l->context, l->window, nc * sizeof(size_t));
+    void *p = ds_context_resize(
+        l->context, l->window, 0, nc * sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -220,7 +222,7 @@ ds_status_t ds_jump_list_insert(ds_jump_list_t *l, const void *elem) {
       size_t nc = l->capacity < 8 ? 16 : l->capacity * 2;
       void *q;
 #define JL_RE(field, type, per)                                               \
-  q = ds_context_realloc(l->context, l->field, nc * (per));                   \
+  q = ds_context_resize_array(l->context, l->field, l->capacity, nc, (per));  \
   if (q == NULL) {                                                            \
     return DS_ERR_ALLOC;                                                      \
   }                                                                           \
@@ -237,7 +239,8 @@ ds_status_t ds_jump_list_insert(ds_jump_list_t *l, const void *elem) {
   }
   if (l->cube_count == l->cube_capacity) {
     size_t nc = l->cube_capacity < 4 ? 8 : l->cube_capacity * 2;
-    void *q = ds_context_realloc(l->context, l->cubes, nc * sizeof(size_t));
+    void *q = ds_context_resize_array(
+        l->context, l->cubes, l->cube_capacity, nc, sizeof(size_t));
     if (q == NULL) {
       l->next[v] = l->free_list;
       l->free_list = v;
@@ -393,7 +396,7 @@ bool ds_jump_list_valid(const ds_jump_list_t *l) {
     return false;
   }
   n = l->size;
-  at = (size_t *)ds_context_alloc(l->context, (n + 2) * sizeof(size_t));
+  at = (size_t *)ds_context_alloc_array_extra(l->context, n, 2, sizeof(size_t));
   if (at == NULL) {
     return false;
   }

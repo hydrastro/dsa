@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/allocators.h>
 #include <dsa/core/checked.h>
 #include <string.h>
@@ -610,7 +611,7 @@ void ds_debug_allocator_init(ds_debug_allocator_t *debug,
     return;
   }
   debug->backing = backing != NULL ? backing : ds_default_context();
-  memset(&debug->stats, 0, sizeof(debug->stats));
+  DS_RESET_OBJECT(ds_debug_allocator_stats_t, debug->stats);
 }
 
 void ds_context_use_debug_allocator(ds_context_t *context,
@@ -637,6 +638,6 @@ void ds_debug_allocator_get_stats(const ds_debug_allocator_t *debug,
   if (debug != NULL) {
     *out_stats = debug->stats;
   } else {
-    memset(out_stats, 0, sizeof(*out_stats));
+    DS_RESET_OBJECT(ds_debug_allocator_stats_t, *out_stats);
   }
 }

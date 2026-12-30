@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/core/checked.h>
 #include <dsa/structures/strict_fibonacci_heap.h>
@@ -697,7 +698,7 @@ ds_status_t ds_sf_heap_init(ds_sf_heap_t *h, size_t item_size,
   if (h == NULL || compare == NULL) {
     return DS_ERR_NULL;
   }
-  memset(h, 0, sizeof(*h));
+  DS_RESET_OBJECT(ds_sf_heap_t, *h);
   sf_clear(h);
   if (item_size == 0 || item_size > (size_t)-1 - sf_item_at()) {
     return DS_ERR_INVALID;

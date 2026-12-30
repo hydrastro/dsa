@@ -263,7 +263,7 @@ static ds_status_t sw_alloc_arrays(const ds_swiss_map_t *map, size_t capacity,
   }
   *ctrl =
       (unsigned char *)ds_context_alloc(ctx, DS_SWISS_MAP_CTRL_SIZE(capacity));
-  *keys = (unsigned char *)ds_context_alloc(ctx, capacity * ks);
+  *keys = (unsigned char *)ds_context_alloc_array(ctx, capacity, ks);
   *values =
       vs > 0 ? (unsigned char *)ds_context_alloc(ctx, capacity * vs) : NULL;
   if (*ctrl == NULL || *keys == NULL || (vs > 0 && *values == NULL)) {

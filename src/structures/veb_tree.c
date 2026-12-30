@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/structures/rh_map.h>
 #include <dsa/structures/veb_tree.h>
@@ -122,8 +123,8 @@ static ds_status_t veb_clusters_create(ds_context_t *ctx, ds_veb_node_t *n) {
   ds_rh_map_t *map;
   ds_status_t status;
   if (veb_dense(n)) {
-    n->clusters = ds_context_calloc(ctx, (size_t)1 << veb_hi_bits(n),
-                                    sizeof(ds_veb_node_t *));
+    DS_ALLOC_ZEROED(ds_veb_node_t *, n->clusters, ctx,
+                    (size_t)1 << veb_hi_bits(n));
     return n->clusters == NULL ? DS_ERR_ALLOC : DS_OK;
   }
   map = (ds_rh_map_t *)ds_context_alloc(ctx, sizeof(ds_rh_map_t));

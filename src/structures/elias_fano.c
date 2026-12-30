@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/word.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/elias_fano.h>
@@ -70,7 +71,7 @@ static void ef_sel_destroy(ds_context_t *context, ds_ef_select_t *s) {
   ds_context_free(context, s->sub);
   ds_context_free(context, s->lpos);
   ds_context_free(context, s->spos);
-  memset(s, 0, sizeof(*s));
+  DS_RESET_OBJECT(ds_ef_select_t, *s);
 }
 
 static void *ef_alloc_array(ds_context_t *context, size_t count, size_t size) {
@@ -95,7 +96,7 @@ static ds_status_t ef_sel_build(ds_elias_fano_t *ef, ds_ef_select_t *s,
   size_t b;
   size_t nlong = 0;
   size_t nsub = 0;
-  memset(s, 0, sizeof(*s));
+  DS_RESET_OBJECT(ds_ef_select_t, *s);
   s->count = count;
   s->blocks = count / DS_EF_SAMPLE + (count % DS_EF_SAMPLE != 0);
   if (s->blocks == 0) {
@@ -253,7 +254,7 @@ ds_status_t ds_elias_fano_build(ds_elias_fano_t *ef,
   if (ef == NULL || (n > 0 && values == NULL)) {
     return DS_ERR_NULL;
   }
-  memset(ef, 0, sizeof(*ef));
+  DS_RESET_OBJECT(ds_elias_fano_t, *ef);
   if (universe == 0) {
     return DS_ERR_INVALID;
   }
@@ -318,7 +319,7 @@ void ds_elias_fano_destroy(ds_elias_fano_t *ef) {
   ds_context_free(ef->context, ef->low);
   ef_sel_destroy(ef->context, &ef->sel1);
   ef_sel_destroy(ef->context, &ef->sel0);
-  memset(ef, 0, sizeof(*ef));
+  DS_RESET_OBJECT(ds_elias_fano_t, *ef);
 }
 
 size_t ds_elias_fano_size(const ds_elias_fano_t *ef) {

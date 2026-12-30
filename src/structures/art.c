@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/octets.h"
 #include <dsa/structures/art.h>
 #include <stdlib.h>
@@ -69,7 +70,15 @@ static art_inner_t *art_inner_new(ds_art_t *a, unsigned char type) {
                                       : sizeof(art_node256_t);
   n = (art_inner_t *)ds_context_alloc(a->context, bytes);
   if (n != NULL) {
-    memset(n, 0, bytes);
+    if (type == ART_NODE4) {
+      DS_RESET_OBJECT(art_node4_t, *(art_node4_t *)(void *)n);
+    } else if (type == ART_NODE16) {
+      DS_RESET_OBJECT(art_node16_t, *(art_node16_t *)(void *)n);
+    } else if (type == ART_NODE48) {
+      DS_RESET_OBJECT(art_node48_t, *(art_node48_t *)(void *)n);
+    } else {
+      DS_RESET_OBJECT(art_node256_t, *(art_node256_t *)(void *)n);
+    }
     n->node.type = type;
   }
   return n;
@@ -118,7 +127,7 @@ static art_leaf_t *art_leaf_new(ds_art_t *a, const unsigned char *key,
   if (n == NULL) {
     return NULL;
   }
-  memset(&n->node, 0, sizeof(n->node));
+  DS_RESET_OBJECT(art_node_t, n->node);
   n->node.type = ART_LEAF;
   n->len = len;
   n->value = value;

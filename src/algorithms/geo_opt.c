@@ -109,7 +109,7 @@ ds_status_t ds_geo_min_circle(const double *xy, size_t n, unsigned long seed,
   if (n == 0 || !go_finite(xy, 2 * n)) {
     return DS_ERR_INVALID;
   }
-  idx = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
+  idx = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
   if (idx == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -172,8 +172,8 @@ ds_status_t ds_geo_center_on_line(const double *xy, size_t n, double px,
   }
   dx /= len;
   dy /= len;
-  t = (double *)ds_context_alloc(context, n * sizeof(double));
-  h2 = (double *)ds_context_alloc(context, n * sizeof(double));
+  t = (double *)ds_context_alloc_array(context, n, sizeof(double));
+  h2 = (double *)ds_context_alloc_array(context, n, sizeof(double));
   mid = (double *)ds_context_alloc(context, (n / 2 + 1) * sizeof(double));
   if (t == NULL || h2 == NULL || mid == NULL) {
     ds_context_free(context, t);
@@ -369,8 +369,8 @@ ds_status_t ds_geo_lp2(const double *abc, size_t m, double cx, double cy,
   big *= 1e6;
   eps = 1e-9 * big / 1e6;
   total = m + 4;
-  h = (double *)ds_context_alloc(context, 3 * total * sizeof(double));
-  idx = (size_t *)ds_context_alloc(context, total * sizeof(size_t));
+  h = (double *)ds_context_alloc_array(context, total, 3 * sizeof(double));
+  idx = (size_t *)ds_context_alloc_array(context, total, sizeof(size_t));
   if (h == NULL || idx == NULL) {
     ds_context_free(context, h);
     ds_context_free(context, idx);

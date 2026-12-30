@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/multiflow.h>
 #include <dsa/core/checked.h>
 #include <float.h>
@@ -8,13 +9,13 @@ static bool mf_finite(double v) { return v >= -DBL_MAX && v <= DBL_MAX; }
 
 void ds_multiflow_spec_init(ds_multiflow_spec_t *s) {
   if (s != NULL) {
-    memset(s, 0, sizeof(*s));
+    DS_RESET_OBJECT(ds_multiflow_spec_t, *s);
     s->max_coefficients = 1000000;
   }
 }
 void ds_multiflow_policy_init(ds_multiflow_policy_t *p) {
   if (p != NULL) {
-    memset(p, 0, sizeof(*p));
+    DS_RESET_OBJECT(ds_multiflow_policy_t, *p);
     p->node_budget = 100000;
     p->tolerance = 1e-6;
   }
@@ -23,7 +24,7 @@ void ds_multiflow_destroy(ds_multiflow_model_t *m) {
   if (m != NULL) {
     ds_context_free(m->program.context, m->integer);
     ds_lp_owned_destroy(&m->program);
-    memset(m, 0, sizeof(*m));
+    DS_RESET_OBJECT(ds_multiflow_model_t, *m);
   }
 }
 ds_status_t ds_multiflow_build(const ds_multiflow_spec_t *s,
@@ -82,16 +83,13 @@ ds_status_t ds_multiflow_build(const ds_multiflow_spec_t *s,
       }
     }
   }
-  memset(&m, 0, sizeof(m));
+  DS_RESET_OBJECT(ds_multiflow_model_t, m);
   p->context = context != NULL ? context : ds_default_context();
-  p->a = (double *)ds_context_calloc(context, cells > 0 ? cells : 1,
-                                     sizeof(double));
-  p->b = (double *)ds_context_calloc(context, rows > 0 ? rows : 1,
-                                     sizeof(double));
-  p->c = (double *)ds_context_calloc(context, cols > 0 ? cols : 1,
-                                     sizeof(double));
-  p->sense = (ds_lp_sense_t *)ds_context_alloc(
-      context, (rows > 0 ? rows : 1) * sizeof(ds_lp_sense_t));
+  DS_ALLOC_ZEROED(double, p->a, context, cells > 0 ? cells : 1);
+  DS_ALLOC_ZEROED(double, p->b, context, rows > 0 ? rows : 1);
+  DS_ALLOC_ZEROED(double, p->c, context, cols > 0 ? cols : 1);
+  p->sense = (ds_lp_sense_t *)ds_context_alloc_array(
+      context, rows > 0 ? rows : 1, sizeof(ds_lp_sense_t));
   m.integer =
       (unsigned char *)ds_context_calloc(context, cols > 0 ? cols : 1, 1);
   if (p->a == NULL || p->b == NULL || p->c == NULL || p->sense == NULL ||
@@ -222,8 +220,8 @@ ds_status_t ds_multiflow_solve(const ds_multiflow_model_t *m,
   if (m->integer == NULL || lp->c == NULL) {
     return DS_ERR_STATE;
   }
-  x = (double *)ds_context_alloc(context, (lp->cols > 0 ? lp->cols : 1) *
-                                              sizeof(double));
+  x = (double *)ds_context_alloc_array(
+      context, lp->cols > 0 ? lp->cols : 1, sizeof(double));
   if (x == NULL) {
     return DS_ERR_ALLOC;
   }

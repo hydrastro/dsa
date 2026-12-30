@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/elastic_trie.h>
 #include <string.h>
 
@@ -8,7 +9,7 @@
  */
 
 static void tk_init(ds_trie_keys_t *k) {
-  memset(k, 0, sizeof(*k));
+  DS_RESET_OBJECT(ds_trie_keys_t, *k);
   k->free_list = ET_NONE;
 }
 
@@ -49,20 +50,22 @@ static ds_status_t tk_add(ds_trie_keys_t *k, ds_context_t *ctx,
         ds_context_free(ctx, copy);
         return DS_ERR_OVERFLOW;
       }
-      p = ds_context_realloc(ctx, (void *)k->bytes,
-                             cap * sizeof(unsigned char *));
+      p = ds_context_resize_array(
+          ctx, (void *)k->bytes, k->capacity, cap, sizeof(unsigned char *));
       if (p == NULL) {
         ds_context_free(ctx, copy);
         return DS_ERR_ALLOC;
       }
       k->bytes = (unsigned char **)p;
-      p = ds_context_realloc(ctx, k->len, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          ctx, k->len, k->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         ds_context_free(ctx, copy);
         return DS_ERR_ALLOC;
       }
       k->len = (size_t *)p;
-      p = ds_context_realloc(ctx, k->value, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          ctx, k->value, k->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         ds_context_free(ctx, copy);
         return DS_ERR_ALLOC;
@@ -115,7 +118,7 @@ ds_status_t ds_bucket_trie_init(ds_bucket_trie_t *t, size_t b, bool elastic,
   if (b == 0 || b > 65536) {
     return DS_ERR_INVALID;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_bucket_trie_t, *t);
   t->root = ET_NONE;
   t->node_free = ET_NONE;
   t->b = b;
@@ -166,7 +169,8 @@ static ds_status_t bt_node(ds_bucket_trie_t *t, size_t *out) {
         return DS_ERR_OVERFLOW;
       }
 #define BT_GROW(field, type)                                                  \
-  p = ds_context_realloc(t->context, (void *)t->field, cap * sizeof(type));   \
+  p = ds_context_resize_array(                                                \
+      t->context, (void *)t->field, t->node_capacity, cap, sizeof(type));     \
   if (p == NULL) {                                                            \
     return DS_ERR_ALLOC;                                                      \
   }                                                                           \
@@ -227,7 +231,8 @@ static ds_status_t bt_reserve(ds_bucket_trie_t *t, size_t v, size_t n) {
   } else {
     cap = t->b;
   }
-  p = ds_context_realloc(t->context, t->bucket[v], cap * sizeof(size_t));
+  p = ds_context_resize_array(
+      t->context, t->bucket[v], t->count[v], cap, sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -247,7 +252,8 @@ static void bt_shrink(ds_bucket_trie_t *t, size_t v) {
   if (cap < t->count[v]) {
     return;
   }
-  p = ds_context_realloc(t->context, t->bucket[v], cap * sizeof(size_t));
+  p = ds_context_resize_array(
+      t->context, t->bucket[v], t->count[v], cap, sizeof(size_t));
   if (p != NULL) {
     t->bucket[v] = (size_t *)p;
     t->bucket_cap[v] = cap;
@@ -448,7 +454,8 @@ ds_status_t ds_bucket_trie_insert(ds_bucket_trie_t *t,
     }
     t->bucket[v][t->count[v]++] = k;
   } else {
-    ks = (size_t *)ds_context_alloc(t->context, (t->b + 1) * sizeof(size_t));
+    ks = (size_t *)ds_context_alloc_array_extra(
+        t->context, t->b, 1, sizeof(size_t));
     if (ks == NULL) {
       tk_free(&t->keys, t->context, k);
       return DS_ERR_ALLOC;
@@ -583,7 +590,7 @@ ds_status_t ds_bucket_trie_foreach(ds_bucket_trie_t *t,
   if (t->root == ET_NONE) {
     return DS_OK;
   }
-  ks = (size_t *)ds_context_alloc(t->context, t->b * sizeof(size_t));
+  ks = (size_t *)ds_context_alloc_array(t->context, t->b, sizeof(size_t));
   if (ks == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -650,7 +657,7 @@ ds_status_t ds_blind_trie_init(ds_blind_trie_t *t, ds_context_t *context) {
   if (t == NULL) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_blind_trie_t, *t);
   t->root = ET_NONE;
   t->node_free = ET_NONE;
   t->context = context != NULL ? context : ds_default_context();
@@ -690,7 +697,8 @@ static ds_status_t bl_node(ds_blind_trie_t *t, size_t *out) {
         return DS_ERR_OVERFLOW;
       }
 #define BL_GROW(field, type)                                                  \
-  p = ds_context_realloc(t->context, (void *)t->field, cap * sizeof(type));   \
+  p = ds_context_resize_array(                                                \
+      t->context, (void *)t->field, t->node_capacity, cap, sizeof(type));     \
   if (p == NULL) {                                                            \
     return DS_ERR_ALLOC;                                                      \
   }                                                                           \

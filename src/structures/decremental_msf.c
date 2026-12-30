@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/decremental_msf.h>
 #include <float.h>
 #include <string.h>
@@ -82,7 +83,7 @@ static bool dm_equal(const void *x, const void *y, void *user) {
 }
 
 static void dm_list_key(dm_key_t *k, size_t x, unsigned level, unsigned kind) {
-  memset(k, 0, sizeof(*k));
+  DS_RESET_OBJECT(dm_key_t, *k);
   k->a = x;
   k->b = 2 * (size_t)level + kind;
 }
@@ -145,7 +146,7 @@ static void dm_refresh(ds_dmsf_t *g, size_t x, unsigned level) {
   dm_info_t cur;
   dm_info_t want;
   size_t root = dm_head(g, x, level, DM_NONTREE);
-  memset(&want, 0, sizeof(want));
+  DS_RESET_OBJECT(dm_info_t, want);
   want.tree = dm_head(g, x, level, DM_TREE) != DM_NONE ? 1 : 0;
   want.edge = root;
   want.weight = root != DM_NONE ? g->edge[root].weight : 0.0;
@@ -409,15 +410,17 @@ static ds_status_t dm_build(ds_dmsf_t *g) {
     return st;
   }
   g->map_ready = true;
-  blank = (dm_info_t *)ds_context_alloc(g->context, g->n * sizeof(dm_info_t));
-  in_forest = (unsigned char *)ds_context_alloc(g->context, g->m + 1);
+  blank = (dm_info_t *)ds_context_alloc_array(
+      g->context, g->n, sizeof(dm_info_t));
+  in_forest = (unsigned char *)ds_context_alloc_array_extra(
+      g->context, g->m, 1, 1);
   if (blank == NULL || in_forest == NULL) {
     ds_context_free(g->context, blank);
     ds_context_free(g->context, in_forest);
     return DS_ERR_ALLOC;
   }
   for (x = 0; x < g->n; x++) {
-    memset(&blank[x], 0, sizeof(dm_info_t));
+    DS_RESET_OBJECT(dm_info_t, blank[x]);
     blank[x].edge = DM_NONE;
   }
   ds_ett_config_init(&c);
@@ -473,7 +476,7 @@ ds_status_t ds_dmsf_init(ds_dmsf_t *g, size_t n, const size_t *u,
   if (g == NULL || (m > 0 && (u == NULL || v == NULL || w == NULL))) {
     return DS_ERR_NULL;
   }
-  memset(g, 0, sizeof(*g));
+  DS_RESET_OBJECT(ds_dmsf_t, *g);
   if (n == 0) {
     return DS_ERR_INVALID;
   }
@@ -497,16 +500,16 @@ ds_status_t ds_dmsf_init(ds_dmsf_t *g, size_t n, const size_t *u,
     g->levels++;
   }
   g->forest =
-      (ds_ett_t *)ds_context_alloc(context, g->levels * sizeof(ds_ett_t));
+      (ds_ett_t *)ds_context_alloc_array(context, g->levels, sizeof(ds_ett_t));
   g->forest_ready = (unsigned char *)ds_context_calloc(context, g->levels, 1);
-  g->edge = (ds_dmsf_edge_t *)ds_context_alloc(
-      context, (m + 1) * sizeof(ds_dmsf_edge_t));
+  g->edge = (ds_dmsf_edge_t *)ds_context_alloc_array_extra(
+      context, m, 1, sizeof(ds_dmsf_edge_t));
   if (g->forest == NULL || g->forest_ready == NULL || g->edge == NULL) {
     ds_dmsf_destroy(g);
     return DS_ERR_ALLOC;
   }
   for (i = 0; i < m; i++) {
-    memset(&g->edge[i], 0, sizeof(ds_dmsf_edge_t));
+    DS_RESET_OBJECT(ds_dmsf_edge_t, g->edge[i]);
     g->edge[i].end[0] = u[i];
     g->edge[i].end[1] = v[i];
     g->edge[i].weight = w[i];
@@ -534,7 +537,7 @@ void ds_dmsf_destroy(ds_dmsf_t *g) {
   ds_context_free(g->context, g->forest);
   ds_context_free(g->context, g->forest_ready);
   ds_context_free(g->context, g->edge);
-  memset(g, 0, sizeof(*g));
+  DS_RESET_OBJECT(ds_dmsf_t, *g);
 }
 
 /* ---- deletion ---- */
@@ -795,8 +798,10 @@ bool ds_dmsf_check(ds_dmsf_t *g) {
     return false;
   }
   ds_xsum_init(&total);
-  in_forest = (unsigned char *)ds_context_alloc(g->context, g->m + 1);
-  stack = (size_t *)ds_context_alloc(g->context, (g->m + 1) * sizeof(size_t));
+  in_forest = (unsigned char *)ds_context_alloc_array_extra(
+      g->context, g->m, 1, 1);
+  stack = (size_t *)ds_context_alloc_array_extra(
+      g->context, g->m, 1, sizeof(size_t));
   if (in_forest == NULL || stack == NULL ||
       dm_kruskal(g, in_forest) != DS_OK) {
     ds_context_free(g->context, in_forest);

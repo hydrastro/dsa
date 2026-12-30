@@ -1,3 +1,4 @@
+#include "core/callback.h"
 #include <dsa/core/platform.h>
 #include <dsa/structures/coalesced_map.h>
 #include <dsa/structures/cuckoo_map.h>
@@ -505,16 +506,23 @@ ds_status_t ds_map_init(ds_map_t *map, const ds_map_ops_t *ops,
   }
   map->ops = NULL;
   map->impl = NULL;
+  if (ops->init == NULL || ops->destroy == NULL || ops->put == NULL ||
+      ops->get == NULL || ops->remove == NULL || ops->size == NULL ||
+      ops->next == NULL) {
+    return DS_ERR_INVALID;
+  }
   st = ds_map_check_context(ops, context);
   if (st != DS_OK) {
     return st;
   }
   map->context = context != NULL ? context : ds_default_context();
-  map->impl = ds_context_alloc(context, ops->instance_size);
+  map->impl = ds_context_alloc(
+      context, ops->instance_size != 0 ? ops->instance_size : 1);
   if (map->impl == NULL) {
     return DS_ERR_ALLOC;
   }
-  st = ops->init(map->impl, key_size, value_size, hash, equal, user, context);
+  st = ds_callback_status(
+      ops->init(map->impl, key_size, value_size, hash, equal, user, context));
   if (st != DS_OK) {
     ds_context_free(context, map->impl);
     map->impl = NULL;
@@ -531,25 +539,41 @@ void ds_map_destroy(ds_map_t *map) {
   map->ops->destroy(map->impl);
   ds_context_free(map->context, map->impl);
   map->impl = NULL;
+  map->ops = NULL;
 }
 
 ds_status_t ds_map_put(ds_map_t *map, const void *key, const void *value) {
-  return map->ops->put(map->impl, key, value);
+  ds_status_t st;
+  if (map == NULL || map->ops == NULL || key == NULL) {
+    return DS_ERR_NULL;
+  }
+  st = map->ops->put(map->impl, key, value);
+  return st == DS_EXISTS ? st : ds_callback_status(st);
 }
 
 void *ds_map_get(const ds_map_t *map, const void *key) {
+  if (map == NULL || map->ops == NULL || key == NULL) {
+    return NULL;
+  }
   return map->ops->get(map->impl, key);
 }
 
 ds_status_t ds_map_remove(ds_map_t *map, const void *key, void *out_value) {
-  return map->ops->remove(map->impl, key, out_value);
+  ds_status_t st;
+  if (map == NULL || map->ops == NULL || key == NULL) {
+    return DS_ERR_NULL;
+  }
+  st = map->ops->remove(map->impl, key, out_value);
+  return st == DS_NOT_FOUND ? st : ds_callback_status(st);
 }
 
-size_t ds_map_size(const ds_map_t *map) { return map->ops->size(map->impl); }
+size_t ds_map_size(const ds_map_t *map) {
+  return map != NULL && map->ops != NULL ? map->ops->size(map->impl) : 0;
+}
 
 bool ds_map_next(const ds_map_t *map, size_t *cursor, const void **key,
                  void **value) {
-  return map->ops->next(map->impl, cursor, key, value);
+  return ds_map_next_status(map, cursor, key, value) == DS_OK;
 }
 
 ds_status_t ds_map_next_status(const ds_map_t *map, size_t *cursor,

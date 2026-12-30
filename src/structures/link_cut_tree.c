@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/link_cut_tree.h>
 #include <string.h>
@@ -196,7 +197,7 @@ static size_t lc_find_root(ds_lct_t *t, size_t x) {
 
 void ds_lct_config_init(ds_lct_config_t *config) {
   if (config != NULL) {
-    memset(config, 0, sizeof(*config));
+    DS_RESET_OBJECT(ds_lct_config_t, *config);
   }
 }
 
@@ -212,7 +213,7 @@ ds_status_t ds_lct_init(ds_lct_t *t, size_t n, const void *elems,
   if (t == NULL || config == NULL) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_lct_t, *t);
   c = *config;
   if (n == 0) {
     return DS_ERR_INVALID;
@@ -280,7 +281,7 @@ void ds_lct_destroy(ds_lct_t *t) {
   ds_context_free(ctx, t->sums);
   ds_context_free(ctx, t->tags);
   ds_context_free(ctx, t->scratch);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_lct_t, *t);
 }
 
 static bool lc_ok(const ds_lct_t *t, size_t v) {

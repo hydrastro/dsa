@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/persistent_vector.h>
 #include <string.h>
@@ -43,7 +44,7 @@ static pv_node_t *pv_alloc(pv_cfg_t *cfg, bool leaf) {
   n->refs = 1;
   n->count = 0;
   if (!leaf) {
-    memset(pv_children(n), 0, payload);
+    DS_RESET_ARRAY(pv_node_t *, pv_children(n), pv_width(cfg));
   }
   return n;
 }
@@ -298,7 +299,7 @@ void ds_pvec_config_init(ds_pvec_config_t *config, size_t elem_size) {
   if (config == NULL) {
     return;
   }
-  memset(config, 0, sizeof(*config));
+  DS_RESET_OBJECT(ds_pvec_config_t, *config);
   config->elem_size = elem_size;
   config->bits = 5;
 }
@@ -334,7 +335,9 @@ ds_status_t ds_pvec_init(ds_pvec_t *vec, const ds_pvec_config_t *config) {
   if (config->destroy_elem != NULL && config->copy_elem == NULL) {
     return DS_ERR_INVALID;
   }
-  if (!ds_size_mul(pv_width(config), config->elem_size, &bytes) ||
+  if (!ds_size_mul_add(pv_width(config), sizeof(pv_node_t *), pv_header(),
+                       &bytes) ||
+      !ds_size_mul(pv_width(config), config->elem_size, &bytes) ||
       !ds_size_add(bytes, pv_header(), &bytes)) {
     return DS_ERR_OVERFLOW;
   }

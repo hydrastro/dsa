@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/topology_tree.h>
 #include <string.h>
 
@@ -38,7 +39,7 @@ ds_status_t ds_topology_tree_init(ds_topology_tree_t *t, size_t vertices,
   if (t == NULL) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_topology_tree_t, *t);
   if (vertices == 0 || (value_size > 0 && combine == NULL)) {
     return DS_ERR_INVALID;
   }
@@ -54,10 +55,11 @@ ds_status_t ds_topology_tree_init(ds_topology_tree_t *t, size_t vertices,
   t->free_list = TT_NONE;
   t->dead = TT_NONE;
   t->capacity = 2 * vertices;
-  t->adj = (size_t *)ds_context_alloc(context, 3 * vertices * sizeof(size_t));
+  t->adj = (size_t *)ds_context_alloc_array(
+      context, vertices, 3 * sizeof(size_t));
   t->degree = (unsigned char *)ds_context_calloc(context, vertices, 1);
-  t->clusters = (ds_topology_cluster_t *)ds_context_alloc(
-      context, t->capacity * sizeof(ds_topology_cluster_t));
+  t->clusters = (ds_topology_cluster_t *)ds_context_alloc_array(
+      context, t->capacity, sizeof(ds_topology_cluster_t));
   t->values = (unsigned char *)ds_context_calloc(
       context, t->capacity * value_size + 1, 1);
   t->spines = (unsigned char *)ds_context_calloc(
@@ -65,7 +67,7 @@ ds_status_t ds_topology_tree_init(ds_topology_tree_t *t, size_t vertices,
   if (t->adj == NULL || t->degree == NULL || t->clusters == NULL ||
       t->values == NULL || t->spines == NULL) {
     tt_free_arrays(t);
-    memset(t, 0, sizeof(*t));
+    DS_RESET_OBJECT(ds_topology_tree_t, *t);
     return DS_ERR_ALLOC;
   }
   for (v = 0; v < vertices; v++) {
@@ -92,7 +94,7 @@ void ds_topology_tree_destroy(ds_topology_tree_t *t) {
     return;
   }
   tt_free_arrays(t);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_topology_tree_t, *t);
 }
 
 static size_t tt_anc(const ds_topology_tree_t *t, size_t v, size_t level) {
@@ -122,20 +124,20 @@ static ds_status_t tt_ensure_levels(ds_topology_tree_t *t, size_t level) {
     nl *= 2;
   }
   /* each array keeps working at the old length until all three grew */
-  p = (size_t **)ds_context_realloc(t->context, (void *)t->pending,
-                                    nl * sizeof(size_t *));
+  p = (size_t **)ds_context_resize_array(
+      t->context, (void *)t->pending, t->levels, nl, sizeof(size_t *));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   t->pending = p;
-  pc = (size_t *)ds_context_realloc(t->context, t->pending_count,
-                                    nl * sizeof(size_t));
+  pc = (size_t *)ds_context_resize_array(
+      t->context, t->pending_count, t->levels, nl, sizeof(size_t));
   if (pc == NULL) {
     return DS_ERR_ALLOC;
   }
   t->pending_count = pc;
-  pk = (size_t *)ds_context_realloc(t->context, t->pending_capacity,
-                                    nl * sizeof(size_t));
+  pk = (size_t *)ds_context_resize_array(
+      t->context, t->pending_capacity, t->levels, nl, sizeof(size_t));
   if (pk == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -164,8 +166,9 @@ static ds_status_t tt_level_room(ds_topology_tree_t *t, size_t level,
   while (nc < need) {
     nc *= 2;
   }
-  q = (size_t *)ds_context_realloc(t->context, t->pending[level],
-                                   nc * sizeof(size_t));
+  q = (size_t *)ds_context_resize_array(
+      t->context, t->pending[level], t->pending_capacity[level], nc,
+      sizeof(size_t));
   if (q == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -194,18 +197,23 @@ static ds_status_t tt_reserve_clusters(ds_topology_tree_t *t, size_t extra) {
   while (nc < t->count + extra) {
     nc *= 2;
   }
-  p = ds_context_realloc(t->context, t->clusters,
-                         nc * sizeof(ds_topology_cluster_t));
+  p = ds_context_resize_array(
+      t->context, t->clusters, t->capacity, nc,
+      sizeof(ds_topology_cluster_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   t->clusters = (ds_topology_cluster_t *)p;
-  p = ds_context_realloc(t->context, t->values, nc * t->value_size + 1);
+  p = ds_context_resize(
+      t->context, t->values, t->capacity * t->value_size + 1,
+      nc * t->value_size + 1);
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   t->values = (unsigned char *)p;
-  p = ds_context_realloc(t->context, t->spines, nc * t->value_size + 1);
+  p = ds_context_resize(
+      t->context, t->spines, t->capacity * t->value_size + 1,
+      nc * t->value_size + 1);
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -690,7 +698,7 @@ ds_status_t ds_topology_tree_path_value(const ds_topology_tree_t *t, size_t u,
     memcpy(out, tt_value(t, u), vs);
     return DS_OK;
   }
-  buf = (unsigned char *)ds_context_alloc(t->context, 9 * vs);
+  buf = (unsigned char *)ds_context_alloc_array(t->context, 9, vs);
   if (buf == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -895,7 +903,8 @@ ds_status_t ds_topology_tree_check(const ds_topology_tree_t *t,
   if (t->broken) {
     return DS_OK;
   }
-  scratch = (unsigned char *)ds_context_alloc(t->context, t->value_size + 1);
+  scratch = (unsigned char *)ds_context_alloc_array_extra(
+      t->context, t->value_size, 1, 1);
   if (scratch == NULL) {
     return DS_ERR_ALLOC;
   }

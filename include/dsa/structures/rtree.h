@@ -63,7 +63,6 @@ typedef struct ds_rtree {
   size_t root;
   size_t size;
   size_t height;
-  unsigned char *reinserted; /* R*: per level, during one insertion */
   size_t *stack;
   size_t stack_capacity;
   ds_context_t *context;
@@ -75,6 +74,8 @@ ds_status_t ds_rtree_init(ds_rtree_t *t, size_t dim, size_t max_entries,
 void ds_rtree_destroy(ds_rtree_t *t);
 size_t ds_rtree_size(const ds_rtree_t *t);
 size_t ds_rtree_height(const ds_rtree_t *t);
+/* A failed update preserves all entries, including after a split or
+ * condense. Private capacity may grow and backing arrays may move. */
 ds_status_t ds_rtree_insert(ds_rtree_t *t, const double *box, size_t value);
 ds_status_t ds_rtree_remove(ds_rtree_t *t, const double *box, size_t value);
 ds_status_t ds_rtree_query(ds_rtree_t *t, const double *box,

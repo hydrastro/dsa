@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/algorithms/graph_struct.h>
 #include <math.h>
@@ -24,7 +25,7 @@ static void *gs_alloc(ds_context_t *ctx, size_t count, size_t size) {
   if (count > ((size_t)-1) / size) {
     return NULL;
   }
-  return ds_context_alloc(ctx, count * size);
+  return ds_context_alloc_array(ctx, count, size);
 }
 
 size_t ds_gview_edge_offsets(const ds_gview_t *g, size_t *out_offsets) {
@@ -162,7 +163,7 @@ static void gs_lowlink_free(ds_context_t *ctx, gs_lowlink_t *l) {
 
 static ds_status_t gs_lowlink_alloc(ds_context_t *ctx, size_t n, size_t m,
                                     bool edges, gs_lowlink_t *l) {
-  memset(l, 0, sizeof *l);
+  DS_RESET_OBJECT(gs_lowlink_t, *l);
   l->disc = (size_t *)gs_alloc(ctx, n, sizeof(size_t));
   l->low = (size_t *)gs_alloc(ctx, n, sizeof(size_t));
   l->it = (size_t *)gs_alloc(ctx, n, sizeof(size_t));

@@ -16,6 +16,12 @@
  * working memory comes from the ds_context_t (NULL for the default).
  * DS_GVIEW_NONE marks "no vertex" (unreachable, no parent).
  *
+ * All traversals in this header require stable degree and edge callbacks.
+ * An out-of-range target gives DS_ERR_CALLBACK. Weighted traversals require
+ * finite edge weights. Distances use HUGE_VAL for absence. A computed
+ * distance that collides with this marker, or a sum outside the finite
+ * range, gives DS_ERR_OVERFLOW. Outputs may be partial on error.
+ *
  * Undirected algorithms (bipartite check, Prim) expect a symmetric view:
  * every edge present in both directions.
  */
@@ -81,7 +87,9 @@ ds_status_t ds_gview_bipartite(const ds_gview_t *g, unsigned char *out_side,
                                bool *out_bipartite, ds_context_t *context);
 ds_status_t ds_gview_prim(const ds_gview_t *g, size_t *out_parent,
                           double *out_total, ds_context_t *context);
-void ds_gview_floyd_warshall(double *dist, size_t n, size_t *out_next);
+/* Update the n by n matrix in place. Use HUGE_VAL for absent edges. */
+ds_status_t ds_gview_floyd_warshall(double *dist, size_t n,
+                                    size_t *out_next);
 
 /* ---- priority-queue algorithms with a chosen queue and scratch ----------
  *
@@ -98,7 +106,8 @@ void ds_gview_floyd_warshall(double *dist, size_t n, size_t *out_next);
  *
  * A workspace holds the per-vertex handles, states and keys and can be
  * reused across calls (one call at a time) to avoid allocating them each
- * time; queue nodes come from the policy's context, which can be a pool.
+ * time. Growing the workspace preserves all three buffers on failure.
+ * Queue nodes come from the policy's context, which can be a pool.
  */
 
 typedef struct ds_gview_workspace {
@@ -154,6 +163,8 @@ ds_status_t ds_gview_astar_with(const ds_gview_t *g, size_t source,
                                 void *user, double *out_dist,
                                 size_t *out_parent,
                                 const ds_gview_policy_t *policy);
+/* Parent indices must be valid or DS_GVIEW_NONE. A cycle returns zero.
+ * The path is complete only if the positive length fits in capacity. */
 size_t ds_gview_path(const size_t *parent, size_t target, size_t *out_path,
                      size_t capacity);
 

@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/image.h"
 #include "core/image64.h"
 #include <dsa/core/checked.h>
@@ -129,7 +130,7 @@ static ds_status_t bl_init(void *p, size_t capacity, unsigned fp_bits,
                            ds_context_t *ctx) {
   amq_bloom_t *b = (amq_bloom_t *)p;
   size_t m;
-  memset(b, 0, sizeof(*b));
+  DS_RESET_OBJECT(amq_bloom_t, *b);
   if (fp_bits == 0) {
     fp_bits = 8;
   }
@@ -209,7 +210,7 @@ static ds_status_t bl_load(void *p, const unsigned char *in, size_t len,
   amq_bloom_t *b = (amq_bloom_t *)p;
   size_t m;
   unsigned long k;
-  memset(b, 0, sizeof(*b));
+  DS_RESET_OBJECT(amq_bloom_t, *b);
   if (len < 12 || !amq_get_size(in, &m) || m < 64) {
     return DS_ERR_INVALID;
   }
@@ -312,7 +313,7 @@ static ds_status_t ck_load(void *p, const unsigned char *in, size_t len,
   unsigned long rng;
   unsigned victim;
   ds_status_t st;
-  memset(c, 0, sizeof(*c));
+  DS_RESET_OBJECT(ds_cuckoo_filter_t, *c);
   if (len < CK_HEAD || !amq_get_size(in, &buckets) ||
       !amq_get_size(in + 8, &count) || !amq_get_size(in + 16, &vb) ||
       in[30] != DS_CUCKOO_SLOTS) {
@@ -466,7 +467,7 @@ static ds_status_t qt_load(void *p, const unsigned char *in, size_t len,
   unsigned long acc = 0;
   unsigned nb = 0;
   ds_status_t st;
-  memset(f, 0, sizeof(*f));
+  DS_RESET_OBJECT(ds_quotient_filter_t, *f);
   if (len < QT_HEAD || !amq_get_size(in + 2, &count)) {
     return DS_ERR_INVALID;
   }
@@ -522,7 +523,7 @@ static ds_status_t xo_init(void *p, size_t capacity, unsigned fp_bits,
                            ds_context_t *ctx) {
   amq_xor_t *x = (amq_xor_t *)p;
   (void)capacity;
-  memset(x, 0, sizeof(*x));
+  DS_RESET_OBJECT(amq_xor_t, *x);
   x->fp_bits = fp_bits == 0 ? 8 : (fp_bits > 32 ? 32 : fp_bits);
   x->context = ctx;
   return DS_OK;
@@ -598,7 +599,7 @@ static ds_status_t xo_load(void *p, const unsigned char *in, size_t len,
   unsigned long seed;
   unsigned long *table;
   unsigned fp;
-  memset(x, 0, sizeof(*x));
+  DS_RESET_OBJECT(amq_xor_t, *x);
   if (len < 2) {
     return DS_ERR_INVALID;
   }
@@ -832,7 +833,7 @@ ds_status_t ds_amq_image_info(const void *in, size_t avail,
   if (p == NULL || info == NULL) {
     return DS_ERR_NULL;
   }
-  memset(info, 0, sizeof(*info));
+  DS_RESET_OBJECT(ds_amq_image_t, *info);
   if (avail < DS_AMQ_IMAGE_OVERHEAD || !DS_OCTETS_FIT(p, AMQ_HEADER) ||
       image_get32(p) != AMQ_MAGIC) {
     return DS_ERR_INVALID;

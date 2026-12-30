@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/history_adapters.h>
 #include <limits.h>
 #include <string.h>
@@ -7,7 +8,7 @@ ds_status_t ds_history_file_init(ds_history_file_t *a, FILE *stream,
   if (a == NULL) {
     return DS_ERR_NULL;
   }
-  memset(a, 0, sizeof(*a));
+  DS_RESET_OBJECT(ds_history_file_t, *a);
   a->stream = stream;
   a->owns_stream = take_ownership;
   a->limit = limit;
@@ -21,7 +22,7 @@ ds_status_t ds_history_file_open(ds_history_file_t *a, const char *path,
   if (a == NULL) {
     return DS_ERR_NULL;
   }
-  memset(a, 0, sizeof(*a));
+  DS_RESET_OBJECT(ds_history_file_t, *a);
   if (path == NULL || mode == NULL) {
     return a->status = DS_ERR_NULL;
   }
@@ -311,7 +312,7 @@ void ds_history_keyed_merge_init(ds_history_keyed_merge_t *config) {
   if (config == NULL) {
     return;
   }
-  memset(config, 0, sizeof(*config));
+  DS_RESET_OBJECT(ds_history_keyed_merge_t, *config);
   config->conflict = DS_HISTORY_LATEST_OPERATION;
   config->target_through_time = ULONG_MAX;
   config->include_ancestors = true;
@@ -338,7 +339,7 @@ ds_status_t ds_history_branch_merge_keyed(
       (config->equal != NULL && config->hash == NULL)) {
     return DS_ERR_INVALID;
   }
-  memset(&state, 0, sizeof(state));
+  DS_RESET_OBJECT(hk_state_t, state);
   state.config = config;
   state.lo = config->target_from_time;
   state.hi = config->target_through_time;

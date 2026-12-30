@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/rope.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,8 +49,8 @@ static ds_status_t rope_leaf(ds_rope_t *r, const char *s, size_t len,
   if (n == NULL) {
     return DS_ERR_ALLOC;
   }
-  memset(n, 0, sizeof(*n));
-  n->data = (char *)ds_context_alloc(r->context, len + 1);
+  DS_RESET_OBJECT(ds_rope_node_t, *n);
+  n->data = (char *)ds_context_alloc_array_extra(r->context, len, 1, 1);
   if (n->data == NULL) {
     ds_context_free(r->context, n);
     return DS_ERR_ALLOC;
@@ -82,7 +83,7 @@ static ds_status_t rope_inner(ds_rope_t *r, ds_rope_node_t *left,
   if (n == NULL) {
     return DS_ERR_ALLOC;
   }
-  memset(n, 0, sizeof(*n));
+  DS_RESET_OBJECT(ds_rope_node_t, *n);
   st = rope_retain(left, &n->left);
   if (st == DS_OK) {
     st = rope_retain(right, &n->right);
@@ -459,7 +460,7 @@ char *ds_rope_to_string(ds_rope_t *r) {
   if (len == (size_t)-1) {
     return NULL;
   }
-  out = (char *)ds_context_alloc(r->context, len + 1);
+  out = (char *)ds_context_alloc_array_extra(r->context, len, 1, 1);
   if (out == NULL) {
     return NULL;
   }

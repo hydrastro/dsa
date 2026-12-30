@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/structures/hash_table.h>
 #include <limits.h>
@@ -284,7 +285,7 @@ static bool hash_table_create_entries(ds_hash_table_t *table) {
   if (table->store.entries == NULL) {
     return false;
   }
-  memset(table->store.entries, 0, table->capacity * sizeof(ds_hash_node_t));
+  DS_RESET_ARRAY(ds_hash_node_t, table->store.entries, table->capacity);
   for (i = 0; i < table->capacity; i++) {
     table->store.entries[i].key = table->nil;
   }

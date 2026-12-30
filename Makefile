@@ -45,10 +45,21 @@ GEN_OBJ := $(BUILD_DIR)/obj/unicode_tables.o
 GEN_BIN := $(BUILD_DIR)/tools/gen_ucd
 INCLUDES := -Iinclude -Isrc -I$(GEN_DIR)
 LIB_STATIC := $(BUILD_DIR)/libdsa.a
+VERSION_HEADER := include/dsa/core/version.h
+DSA_VERSION := $(shell awk '$$2 == "DSA_VERSION_STRING" {gsub(/"/, "", $$3); print $$3}' $(VERSION_HEADER))
+DSA_ABI := $(shell awk '$$2 == "DSA_ABI_VERSION" {print $$3}' $(VERSION_HEADER))
+ifeq ($(strip $(DSA_ABI)),)
+$(error missing DSA_ABI_VERSION in $(VERSION_HEADER))
+endif
+ifeq ($(strip $(DSA_VERSION)),)
+$(error missing DSA_VERSION_STRING in $(VERSION_HEADER))
+endif
 LIB_SHARED := $(BUILD_DIR)/libdsa.so
+LIB_SONAME := libdsa.so.$(DSA_ABI)
+SONAME_FLAGS ?= -Wl,-soname,$(LIB_SONAME)
 # This standalone subset has no Unicode generator or on-disk formats.
 LIB_SUCCINCT := $(BUILD_DIR)/libdsa-succinct.a
-SUCCINCT_CORE := allocators buddy_allocator checked context diagnostic error platform status
+SUCCINCT_CORE := allocators buddy_allocator checked context diagnostic error platform status version
 SUCCINCT_ALGO := bits crc32c
 SUCCINCT_STRUCTURES := bitset bitvector bp_tree dfuds elias_fano louds \
                        packed_array rank_select wavelet_matrix wavelet_tree
@@ -146,8 +157,11 @@ $(BUILD_DIR)/succinct/%: examples/%.c $(LIB_SUCCINCT) Makefile
 	@mkdir -p $(@D)
 	$(CC) $(CPPFLAGS) $(EXAMPLE_CFLAGS) -Iinclude $(LDFLAGS) -o $@ $< $(LIB_SUCCINCT) $(LDLIBS)
 
-$(LIB_SHARED): $(LIB_OBJ) $(GEN_OBJ) Makefile
-	$(CC) $(CFLAGS) $(LDFLAGS) -shared -o $@ $(LIB_OBJ) $(GEN_OBJ) $(LDLIBS)
+$(BUILD_DIR)/$(LIB_SONAME): $(LIB_OBJ) $(GEN_OBJ) Makefile $(VERSION_HEADER)
+	$(CC) $(CFLAGS) $(LDFLAGS) -shared $(SONAME_FLAGS) -o $@ $(LIB_OBJ) $(GEN_OBJ) $(LDLIBS)
+
+$(LIB_SHARED): $(BUILD_DIR)/$(LIB_SONAME)
+	ln -sfn $(LIB_SONAME) $@
 
 $(BUILD_DIR)/examples/%: examples/%.c $(LIB_STATIC) Makefile
 	@mkdir -p $(@D)
@@ -161,13 +175,14 @@ install: all
 	done
 	$(INSTALL) -d $(DESTDIR)$(LIBDIR) $(DESTDIR)$(PKGCONFIGDIR)
 	$(INSTALL) -m 0644 $(LIB_STATIC) $(DESTDIR)$(LIBDIR)/libdsa.a
-	$(INSTALL) -m 0755 $(LIB_SHARED) $(DESTDIR)$(LIBDIR)/libdsa.so
-	printf 'prefix=%s\nincludedir=%s\nlibdir=%s\n\nName: dsa\nDescription: Data structures and algorithms in C\nVersion: 0\nCflags: -I$${includedir}\nLibs: -L$${libdir} -ldsa\nLibs.private: -lm\n' '$(PREFIX)' '$(INCLUDEDIR)' '$(LIBDIR)' > $(DESTDIR)$(PKGCONFIGDIR)/dsa.pc
+	$(INSTALL) -m 0755 $(BUILD_DIR)/$(LIB_SONAME) $(DESTDIR)$(LIBDIR)/$(LIB_SONAME)
+	ln -sfn $(LIB_SONAME) $(DESTDIR)$(LIBDIR)/libdsa.so
+	printf 'prefix=%s\nincludedir=%s\nlibdir=%s\n\nName: dsa\nDescription: Data structures and algorithms in C\nVersion: %s\nCflags: -I$${includedir}\nLibs: -L$${libdir} -ldsa\nLibs.private: -lm\n' '$(PREFIX)' '$(INCLUDEDIR)' '$(LIBDIR)' '$(DSA_VERSION)' > $(DESTDIR)$(PKGCONFIGDIR)/dsa.pc
 
 uninstall:
 	rm -f $(addprefix $(DESTDIR)$(INCLUDEDIR)/,$(PUBLIC_HEADERS:include/%=%))
 	-rmdir $(addprefix $(DESTDIR)$(INCLUDEDIR)/dsa/,core structures algorithms) $(DESTDIR)$(INCLUDEDIR)/dsa 2>/dev/null
-	rm -f $(DESTDIR)$(LIBDIR)/libdsa.a $(DESTDIR)$(LIBDIR)/libdsa.so $(DESTDIR)$(PKGCONFIGDIR)/dsa.pc
+	rm -f $(DESTDIR)$(LIBDIR)/libdsa.a $(DESTDIR)$(LIBDIR)/libdsa.so $(DESTDIR)$(LIBDIR)/$(LIB_SONAME) $(DESTDIR)$(PKGCONFIGDIR)/dsa.pc
 
 # Compile the installed headers exactly as an application includes them.
 HDR_CHECK_DIR := $(BUILD_DIR)/header-check

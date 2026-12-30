@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/lazy_segment_tree.h>
 #include <string.h>
 
@@ -39,7 +40,7 @@ static void ls_push(ds_lazy_segtree_t *t, size_t k) {
 
 void ds_lazy_segtree_config_init(ds_lazy_segtree_config_t *config) {
   if (config != NULL) {
-    memset(config, 0, sizeof(*config));
+    DS_RESET_OBJECT(ds_lazy_segtree_config_t, *config);
   }
 }
 
@@ -53,7 +54,7 @@ ds_status_t ds_lazy_segtree_init(ds_lazy_segtree_t *t, size_t n,
   if (t == NULL || config == NULL) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_lazy_segtree_t, *t);
   ss = config->summary_size;
   if (ss == 0 || config->identity == NULL || config->combine == NULL) {
     return config->summary_size == 0 ? DS_ERR_INVALID : DS_ERR_NULL;
@@ -71,17 +72,23 @@ ds_status_t ds_lazy_segtree_init(ds_lazy_segtree_t *t, size_t n,
     s *= 2;
     t->log++;
   }
+  if (s > (size_t)-1 / 2 / sizeof(size_t) || s > (size_t)-1 / 2 / ss ||
+      ss > (size_t)-1 / 3 || config->tag_size > (size_t)-1 / s) {
+    return DS_ERR_OVERFLOW;
+  }
   t->config = *config;
   t->n = n;
   t->size = s;
   ctx = config->context;
-  t->d = (unsigned char *)ds_context_alloc(ctx, 2 * s * ss);
-  t->lz = (unsigned char *)ds_context_alloc(ctx, s * config->tag_size + 1);
+  t->d = (unsigned char *)ds_context_alloc_array(ctx, 2 * s, ss);
+  if (config->tag_size != 0) {
+    t->lz = (unsigned char *)ds_context_alloc_array(ctx, s, config->tag_size);
+  }
   t->has = (unsigned char *)ds_context_calloc(ctx, s, 1);
   t->cnt = (size_t *)ds_context_calloc(ctx, 2 * s, sizeof(size_t));
-  t->tmp = (unsigned char *)ds_context_alloc(ctx, 3 * ss);
-  if (t->d == NULL || t->lz == NULL || t->has == NULL || t->cnt == NULL ||
-      t->tmp == NULL) {
+  t->tmp = (unsigned char *)ds_context_alloc_array(ctx, 3, ss);
+  if (t->d == NULL || (config->tag_size != 0 && t->lz == NULL) ||
+      t->has == NULL || t->cnt == NULL || t->tmp == NULL) {
     ds_lazy_segtree_destroy(t);
     return DS_ERR_ALLOC;
   }
@@ -111,7 +118,7 @@ void ds_lazy_segtree_destroy(ds_lazy_segtree_t *t) {
   ds_context_free(ctx, t->has);
   ds_context_free(ctx, t->cnt);
   ds_context_free(ctx, t->tmp);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_lazy_segtree_t, *t);
 }
 
 static void ls_push_path(ds_lazy_segtree_t *t, size_t p) {

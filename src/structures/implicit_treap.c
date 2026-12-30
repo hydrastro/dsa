@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/implicit_treap.h>
 #include <string.h>
@@ -227,7 +228,7 @@ static void it_free(ds_itreap_t *t, ds_itreap_node_t *n) {
 }
 
 void ds_itreap_config_init(ds_itreap_config_t *config) {
-  memset(config, 0, sizeof(*config));
+  DS_RESET_OBJECT(ds_itreap_config_t, *config);
 }
 
 ds_status_t ds_itreap_init(ds_itreap_t *treap,

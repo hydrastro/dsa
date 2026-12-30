@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/core/result.h>
 #include <string.h>
@@ -14,7 +15,7 @@ struct ds_result_owner {
 
 void ds_result_value_init(ds_result_value_t *v) {
   if (v != NULL) {
-    memset(v, 0, sizeof(*v));
+    DS_RESET_OBJECT(ds_result_value_t, *v);
   }
 }
 
@@ -36,12 +37,19 @@ void ds_result_value_release(ds_result_value_t *v) {
   ds_result_value_init(v);
 }
 
+/* Only exact addresses carry evidence of ownership. A new interior view
+ * needs an explicit ds_result_value_view from the caller. */
+static bool result_owns(const ds_result_value_t *v, const void *p) {
+  return v->owner != NULL && (v->data == p || v->owner->data == p);
+}
+
 void ds_result_value_borrow(ds_result_value_t *out, void *data) {
   if (out == NULL) {
     return;
   }
   /* Borrowing the same view need not discard an existing ownership right. */
-  if (out->data == data) {
+  if (out->data == data || (data != NULL && result_owns(out, data))) {
+    out->data = data;
     return;
   }
   ds_result_value_release(out);
@@ -53,6 +61,11 @@ ds_status_t ds_result_value_view(const ds_result_value_t *src, void *data,
   ds_result_value_t v;
   if (src == NULL || out == NULL) {
     return DS_ERR_NULL;
+  }
+  if (src == out || (src->owner == NULL && data != NULL &&
+                     result_owns(out, data))) {
+    out->data = data;
+    return DS_OK;
   }
   v = *src;
   v.data = data;
@@ -86,10 +99,10 @@ ds_status_t ds_result_value_take(ds_result_value_t *out, void *data,
     ds_result_value_borrow(out, data);
     return DS_OK;
   }
-  if (out->owner != NULL && out->data == data) {
+  if (result_owns(out, data)) {
     return DS_ERR_INVALID;
   }
-  o = (ds_result_owner_t *)ds_context_calloc(context, 1, sizeof(*o));
+  DS_ALLOC_ZEROED(ds_result_owner_t, o, context, 1);
   if (o == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -120,7 +133,7 @@ ds_status_t ds_result_value_from_schema(ds_result_value_t *out,
   if (schema->size == 0) {
     return DS_ERR_INVALID;
   }
-  o = (ds_result_owner_t *)ds_context_calloc(context, 1, sizeof(*o));
+  DS_ALLOC_ZEROED(ds_result_owner_t, o, context, 1);
   if (o == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -153,7 +166,7 @@ void ds_result_config_init(ds_result_config_t *config, ds_context_t *context) {
 
 void ds_result_init(ds_result_t *r) {
   if (r != NULL) {
-    memset(r, 0, sizeof(*r));
+    DS_RESET_OBJECT(ds_result_t, *r);
   }
 }
 
@@ -169,6 +182,11 @@ void ds_result_destroy(ds_result_t *r) {
 void ds_result_move(ds_result_t *src, ds_result_t *out) {
   if (src == NULL || out == NULL || src == out) {
     return;
+  }
+  if (src->payload.owner == NULL && src->payload.data != NULL &&
+      result_owns(&out->payload, src->payload.data)) {
+    src->payload.owner = out->payload.owner;
+    out->payload.owner = NULL;
   }
   ds_result_destroy(out);
   *out = *src;
@@ -345,6 +363,17 @@ ds_status_t ds_result_with_diagnostics(const ds_result_t *src,
   return st;
 }
 
+/* A callback returning the input pointer by borrowing it must not
+ * accidentally shorten its lifetime when its input is released. */
+static ds_status_t result_share_alias(const ds_result_value_t *source,
+                                      ds_result_value_t *value) {
+  if (value->owner == NULL && value->data != NULL &&
+      result_owns(source, value->data)) {
+    return ds_result_value_view(source, value->data, value);
+  }
+  return DS_OK;
+}
+
 static ds_status_t result_map(const ds_result_t *src, ds_result_map_fn f,
                               void *user, ds_result_t *out,
                               ds_result_state_t branch) {
@@ -370,9 +399,14 @@ static ds_status_t result_map(const ds_result_t *src, ds_result_map_fn f,
     st = ds_result_copy(src, &temp);
   }
   if (st == DS_OK) {
-    ds_result_value_release(&temp.payload);
-    temp.payload = mapped;
-    ds_result_value_init(&mapped);
+    if (mapped.owner == NULL && mapped.data != NULL &&
+        result_owns(&temp.payload, mapped.data)) {
+      temp.payload.data = mapped.data;
+    } else {
+      ds_result_value_release(&temp.payload);
+      temp.payload = mapped;
+      ds_result_value_init(&mapped);
+    }
     ds_result_move(&temp, out);
   }
   ds_result_value_release(&mapped);
@@ -406,10 +440,13 @@ static ds_status_t result_bind(const ds_result_t *src, ds_result_bind_fn f,
     return ds_result_copy(src, out);
   }
   ds_result_init(&next);
-  memset(&joined, 0, sizeof(joined));
+  DS_RESET_OBJECT(ds_diagnostic_log_t, joined);
   st = f(&src->payload, user, &next);
   if (st > DS_OK || (st == DS_OK && !result_valid(&next))) {
     st = DS_ERR_CALLBACK;
+  }
+  if (st == DS_OK) {
+    st = result_share_alias(&src->payload, &next.payload);
   }
   if (st == DS_OK &&
       !ds_size_add(src->diagnostic_dropped, next.diagnostic_dropped,
@@ -423,7 +460,7 @@ static ds_status_t result_bind(const ds_result_t *src, ds_result_bind_fn f,
   if (st == DS_OK) {
     ds_diagnostic_log_destroy(&next.diagnostics);
     next.diagnostics = joined;
-    memset(&joined, 0, sizeof(joined));
+    DS_RESET_OBJECT(ds_diagnostic_log_t, joined);
     ds_result_move(&next, out);
   }
   ds_diagnostic_log_destroy(&joined);
@@ -471,6 +508,12 @@ ds_status_t ds_result_zip(const ds_result_t *left, const ds_result_t *right,
       st = combine(&left->payload, &right->payload, user, &temp.payload);
       if (st > DS_OK) {
         st = DS_ERR_CALLBACK;
+      }
+      if (st == DS_OK) {
+        st = result_share_alias(&left->payload, &temp.payload);
+      }
+      if (st == DS_OK) {
+        st = result_share_alias(&right->payload, &temp.payload);
       }
     } else {
       temp.state = DS_RESULT_ERR;

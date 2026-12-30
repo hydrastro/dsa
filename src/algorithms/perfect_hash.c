@@ -84,14 +84,15 @@ ds_status_t ds_perfect_hash_build(ds_perfect_hash_t *hash, size_t count,
   if (count > ((size_t)-1) / 4 / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  eu = (size_t *)ds_context_alloc(context, count * sizeof(size_t));
-  ev = (size_t *)ds_context_alloc(context, count * sizeof(size_t));
-  xr = (size_t *)ds_context_alloc(context, m * sizeof(size_t));
-  deg = (size_t *)ds_context_alloc(context, m * sizeof(size_t));
-  stack = (size_t *)ds_context_alloc(context, m * sizeof(size_t));
-  order = (size_t *)ds_context_alloc(context, 2 * count * sizeof(size_t));
+  eu = (size_t *)ds_context_alloc_array(context, count, sizeof(size_t));
+  ev = (size_t *)ds_context_alloc_array(context, count, sizeof(size_t));
+  xr = (size_t *)ds_context_alloc_array(context, m, sizeof(size_t));
+  deg = (size_t *)ds_context_alloc_array(context, m, sizeof(size_t));
+  stack = (size_t *)ds_context_alloc_array(context, m, sizeof(size_t));
+  order = (size_t *)ds_context_alloc_array(context, count, 2 * sizeof(size_t));
   hash->g =
-      (unsigned long *)ds_context_alloc(context, m * sizeof(unsigned long));
+      (unsigned long *)ds_context_alloc_array(
+          context, m, sizeof(unsigned long));
   if (eu == NULL || ev == NULL || xr == NULL || deg == NULL || stack == NULL ||
       order == NULL || hash->g == NULL) {
     status = DS_ERR_ALLOC;

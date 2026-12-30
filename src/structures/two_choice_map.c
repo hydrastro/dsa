@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/two_choice_map.h>
 #include <string.h>
 
@@ -21,7 +22,7 @@ ds_status_t ds_two_choice_map_init(ds_two_choice_map_t *m, size_t key_size,
       (int)policy < 0 || policy > DS_CHOICE_LEFT) {
     return DS_ERR_INVALID;
   }
-  memset(m, 0, sizeof(*m));
+  DS_RESET_OBJECT(ds_two_choice_map_t, *m);
   m->key_size = key_size;
   m->value_size = value_size;
   m->hash = hash;
@@ -171,7 +172,7 @@ static ds_status_t tc_rehash(ds_two_choice_map_t *m, size_t buckets) {
     }
     n.buckets = buckets;
     n.keys =
-        (unsigned char *)ds_context_alloc(m->context, cells * m->key_size);
+        (unsigned char *)ds_context_alloc_array(m->context, cells, m->key_size);
     n.values = (unsigned char *)ds_context_alloc(
         m->context, m->value_size > 0 ? cells * m->value_size : 1);
     n.load = (size_t *)ds_context_calloc(m->context, buckets, sizeof(size_t));

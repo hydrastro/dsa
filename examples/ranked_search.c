@@ -36,9 +36,9 @@ static void show(const char *label, const ds_invidx_result_t *r) {
 
 int main(void) {
   ds_inverted_index_t idx;
-  ds_invidx_options_t o;
+  ds_invidx_options_t o = {0};
+  ds_invidx_rank_options_t ro = {0};
   ds_invidx_scorer_t scorer[3];
-  ds_invidx_rank_options_t ro;
   ds_invidx_result_t r;
   ds_invidx_term_t q[2];
   ds_invidx_dict_cursor_t c;
@@ -48,7 +48,6 @@ int main(void) {
   size_t matched;
   int s;
 
-  memset(&o, 0, sizeof(o));
   o.mode = DS_INVIDX_POSITIONAL;
   o.dictionary = ds_invidx_dict_sorted(); /* ordered: walks and prefixes */
   o.codec = ds_invidx_codec_gamma();      /* small gaps, few bits */
@@ -92,11 +91,10 @@ int main(void) {
   term(&q[0], "compact");
   term(&q[1], "gamma");
   printf("query \"compact gamma\", top 3:\n");
+  ro.top_k = 3;
+  ro.queue = ds_pq_rank_pairing_ops();
   for (s = 0; s < 3; s++) {
-    memset(&ro, 0, sizeof(ro));
     ro.scorer = &scorer[s];
-    ro.top_k = 3;
-    ro.queue = ds_pq_rank_pairing_ops();
     if (ds_invidx_rank(&idx, q, 2, &ro, &r) == DS_OK) {
       show(names[s], &r);
       ds_invidx_result_free(&idx, &r);

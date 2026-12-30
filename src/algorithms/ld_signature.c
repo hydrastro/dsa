@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/octets.h"
 #include <dsa/algorithms/ed25519.h>
 #include <dsa/algorithms/ld_signature.h>
@@ -187,7 +188,7 @@ static ds_status_t ld_options_hash(const ds_lds_option_t *options, size_t n,
   if (n >= (size_t)-1 / sizeof(char *)) {
     return DS_ERR_OVERFLOW;
   }
-  l = (char **)ds_context_calloc(ctx, n + 1, sizeof(char *));
+  DS_ALLOC_ZEROED(char *, l, ctx, n + 1);
   if (l == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -326,7 +327,7 @@ void ds_lds_ed25519_suite(ds_lds_suite_t *suite, ds_lds_ed25519_key_t *key) {
   if (suite == NULL) {
     return;
   }
-  memset(suite, 0, sizeof(*suite));
+  DS_RESET_OBJECT(ds_lds_suite_t, *suite);
   suite->sign = ld_ed25519_sign;
   suite->verify = ld_ed25519_verify;
   suite->user = key;

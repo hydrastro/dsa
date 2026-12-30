@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/set_words.h"
 #include <dsa/structures/tree_automaton.h>
 #include <limits.h>
@@ -30,7 +31,7 @@ static ds_status_t ta_reserve(ds_context_t *ctx, void **p, size_t *cap,
     }
     nc *= 2;
   }
-  q = ds_context_realloc(ctx, *p, nc * elem);
+  q = ds_context_resize_array(ctx, *p, *cap, nc, elem);
   if (q == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -119,7 +120,7 @@ static ds_status_t ta_index_reserve(ds_context_t *ctx, size_t **slot,
     }
     ns *= 2;
   }
-  t = (size_t *)ds_context_alloc(ctx, ns * sizeof(size_t));
+  t = (size_t *)ds_context_alloc_array(ctx, ns, sizeof(size_t));
   if (t == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -186,11 +187,12 @@ ds_status_t ds_fta_init(ds_fta_t *fta, size_t states, size_t symbols,
   if (fta == NULL || (symbols > 0 && rank == NULL)) {
     return DS_ERR_NULL;
   }
-  memset(fta, 0, sizeof(*fta));
+  DS_RESET_OBJECT(ds_fta_t, *fta);
   if (states == 0 || symbols == 0) {
     return DS_ERR_INVALID;
   }
-  fta->rank = (size_t *)ds_context_alloc(context, symbols * sizeof(size_t));
+  fta->rank = (size_t *)ds_context_alloc_array(
+      context, symbols, sizeof(size_t));
   fta->final = (bool *)ds_context_calloc(context, states, sizeof(bool));
   fta->lhs_count =
       (size_t *)ds_context_calloc(context, symbols, sizeof(size_t));
@@ -198,7 +200,7 @@ ds_status_t ds_fta_init(ds_fta_t *fta, size_t states, size_t symbols,
     ds_context_free(context, fta->rank);
     ds_context_free(context, fta->final);
     ds_context_free(context, fta->lhs_count);
-    memset(fta, 0, sizeof(*fta));
+    DS_RESET_OBJECT(ds_fta_t, *fta);
     return DS_ERR_ALLOC;
   }
   memcpy(fta->rank, rank, symbols * sizeof(size_t));
@@ -220,7 +222,7 @@ void ds_fta_destroy(ds_fta_t *fta) {
   ds_context_free(fta->context, fta->pool);
   ds_context_free(fta->context, fta->index);
   ds_context_free(fta->context, fta->lhs_count);
-  memset(fta, 0, sizeof(*fta));
+  DS_RESET_OBJECT(ds_fta_t, *fta);
 }
 
 ds_status_t ds_fta_set_final(ds_fta_t *fta, size_t state, bool final) {
@@ -333,7 +335,8 @@ static ds_status_t ta_buckets(const ds_fta_t *f, size_t **off, size_t **ord) {
   *off =
       (size_t *)ds_context_calloc(f->context, f->symbols + 1, sizeof(size_t));
   *ord =
-      (size_t *)ds_context_alloc(f->context, (f->count + 1) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(
+          f->context, f->count, 1, sizeof(size_t));
   if (*off == NULL || *ord == NULL) {
     ds_context_free(f->context, *off);
     ds_context_free(f->context, *ord);
@@ -406,8 +409,8 @@ ds_status_t ds_fta_run(const ds_fta_t *fta, const size_t *tree, size_t length,
   }
   stack = (unsigned long *)ds_context_alloc(
       fta->context, (length + 1) * w * sizeof(unsigned long));
-  args = (const unsigned long **)ds_context_alloc(
-      fta->context, (maxrank + 1) * sizeof(unsigned long *));
+  args = (const unsigned long **)ds_context_alloc_array_extra(
+      fta->context, maxrank, 1, sizeof(unsigned long *));
   if (stack == NULL || args == NULL) {
     st = DS_ERR_ALLOC;
     goto done;
@@ -444,7 +447,8 @@ ds_status_t ds_fta_accepts(const ds_fta_t *fta, const size_t *tree,
   if (fta == NULL || out_accepted == NULL) {
     return DS_ERR_NULL;
   }
-  reached = (bool *)ds_context_alloc(fta->context, fta->states * sizeof(bool));
+  reached = (bool *)ds_context_alloc_array(
+      fta->context, fta->states, sizeof(bool));
   if (reached == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -488,7 +492,7 @@ static ds_status_t ta_sets_find(ta_sets_t *s, const unsigned long *set,
   size_t i;
   if (2 * (s->n + 1) > s->slots) {
     size_t ns = s->slots < 16 ? 32 : s->slots * 2;
-    size_t *sl = (size_t *)ds_context_alloc(s->ctx, ns * sizeof(size_t));
+    size_t *sl = (size_t *)ds_context_alloc_array(s->ctx, ns, sizeof(size_t));
     if (sl == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -535,7 +539,7 @@ ds_status_t ds_fta_determinize(const ds_fta_t *fta, size_t max_states,
   if (max_states == 0) {
     return DS_ERR_INVALID;
   }
-  memset(&b, 0, sizeof(b));
+  DS_RESET_OBJECT(ds_fta_budget_t, b);
   b.max_states = max_states;
   return ds_fta_determinize_ex(fta, &b, out, context);
 }
@@ -565,7 +569,7 @@ ds_status_t ds_fta_determinize_ex(const ds_fta_t *fta,
   if (fta == NULL || out == NULL) {
     return DS_ERR_NULL;
   }
-  memset(&sets, 0, sizeof(sets));
+  DS_RESET_OBJECT(ta_sets_t, sets);
   sets.w = ta_words(fta->states);
   sets.ctx = context;
   for (i = 0; i < fta->symbols; i++) {
@@ -579,10 +583,10 @@ ds_status_t ds_fta_determinize_ex(const ds_fta_t *fta,
   }
   tuple =
       (size_t *)ds_context_alloc(context, 2 * (maxrank + 1) * sizeof(size_t));
-  args = (const unsigned long **)ds_context_alloc(
-      context, (maxrank + 1) * sizeof(unsigned long *));
-  tmp = (unsigned long *)ds_context_alloc(context,
-                                          sets.w * sizeof(unsigned long));
+  args = (const unsigned long **)ds_context_alloc_array_extra(
+      context, maxrank, 1, sizeof(unsigned long *));
+  tmp = (unsigned long *)ds_context_alloc_array(
+      context, sets.w, sizeof(unsigned long));
   if (tuple == NULL || args == NULL || tmp == NULL) {
     st = DS_ERR_ALLOC;
     goto done;
@@ -744,7 +748,8 @@ ds_status_t ds_fta_intersection_ex(const ds_fta_t *a, const ds_fta_t *b,
     ds_context_free(a->context, orda);
     return st;
   }
-  tuple = (size_t *)ds_context_alloc(context, (maxrank + 1) * sizeof(size_t));
+  tuple = (size_t *)ds_context_alloc_array_extra(
+      context, maxrank, 1, sizeof(size_t));
   st = tuple == NULL ? DS_ERR_ALLOC
                      : ds_fta_init(out, a->states * b->states, a->symbols,
                                    a->rank, context);
@@ -805,7 +810,8 @@ ds_status_t ds_fta_union(const ds_fta_t *a, const ds_fta_t *b, ds_fta_t *out,
       maxrank = a->rank[i];
     }
   }
-  tuple = (size_t *)ds_context_alloc(context, (maxrank + 1) * sizeof(size_t));
+  tuple = (size_t *)ds_context_alloc_array_extra(
+      context, maxrank, 1, sizeof(size_t));
   if (tuple == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -869,7 +875,7 @@ ds_status_t ds_fta_is_empty(const ds_fta_t *fta, bool *out_empty,
     return DS_ERR_NULL;
   }
   n = fta->states;
-  via = (size_t *)ds_context_alloc(fta->context, 2 * n * sizeof(size_t));
+  via = (size_t *)ds_context_alloc_array(fta->context, n, 2 * sizeof(size_t));
   reached = (unsigned char *)ds_context_calloc(fta->context, 2 * n, 1);
   if (via == NULL || reached == NULL) {
     ds_context_free(fta->context, via);
@@ -922,7 +928,8 @@ ds_status_t ds_fta_is_empty(const ds_fta_t *fta, bool *out_empty,
     } else {
       size_t sp = 0;
       size_t w = 0;
-      stack = (size_t *)ds_context_alloc(fta->context, len * sizeof(size_t));
+      stack = (size_t *)ds_context_alloc_array(
+          fta->context, len, sizeof(size_t));
       if (stack == NULL) {
         st = DS_ERR_ALLOC;
       } else {
@@ -953,11 +960,12 @@ ds_status_t ds_tdta_init(ds_tdta_t *tdta, size_t states, size_t symbols,
   if (tdta == NULL || (symbols > 0 && rank == NULL)) {
     return DS_ERR_NULL;
   }
-  memset(tdta, 0, sizeof(*tdta));
+  DS_RESET_OBJECT(ds_tdta_t, *tdta);
   if (states == 0 || symbols == 0 || initial >= states) {
     return DS_ERR_INVALID;
   }
-  tdta->rank = (size_t *)ds_context_alloc(context, symbols * sizeof(size_t));
+  tdta->rank = (size_t *)ds_context_alloc_array(
+      context, symbols, sizeof(size_t));
   if (tdta->rank == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -979,7 +987,7 @@ void ds_tdta_destroy(ds_tdta_t *tdta) {
   ds_context_free(tdta->context, tdta->args);
   ds_context_free(tdta->context, tdta->pool);
   ds_context_free(tdta->context, tdta->index);
-  memset(tdta, 0, sizeof(*tdta));
+  DS_RESET_OBJECT(ds_tdta_t, *tdta);
 }
 
 ds_status_t ds_tdta_add(ds_tdta_t *tdta, size_t from, size_t symbol,
@@ -1095,7 +1103,8 @@ ds_status_t ds_tdta_accepts(const ds_tdta_t *tdta, const size_t *tree,
     return st;
   }
   stack =
-      (size_t *)ds_context_alloc(tdta->context, (length + 1) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(
+          tdta->context, length, 1, sizeof(size_t));
   if (stack == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -1127,21 +1136,21 @@ ds_status_t ds_tt_init(ds_tree_transducer_t *tt, size_t states,
   if (tt == NULL || in_rank == NULL || out_rank == NULL) {
     return DS_ERR_NULL;
   }
-  memset(tt, 0, sizeof(*tt));
+  DS_RESET_OBJECT(ds_tree_transducer_t, *tt);
   if (states == 0 || in_symbols == 0 || out_symbols == 0 ||
       out_symbols >= DS_TT_VAR(0) / 2) {
     return DS_ERR_INVALID;
   }
   tt->in_rank =
-      (size_t *)ds_context_alloc(context, in_symbols * sizeof(size_t));
+      (size_t *)ds_context_alloc_array(context, in_symbols, sizeof(size_t));
   tt->out_rank =
-      (size_t *)ds_context_alloc(context, out_symbols * sizeof(size_t));
+      (size_t *)ds_context_alloc_array(context, out_symbols, sizeof(size_t));
   tt->final = (bool *)ds_context_calloc(context, states, sizeof(bool));
   if (tt->in_rank == NULL || tt->out_rank == NULL || tt->final == NULL) {
     ds_context_free(context, tt->in_rank);
     ds_context_free(context, tt->out_rank);
     ds_context_free(context, tt->final);
-    memset(tt, 0, sizeof(*tt));
+    DS_RESET_OBJECT(ds_tree_transducer_t, *tt);
     return DS_ERR_ALLOC;
   }
   memcpy(tt->in_rank, in_rank, in_symbols * sizeof(size_t));
@@ -1167,7 +1176,7 @@ void ds_tt_destroy(ds_tree_transducer_t *tt) {
   ds_context_free(tt->context, tt->rhs_len);
   ds_context_free(tt->context, tt->pool);
   ds_context_free(tt->context, tt->index);
-  memset(tt, 0, sizeof(*tt));
+  DS_RESET_OBJECT(ds_tree_transducer_t, *tt);
 }
 
 ds_status_t ds_tt_set_final(ds_tree_transducer_t *tt, size_t state,

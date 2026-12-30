@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/sort.h>
 #include <dsa/core/checked.h>
 #include <dsa/structures/bst.h>
@@ -82,7 +83,7 @@ static ds_status_t jf_build(const ds_jellyfish_t *t, unsigned char *items,
   size_t bodies = jf_sqrt(count), buckets = bodies + 1, i, j, at = 0;
   size_t each = (count - bodies) / buckets, extra = (count - bodies) % buckets;
   ds_status_t st = DS_OK;
-  s = (jf_impl_t *)ds_context_calloc(t->context, 1, sizeof(*s));
+  DS_ALLOC_ZEROED(jf_impl_t, s, t->context, 1);
   if (s == NULL) {
     ds_context_free(t->context, items);
     return DS_ERR_ALLOC;
@@ -96,11 +97,9 @@ static ds_status_t jf_build(const ds_jellyfish_t *t, unsigned char *items,
     goto fail;
   }
   if (bodies > 0) {
-    s->body =
-        (jf_body_t *)ds_context_calloc(t->context, bodies, sizeof(jf_body_t));
+    DS_ALLOC_ZEROED(jf_body_t, s->body, t->context, bodies);
   }
-  s->tentacles = (jf_tentacle_t *)ds_context_calloc(t->context, buckets,
-                                                    sizeof(jf_tentacle_t));
+  DS_ALLOC_ZEROED(jf_tentacle_t, s->tentacles, t->context, buckets);
   if ((bodies > 0 && s->body == NULL) || s->tentacles == NULL) {
     st = DS_ERR_ALLOC;
     goto fail;
@@ -166,7 +165,7 @@ static void jf_write(const ds_jellyfish_t *t, unsigned char *at,
 }
 void ds_jellyfish_config_init(ds_jellyfish_config_t *c) {
   if (c != NULL) {
-    memset(c, 0, sizeof(*c));
+    DS_RESET_OBJECT(ds_jellyfish_config_t, *c);
   }
 }
 ds_status_t ds_jellyfish_init(ds_jellyfish_t *out,
@@ -178,7 +177,7 @@ ds_status_t ds_jellyfish_init(ds_jellyfish_t *out,
   if (out == NULL || c == NULL) {
     return DS_ERR_NULL;
   }
-  memset(&t, 0, sizeof(t));
+  DS_RESET_OBJECT(ds_jellyfish_t, t);
   t.context = c->context;
   t.body_ops = c->body_ops;
   t.value_size = c->value_size;
@@ -198,7 +197,7 @@ ds_status_t ds_jellyfish_init(ds_jellyfish_t *out,
 void ds_jellyfish_destroy(ds_jellyfish_t *t) {
   if (t != NULL) {
     jf_free(t, (jf_impl_t *)t->impl);
-    memset(t, 0, sizeof(*t));
+    DS_RESET_OBJECT(ds_jellyfish_t, *t);
   }
 }
 static ds_status_t jf_publish(ds_jellyfish_t *t, unsigned char *items,
@@ -411,7 +410,7 @@ ds_status_t ds_jellyfish_shape(const ds_jellyfish_t *t,
   if (s == NULL) {
     return DS_ERR_STATE;
   }
-  memset(&shape, 0, sizeof(shape));
+  DS_RESET_OBJECT(ds_jellyfish_shape_t, shape);
   shape.items = s->count;
   shape.body_items = s->body_count;
   shape.tentacles = s->body_count + 1;

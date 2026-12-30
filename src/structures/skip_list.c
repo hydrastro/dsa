@@ -27,8 +27,8 @@ static ds_skip_list_node_t *skip_list_make_header(ds_skip_list_t *list,
   if (header == NULL) {
     return NULL;
   }
-  header->forward = (ds_skip_list_node_t **)ds_context_alloc(
-      list->context, level * sizeof(ds_skip_list_node_t *));
+  header->forward = (ds_skip_list_node_t **)ds_context_alloc_array(
+      list->context, level, sizeof(ds_skip_list_node_t *));
   if (header->forward == NULL) {
     ds_context_free(list->context, header);
     return NULL;
@@ -141,8 +141,8 @@ ds_status_t ds_skip_list_insert_ex(ds_skip_list_t *list,
   }
   saved_seed = list->seed;
   new_level = skip_list_random_level(list);
-  forward = (ds_skip_list_node_t **)ds_context_alloc(
-      list->context, new_level * sizeof(ds_skip_list_node_t *));
+  forward = (ds_skip_list_node_t **)ds_context_alloc_array(
+      list->context, new_level, sizeof(ds_skip_list_node_t *));
   if (forward == NULL) {
     list->seed = saved_seed;
     return DS_ERR_ALLOC;

@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/top_tree.h>
 #include <string.h>
@@ -342,7 +343,7 @@ ds_status_t ds_top_tree_init(ds_top_tree_t *t, size_t n,
   if (t == NULL || ops == NULL) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_top_tree_t, *t);
   if (ops->vertex == NULL || ops->compress == NULL || ops->rake == NULL ||
       ops->to_point == NULL || ops->path_size == 0 || ops->point_size == 0) {
     return DS_ERR_INVALID;
@@ -374,7 +375,7 @@ ds_status_t ds_top_tree_init(ds_top_tree_t *t, size_t n,
     return DS_ERR_OVERFLOW;
   }
   t->rakes = (unsigned char *)ds_context_alloc(context, bytes);
-  t->stack = (void **)ds_context_alloc(context, n * sizeof(void *));
+  t->stack = (void **)ds_context_alloc_array(context, n, sizeof(void *));
   t->scratch = (unsigned char *)ds_context_alloc(context, scratch);
   if (t->vertices == NULL || t->rakes == NULL || t->stack == NULL ||
       t->scratch == NULL) {
@@ -383,7 +384,7 @@ ds_status_t ds_top_tree_init(ds_top_tree_t *t, size_t n,
   }
   for (i = 0; i < n; i++) {
     tt_v_t *x = tt_vertex(t, i);
-    memset(x, 0, sizeof(*x));
+    DS_RESET_OBJECT(tt_v_t, *x);
     if (ops->value_size > 0) {
       if (values != NULL) {
         memcpy(tt_value(t, x),

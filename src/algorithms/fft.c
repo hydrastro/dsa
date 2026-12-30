@@ -220,8 +220,8 @@ ds_status_t ds_fft(ds_complex_t *a, size_t n, bool inverse,
     return st;
   }
   if (count != 0) {
-    workspace = (ds_complex_t *)ds_context_alloc(context,
-                                                 count * sizeof(*workspace));
+    workspace = (ds_complex_t *)ds_context_alloc_array(
+        context, count, sizeof(*workspace));
     if (workspace == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -271,7 +271,7 @@ ds_status_t ds_fft_convolve(const double *a, size_t na, const double *b,
   if (st != DS_OK) {
     return st;
   }
-  fa = (ds_complex_t *)ds_context_alloc(context, 2 * n * sizeof(*fa));
+  fa = (ds_complex_t *)ds_context_alloc_array(context, n, 2 * sizeof(*fa));
   if (fa == NULL) {
     return DS_ERR_ALLOC;
   }

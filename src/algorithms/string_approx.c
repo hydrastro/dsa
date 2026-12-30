@@ -13,7 +13,7 @@ static void *sa_alloc(ds_context_t *ctx, size_t count, size_t size) {
   if (count > ((size_t)-1) / size) {
     return NULL;
   }
-  return ds_context_alloc(ctx, count * size);
+  return ds_context_alloc_array(ctx, count, size);
 }
 
 /* (n + 1) (m + 1) cells, or 0 on overflow. */

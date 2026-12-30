@@ -107,8 +107,8 @@ ds_status_t ds_kd_tree_init(ds_kd_tree_t *tree, const double *points,
   tree->fixed = false;
   tree->points = (double *)ds_context_alloc(
       tree->context, (count > 0 ? count * dims : 1) * sizeof(double));
-  tree->ids = (size_t *)ds_context_alloc(
-      tree->context, (count > 0 ? count : 1) * sizeof(size_t));
+  tree->ids = (size_t *)ds_context_alloc_array(
+      tree->context, count > 0 ? count : 1, sizeof(size_t));
   if (tree->points == NULL || tree->ids == NULL) {
     ds_context_free(tree->context, tree->points);
     ds_context_free(tree->context, tree->ids);

@@ -4,7 +4,6 @@
  */
 #include <dsa.h>
 #include <stdio.h>
-#include <string.h>
 
 typedef struct task {
   ds_bst_node_t plain;
@@ -12,6 +11,9 @@ typedef struct task {
   ds_rbt_node_t redblack;
   int priority;
 } task_t;
+
+static const task_t empty_task = {0};
+
 typedef struct policy {
   bool descending;
   size_t remaining; /* zero: unlimited */
@@ -43,7 +45,7 @@ typedef struct policy {
     if (copy == NULL) {                                                       \
       return DS_ERR_ALLOC;                                                    \
     }                                                                         \
-    memset(copy, 0, sizeof(*copy));                                           \
+    *copy = empty_task;                                                       \
     copy->priority = DS_CONTAINER_OF(node, task_t, member)->priority;         \
     *out = &copy->member;                                                     \
     return DS_OK;                                                             \
@@ -62,7 +64,7 @@ int main(void) {
   ds_avl_t *avl = NULL, *avl_copy = NULL;
   ds_rbt_t *redblack = NULL, *redblack_copy = NULL;
   ds_rbt_node_t *found;
-  task_t tasks[5], key;
+  task_t tasks[5] = {0}, key = {0};
   int priorities[] = {3, 1, 5, 2, 4};
   policy_t policy;
   ds_context_t context;
@@ -72,8 +74,6 @@ int main(void) {
   policy.descending = true;
   policy.remaining = 0;
   policy.context = &context;
-  memset(tasks, 0, sizeof(tasks));
-  memset(&key, 0, sizeof(key));
   st = ds_bst_create_context(&context, &plain);
   if (st != DS_OK) {
     goto done;

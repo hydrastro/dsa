@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/binary_tree_repr.h>
 #include <string.h>
 
@@ -14,7 +15,7 @@ ds_status_t ds_lcrs_tree_init(ds_lcrs_tree_t *t, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_lcrs_tree_t, *t);
   t->root = LC_NONE;
   t->free_list = LC_NONE;
   t->elem_size = elem_size;
@@ -69,22 +70,26 @@ static ds_status_t lc_reserve(ds_lcrs_tree_t *t, size_t need) {
       cap > ((size_t)-1) / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  p = ds_context_realloc(t->context, t->data, cap * t->elem_size);
+  p = ds_context_resize_array(
+      t->context, t->data, t->capacity, cap, t->elem_size);
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   t->data = (unsigned char *)p;
-  p = ds_context_realloc(t->context, t->child, cap * sizeof(size_t));
+  p = ds_context_resize_array(
+      t->context, t->child, t->capacity, cap, sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   t->child = (size_t *)p;
-  p = ds_context_realloc(t->context, t->sibling, cap * sizeof(size_t));
+  p = ds_context_resize_array(
+      t->context, t->sibling, t->capacity, cap, sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   t->sibling = (size_t *)p;
-  p = ds_context_realloc(t->context, t->parent, cap * sizeof(size_t));
+  p = ds_context_resize_array(
+      t->context, t->parent, t->capacity, cap, sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -410,7 +415,7 @@ ds_status_t ds_lcrs_tree_levelorder(ds_lcrs_tree_t *t, ds_lcrs_visit_func_t f,
     return DS_OK;
   }
   if (t->stack_capacity < t->size) {
-    p = ds_context_realloc(t->context, t->stack, t->size * sizeof(size_t));
+    p = ds_context_resize(t->context, t->stack, 0, t->size * sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -510,7 +515,7 @@ ds_status_t ds_dc_trie_init(ds_dc_trie_t *t, ds_context_t *context) {
   if (t == NULL) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_dc_trie_t, *t);
   t->context = context != NULL ? context : ds_default_context();
   t->free_list = DC_NONE;
   return DS_OK;
@@ -525,7 +530,7 @@ void ds_dc_trie_destroy(ds_dc_trie_t *t) {
   ds_context_free(t->context, t->sibling);
   ds_context_free(t->context, t->value);
   ds_context_free(t->context, t->terminal);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_dc_trie_t, *t);
   t->free_list = DC_NONE;
 }
 
@@ -546,27 +551,30 @@ static ds_status_t dc_new(ds_dc_trie_t *t, unsigned char sym, size_t *out) {
       if (cap <= t->capacity || cap > ((size_t)-1) / sizeof(size_t)) {
         return DS_ERR_OVERFLOW;
       }
-      p = ds_context_realloc(t->context, t->symbol, cap);
+      p = ds_context_resize(t->context, t->symbol, t->capacity, cap);
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->symbol = (unsigned char *)p;
-      p = ds_context_realloc(t->context, t->terminal, cap);
+      p = ds_context_resize(t->context, t->terminal, t->capacity, cap);
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->terminal = (unsigned char *)p;
-      p = ds_context_realloc(t->context, t->child, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          t->context, t->child, t->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->child = (size_t *)p;
-      p = ds_context_realloc(t->context, t->sibling, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          t->context, t->sibling, t->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->sibling = (size_t *)p;
-      p = ds_context_realloc(t->context, t->value, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          t->context, t->value, t->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
@@ -752,7 +760,7 @@ ds_status_t ds_dc_trie_prefix(const ds_dc_trie_t *t,
     return DS_OK;
   }
   cap = buf_len - len + 1;
-  stack = (size_t *)ds_context_alloc(t->context, cap * sizeof(size_t));
+  stack = (size_t *)ds_context_alloc_array(t->context, cap, sizeof(size_t));
   if (stack == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -801,7 +809,7 @@ bool ds_binary_tree_is_stack_tree(const size_t *left, const size_t *right,
   if (left == NULL || right == NULL || root >= n) {
     return false;
   }
-  stack = (size_t *)ds_context_alloc(context, (n + 1) * sizeof(size_t));
+  stack = (size_t *)ds_context_alloc_array_extra(context, n, 1, sizeof(size_t));
   seen = (unsigned char *)ds_context_calloc(context, n, 1);
   if (stack == NULL || seen == NULL) {
     ds_context_free(context, stack);

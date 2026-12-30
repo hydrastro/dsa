@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/i18n_catalog.h>
 #include <string.h>
 
@@ -365,7 +366,7 @@ ds_status_t ds_i18n_catalog_load_memory(ds_i18n_t *t,
   if (size != 0 && memchr(data, 0, size) != NULL) {
     return DS_ERR_INVALID;
   }
-  buffer = (char *)ds_context_alloc(t->context, size + 1);
+  buffer = (char *)ds_context_alloc_array_extra(t->context, size, 1, 1);
   if (buffer == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -586,7 +587,7 @@ ds_status_t ds_i18n_catalog_save(const ds_i18n_t *t,
   if (format == DS_I18N_CATALOG_JSON && (locale == NULL || domain == NULL)) {
     return DS_ERR_NULL;
   }
-  memset(&s, 0, sizeof(s));
+  DS_RESET_OBJECT(ic_output_t, s);
   s.format = format;
   s.locale = locale;
   s.domain = domain;

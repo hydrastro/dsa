@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/structures/xfast_trie.h>
 #include <limits.h>
@@ -47,7 +48,7 @@ static unsigned char *xf_leaf_slot(const ds_xfast_t *t, unsigned long x) {
 static bool xf_leaf_get(const ds_xfast_t *t, unsigned long x, xf_leaf_t *out) {
   const unsigned char *s = xf_leaf_slot(t, x);
   if (s == NULL) {
-    memset(out, 0, sizeof(*out));
+    DS_RESET_OBJECT(xf_leaf_t, *out);
     return false;
   }
   memcpy(out, s, sizeof(*out));
@@ -88,7 +89,7 @@ ds_status_t ds_xfast_init(ds_xfast_t *t, unsigned bits, size_t value_size,
   if (t == NULL) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_xfast_t, *t);
   if (bits == 0 || bits > XF_MAXBITS) {
     return DS_ERR_INVALID;
   }
@@ -99,8 +100,7 @@ ds_status_t ds_xfast_init(ds_xfast_t *t, unsigned bits, size_t value_size,
   if (st != DS_OK) {
     return st;
   }
-  t->levels =
-      (ds_map_t *)ds_context_calloc(context, bits + 1, sizeof(ds_map_t));
+  DS_ALLOC_ZEROED(ds_map_t, t->levels, context, bits + 1);
   if (t->levels == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -128,7 +128,7 @@ void ds_xfast_destroy(ds_xfast_t *t) {
     ds_map_destroy(&t->levels[l]);
   }
   ds_context_free(t->context, t->levels);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_xfast_t, *t);
 }
 
 size_t ds_xfast_size(const ds_xfast_t *t) { return t == NULL ? 0 : t->count; }
@@ -242,7 +242,7 @@ ds_status_t ds_xfast_insert(ds_xfast_t *t, unsigned long key,
       st = DS_ERR_ALLOC;
     } else {
       xf_leaf_t nl;
-      memset(&nl, 0, sizeof(nl)); /* the padding is stored too */
+      DS_RESET_OBJECT(xf_leaf_t, nl); /* the padding is stored too */
       nl.has_prev = hp ? 1 : 0;
       nl.has_next = hs ? 1 : 0;
       nl.prev = pred;

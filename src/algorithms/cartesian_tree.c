@@ -28,7 +28,7 @@ ds_status_t ds_cartesian_tree_build(const void *base, size_t n,
   if (n > ((size_t)-1) / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  stack = (size_t *)ds_context_alloc(context, n * sizeof(size_t));
+  stack = (size_t *)ds_context_alloc_array(context, n, sizeof(size_t));
   if (stack == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -180,8 +180,8 @@ ds_status_t ds_cartesian_tree_sort(void *base, size_t n, size_t elem_size,
       n > ((size_t)-1) / elem_size) {
     return DS_ERR_OVERFLOW;
   }
-  left = (size_t *)ds_context_alloc(context, 3 * n * sizeof(size_t));
-  out = (unsigned char *)ds_context_alloc(context, n * elem_size);
+  left = (size_t *)ds_context_alloc_array(context, n, 3 * sizeof(size_t));
+  out = (unsigned char *)ds_context_alloc_array(context, n, elem_size);
   if (left == NULL || out == NULL) {
     ds_context_free(context, left);
     ds_context_free(context, out);

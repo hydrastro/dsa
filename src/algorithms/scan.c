@@ -41,8 +41,8 @@ static ds_status_t scan_temps_get(const ds_monoid_t *m, scan_temps_t *tt) {
   if (m->elem_size > ((size_t)-1) / DS_SCAN_SCRATCH_ELEMS) {
     return DS_ERR_OVERFLOW;
   }
-  tt->t = (unsigned char *)ds_context_alloc(
-      m->context, m->elem_size * DS_SCAN_SCRATCH_ELEMS);
+  tt->t = (unsigned char *)ds_context_alloc_array(
+      m->context, m->elem_size, DS_SCAN_SCRATCH_ELEMS);
   if (tt->t == NULL) {
     return DS_ERR_ALLOC;
   }

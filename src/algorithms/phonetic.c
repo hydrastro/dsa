@@ -1214,7 +1214,8 @@ ds_status_t ds_phonetic_code(ds_phonetic_algorithm_t algorithm,
   case DS_PHONETIC_METAPHONE:
     return ds_metaphone(name, n, 0, out, capacity, out_length, context);
   case DS_PHONETIC_DOUBLE_METAPHONE:
-    sec = (unsigned char *)ds_context_alloc(context, capacity + 1);
+    sec = (unsigned char *)ds_context_alloc_array_extra(
+        context, capacity, 1, 1);
     if (sec == NULL) {
       return DS_ERR_ALLOC;
     }

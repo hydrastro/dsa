@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/tst.h>
 #include <string.h>
 
@@ -7,7 +8,7 @@ ds_status_t ds_tst_init(ds_tst_t *t, ds_context_t *context) {
   if (t == NULL) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_tst_t, *t);
   t->root = TS_NONE;
   t->free_list = TS_NONE;
   t->context = context != NULL ? context : ds_default_context();
@@ -43,7 +44,8 @@ static ds_status_t ts_stack(ds_tst_t *t, size_t need) {
     }
     cap *= 2;
   }
-  p = ds_context_realloc(t->context, t->stack, cap * sizeof(size_t));
+  p = ds_context_resize_array(
+      t->context, t->stack, t->stack_capacity, cap, sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -65,32 +67,36 @@ static ds_status_t ts_node(ds_tst_t *t, unsigned char c, size_t *out) {
       if (cap <= t->capacity || cap > ((size_t)-1) / sizeof(size_t)) {
         return DS_ERR_OVERFLOW;
       }
-      p = ds_context_realloc(t->context, t->split, cap);
+      p = ds_context_resize(t->context, t->split, t->capacity, cap);
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->split = (unsigned char *)p;
-      p = ds_context_realloc(t->context, t->terminal, cap);
+      p = ds_context_resize(t->context, t->terminal, t->capacity, cap);
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->terminal = (unsigned char *)p;
-      p = ds_context_realloc(t->context, t->lo, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          t->context, t->lo, t->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->lo = (size_t *)p;
-      p = ds_context_realloc(t->context, t->eq, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          t->context, t->eq, t->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->eq = (size_t *)p;
-      p = ds_context_realloc(t->context, t->hi, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          t->context, t->hi, t->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->hi = (size_t *)p;
-      p = ds_context_realloc(t->context, t->value, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          t->context, t->value, t->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }

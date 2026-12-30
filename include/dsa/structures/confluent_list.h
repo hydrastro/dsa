@@ -47,8 +47,6 @@ typedef struct ds_confluent_store {
   size_t capacity;
   size_t free_list;
   size_t live;
-  size_t *work;
-  size_t work_capacity;
   ds_context_t *context;
 } ds_confluent_store_t;
 
@@ -58,7 +56,9 @@ void ds_confluent_store_destroy(ds_confluent_store_t *s);
 /* live tree nodes (shared nodes count once) */
 size_t ds_confluent_store_nodes(const ds_confluent_store_t *s);
 
-void ds_confluent_retain(ds_confluent_store_t *s, size_t list);
+/* Retaining a live handle can fail with DS_ERR_OVERFLOW. Release needs
+ * no scratch space, even for versions that share subtrees. */
+ds_status_t ds_confluent_retain(ds_confluent_store_t *s, size_t list);
 void ds_confluent_release(ds_confluent_store_t *s, size_t list);
 size_t ds_confluent_length(const ds_confluent_store_t *s, size_t list);
 unsigned ds_confluent_height(const ds_confluent_store_t *s, size_t list);

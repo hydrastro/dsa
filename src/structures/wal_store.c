@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/image.h"
 #include "core/image64.h"
 #include <dsa/core/checked.h>
@@ -76,6 +77,7 @@ static ds_status_t wal_collect(const wal_t *w, unsigned long from,
   size_t cursor = 0;
   size_t cap = ds_map_size(&w->index);
   size_t k = 0;
+  ds_status_t st;
   size_t bytes;
   const void *key;
   unsigned long *keys = NULL;
@@ -91,11 +93,20 @@ static ds_status_t wal_collect(const wal_t *w, unsigned long from,
   if (keys == NULL) {
     return DS_ERR_ALLOC;
   }
-  while (ds_map_next(&w->index, &cursor, &key, NULL)) {
-    unsigned long page = *(const unsigned long *)key;
-    if (page >= from && k < cap) {
+  while ((st = ds_map_next_status(&w->index, &cursor, &key, NULL)) == DS_OK) {
+    unsigned long page;
+    memcpy(&page, key, sizeof(page));
+    if (page >= from) {
+      if (k == cap) {
+        ds_context_free(w->context, keys);
+        return DS_ERR_CALLBACK;
+      }
       keys[k++] = page;
     }
+  }
+  if (st != DS_NOT_FOUND) {
+    ds_context_free(w->context, keys);
+    return st;
   }
   *out = keys;
   *n = k;
@@ -301,7 +312,12 @@ static ds_status_t wal_checkpoint(wal_t *w) {
     }
   }
   if (st == DS_OK && w->count < ds_page_store_count(w->data)) {
-    (void)ds_page_store_truncate(w->data, w->count);
+    st = ds_page_store_truncate(w->data, w->count);
+    /* Some stores cannot reclaim space. The superblock retains the
+     * logical count, but an actual I/O error must prevent log reset. */
+    if (st == DS_ERR_UNSUPPORTED) {
+      st = DS_OK;
+    }
   }
   if (st == DS_OK) {
     st = ds_page_store_sync(w->data);
@@ -563,7 +579,8 @@ static ds_status_t wal_group_read(wal_t *w, unsigned long pos,
       if (!ds_size_mul(nc, sizeof(wal_entry_t), &bytes)) {
         return DS_ERR_OVERFLOW;
       }
-      p = (wal_entry_t *)ds_context_realloc(w->context, *pend, bytes);
+      p = (wal_entry_t *)ds_context_resize(
+          w->context, *pend, *npend * sizeof(*p), bytes);
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
@@ -694,7 +711,7 @@ ds_status_t ds_page_store_wal(ds_page_store_t *store, ds_page_store_t *data,
       data == log) {
     return DS_ERR_INVALID;
   }
-  w = (wal_t *)ds_context_calloc(context, 1, sizeof(wal_t));
+  DS_ALLOC_ZEROED(wal_t, w, context, 1);
   if (w == NULL) {
     return DS_ERR_ALLOC;
   }

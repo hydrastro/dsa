@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/coordinates.h"
 #include <dsa/structures/quadtree.h>
 #include <math.h>
@@ -30,7 +31,7 @@ ds_status_t ds_regtree_init(ds_regtree_t *t, size_t dim,
       return DS_ERR_INVALID;
     }
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_regtree_t, *t);
   t->dim = dim;
   t->mode = mode;
   t->fanout = mode == DS_REGTREE_ALL_AXES ? (size_t)1 << dim : 2;
@@ -104,7 +105,8 @@ static ds_status_t rt_block(ds_regtree_t *t, size_t *out) {
       if (cap > ((size_t)-1) / (4 * sizeof(size_t))) {
         return DS_ERR_OVERFLOW;
       }
-      nc = (size_t *)ds_context_alloc(t->context, 4 * cap * sizeof(size_t));
+      nc = (size_t *)ds_context_alloc_array(
+          t->context, cap, 4 * sizeof(size_t));
       nd = (unsigned char *)ds_context_alloc(t->context, cap);
       if (nc == NULL || nd == NULL) {
         ds_context_free(t->context, nc);
@@ -205,18 +207,21 @@ static ds_status_t rt_point(ds_regtree_t *t, const double *p, size_t value,
       if (cap > ((size_t)-1) / (t->dim * sizeof(double))) {
         return DS_ERR_OVERFLOW;
       }
-      q = ds_context_realloc(t->context, t->coord,
-                             cap * t->dim * sizeof(double));
+      q = ds_context_resize_array(
+          t->context, t->coord, t->point_capacity, cap,
+          t->dim * sizeof(double));
       if (q == NULL) {
         return DS_ERR_ALLOC;
       }
       t->coord = (double *)q;
-      q = ds_context_realloc(t->context, t->value, cap * sizeof(size_t));
+      q = ds_context_resize_array(
+          t->context, t->value, t->point_capacity, cap, sizeof(size_t));
       if (q == NULL) {
         return DS_ERR_ALLOC;
       }
       t->value = (size_t *)q;
-      q = ds_context_realloc(t->context, t->pnext, cap * sizeof(size_t));
+      q = ds_context_resize_array(
+          t->context, t->pnext, t->point_capacity, cap, sizeof(size_t));
       if (q == NULL) {
         return DS_ERR_ALLOC;
       }
@@ -309,7 +314,8 @@ static ds_status_t rt_stack(ds_regtree_t *t, size_t need) {
   while (cap < need) {
     cap *= 2;
   }
-  p = ds_context_realloc(t->context, t->stack, cap * sizeof(size_t));
+  p = ds_context_resize_array(
+      t->context, t->stack, t->stack_capacity, cap, sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -379,7 +385,8 @@ ds_status_t ds_regtree_remove(ds_regtree_t *t, const double *point,
     size_t gathered = QT_NONE;
     size_t i;
     st = rt_stack(t, t->nodes + 1);
-    blocks = (size_t *)ds_context_alloc(t->context, t->nodes * sizeof(size_t));
+    blocks = (size_t *)ds_context_alloc_array(
+        t->context, t->nodes, sizeof(size_t));
     if (st != DS_OK || blocks == NULL) {
       ds_context_free(t->context, blocks);
       return DS_OK; /* still correct, just not collapsed */
@@ -438,8 +445,8 @@ static ds_status_t rt_frames_need(ds_regtree_t *t, rt_frames_t *f,
   while (cap < need) {
     cap *= 2;
   }
-  p = ds_context_realloc(t->context, f->box,
-                         cap * 2 * t->dim * sizeof(double));
+  p = ds_context_resize_array(
+      t->context, f->box, f->cap, cap, 2 * t->dim * sizeof(double));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -615,8 +622,8 @@ ds_status_t ds_regtree_nearest(ds_regtree_t *t, const double *q, size_t k,
     return DS_OK;
   }
   d = t->dim;
-  bd = (double *)ds_context_alloc(t->context, k * sizeof(double));
-  bi = (size_t *)ds_context_alloc(t->context, k * sizeof(size_t));
+  bd = (double *)ds_context_alloc_array(t->context, k, sizeof(double));
+  bi = (size_t *)ds_context_alloc_array(t->context, k, sizeof(size_t));
   if (bd == NULL || bi == NULL) {
     ds_context_free(t->context, bd);
     ds_context_free(t->context, bi);
@@ -691,8 +698,8 @@ ds_status_t ds_regtree_nearest(ds_regtree_t *t, const double *q, size_t k,
         }
         /* rewrite frames in the sorted order */
         {
-          double *save = (double *)ds_context_alloc(
-              t->context, t->fanout * 2 * d * sizeof(double));
+          double *save = (double *)ds_context_alloc_matrix(
+              t->context, t->fanout, d, 2 * sizeof(double));
           if (save == NULL) {
             st = DS_ERR_ALLOC;
             break;
@@ -729,7 +736,7 @@ ds_status_t ds_point_quadtree_init(ds_point_quadtree_t *t,
   if (t == NULL) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_point_quadtree_t, *t);
   t->root = QT_NONE;
   t->free_list = QT_NONE;
   t->context = context != NULL ? context : ds_default_context();
@@ -769,7 +776,8 @@ static ds_status_t pq_stack(ds_point_quadtree_t *t, size_t need) {
   while (cap < need) {
     cap *= 2;
   }
-  p = ds_context_realloc(t->context, t->stack, cap * sizeof(size_t));
+  p = ds_context_resize_array(
+      t->context, t->stack, t->stack_capacity, cap, sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -815,22 +823,27 @@ ds_status_t ds_point_quadtree_insert(ds_point_quadtree_t *t, double x,
       if (cap > ((size_t)-1) / (4 * sizeof(size_t))) {
         return DS_ERR_OVERFLOW;
       }
-      p = ds_context_realloc(t->context, t->x, cap * sizeof(double));
+      p = ds_context_resize_array(
+          t->context, t->x, t->capacity, cap, sizeof(double));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->x = (double *)p;
-      p = ds_context_realloc(t->context, t->y, cap * sizeof(double));
+      p = ds_context_resize_array(
+          t->context, t->y, t->capacity, cap, sizeof(double));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->y = (double *)p;
-      p = ds_context_realloc(t->context, t->value, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          t->context, t->value, t->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->value = (size_t *)p;
-      p = ds_context_realloc(t->context, t->child, 4 * cap * sizeof(size_t));
+      p = ds_context_resize(
+          t->context, t->child, 4 * t->capacity * sizeof(size_t),
+          4 * cap * sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
@@ -1094,7 +1107,7 @@ ds_status_t ds_linear_quadtree_init(ds_linear_quadtree_t *t,
   if (t == NULL) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_linear_quadtree_t, *t);
   t->context = context != NULL ? context : ds_default_context();
   return DS_OK;
 }
@@ -1147,12 +1160,14 @@ ds_status_t ds_linear_quadtree_insert(ds_linear_quadtree_t *t, unsigned x,
     if (cap > ((size_t)-1) / sizeof(unsigned long)) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_realloc(t->context, t->code, cap * sizeof(unsigned long));
+    p = ds_context_resize_array(
+        t->context, t->code, t->capacity, cap, sizeof(unsigned long));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
     t->code = (unsigned long *)p;
-    p = ds_context_realloc(t->context, t->value, cap * sizeof(size_t));
+    p = ds_context_resize_array(
+        t->context, t->value, t->capacity, cap, sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }

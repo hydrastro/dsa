@@ -1,3 +1,5 @@
+#include "core/reset.h"
+#include "core/grow.h"
 #include "core/coordinates.h"
 #include <dsa/structures/hb_tree.h>
 #include <math.h>
@@ -144,12 +146,13 @@ static ds_status_t hb_append(ds_context_t *ctx, double **items, size_t **vals,
                              const double *item, size_t value) {
   if (*count == *cap) {
     size_t nc = *cap < 4 ? 4 : *cap * 2;
-    void *p = ds_context_realloc(ctx, *items, nc * width * sizeof(double));
+    void *p = ds_context_resize_array(
+        ctx, *items, *cap, nc, width * sizeof(double));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
     *items = (double *)p;
-    p = ds_context_realloc(ctx, *vals, nc * sizeof(size_t));
+    p = ds_context_resize_array(ctx, *vals, *cap, nc, sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -196,16 +199,6 @@ static void hb_best_push(double *dk, size_t *vk, size_t k, size_t *found,
   }
   dk[pos] = s;
   vk[pos] = value;
-}
-
-static ds_status_t hb_grow(ds_context_t *ctx, void **p, size_t elem,
-                           size_t ncap) {
-  void *q = ds_context_realloc(ctx, *p, ncap * elem);
-  if (q == NULL) {
-    return DS_ERR_ALLOC;
-  }
-  *p = q;
-  return DS_OK;
 }
 
 /* DZ-expressions: 30-bit quantisation, interleaved most significant first */
@@ -348,15 +341,18 @@ static ds_status_t hb_knode(ds_hb_tree_t *t, size_t owner, size_t *out) {
     if (t->knodes == t->kcapacity) {
       size_t nc = t->kcapacity < 16 ? 16 : t->kcapacity * 2;
       size_t d = t->dim;
-      if (hb_grow(t->context, (void **)&t->kaxis, sizeof(size_t), nc) ||
-          hb_grow(t->context, (void **)&t->kvalue, sizeof(double), nc) ||
-          hb_grow(t->context, (void **)&t->klo, sizeof(size_t), nc) ||
-          hb_grow(t->context, (void **)&t->khi, sizeof(size_t), nc) ||
-          hb_grow(t->context, (void **)&t->ktarget, sizeof(size_t), nc) ||
-          hb_grow(t->context, (void **)&t->kpage, 1, nc) ||
-          hb_grow(t->context, (void **)&t->kowner, sizeof(size_t), nc) ||
-          hb_grow(t->context, (void **)&t->kmbb, 2 * d * sizeof(double), nc)) {
-        return DS_ERR_ALLOC;
+      ds_growth_t g;
+      ds_growth_begin(&g, t->context, t->kcapacity, nc);
+      t->kaxis = ds_growth_field(&g, t->kaxis, sizeof(size_t));
+      t->kvalue = ds_growth_field(&g, t->kvalue, sizeof(double));
+      t->klo = ds_growth_field(&g, t->klo, sizeof(size_t));
+      t->khi = ds_growth_field(&g, t->khi, sizeof(size_t));
+      t->ktarget = ds_growth_field(&g, t->ktarget, sizeof(size_t));
+      t->kpage = ds_growth_field(&g, t->kpage, 1);
+      t->kowner = ds_growth_field(&g, t->kowner, sizeof(size_t));
+      t->kmbb = ds_growth_field(&g, t->kmbb, 2 * d * sizeof(double));
+      if (g.status != DS_OK) {
+        return g.status;
       }
       t->kcapacity = nc;
     }
@@ -386,11 +382,14 @@ static ds_status_t hb_inode(ds_hb_tree_t *t, size_t level, size_t *out) {
   } else {
     if (t->inodes == t->icapacity) {
       size_t nc = t->icapacity < 8 ? 8 : t->icapacity * 2;
-      if (hb_grow(t->context, (void **)&t->iroot, sizeof(size_t), nc) ||
-          hb_grow(t->context, (void **)&t->ileaves, sizeof(size_t), nc) ||
-          hb_grow(t->context, (void **)&t->iparent, sizeof(size_t), nc) ||
-          hb_grow(t->context, (void **)&t->ilevel, sizeof(size_t), nc)) {
-        return DS_ERR_ALLOC;
+      ds_growth_t g;
+      ds_growth_begin(&g, t->context, t->icapacity, nc);
+      t->iroot = ds_growth_field(&g, t->iroot, sizeof(size_t));
+      t->ileaves = ds_growth_field(&g, t->ileaves, sizeof(size_t));
+      t->iparent = ds_growth_field(&g, t->iparent, sizeof(size_t));
+      t->ilevel = ds_growth_field(&g, t->ilevel, sizeof(size_t));
+      if (g.status != DS_OK) {
+        return g.status;
       }
       t->icapacity = nc;
     }
@@ -412,14 +411,17 @@ static ds_status_t hb_page(ds_hb_tree_t *t, size_t owner, size_t *out) {
   } else {
     if (t->pages == t->pcapacity) {
       size_t nc = t->pcapacity < 8 ? 8 : t->pcapacity * 2;
-      if (hb_grow(t->context, (void **)&t->points, sizeof(double *), nc) ||
-          hb_grow(t->context, (void **)&t->values, sizeof(size_t *), nc) ||
-          hb_grow(t->context, (void **)&t->count, sizeof(size_t), nc) ||
-          hb_grow(t->context, (void **)&t->capacity, sizeof(size_t), nc) ||
-          hb_grow(t->context, (void **)&t->owner, sizeof(size_t), nc) ||
-          hb_grow(t->context, (void **)&t->stamp, sizeof(unsigned), nc) ||
-          hb_grow(t->context, (void **)&t->alive, 1, nc)) {
-        return DS_ERR_ALLOC;
+      ds_growth_t g;
+      ds_growth_begin(&g, t->context, t->pcapacity, nc);
+      t->points = ds_growth_field(&g, t->points, sizeof(double *));
+      t->values = ds_growth_field(&g, t->values, sizeof(size_t *));
+      t->count = ds_growth_field(&g, t->count, sizeof(size_t));
+      t->capacity = ds_growth_field(&g, t->capacity, sizeof(size_t));
+      t->owner = ds_growth_field(&g, t->owner, sizeof(size_t));
+      t->stamp = ds_growth_field(&g, t->stamp, sizeof(unsigned));
+      t->alive = ds_growth_field(&g, t->alive, 1);
+      if (g.status != DS_OK) {
+        return g.status;
       }
       t->pcapacity = nc;
     }
@@ -463,7 +465,7 @@ ds_status_t ds_hb_tree_init(ds_hb_tree_t *t, size_t dim, ds_hb_mode_t mode,
       return st;
     }
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_hb_tree_t, *t);
   t->dim = dim;
   t->bucket = bucket;
   t->fanout = fanout;
@@ -522,7 +524,7 @@ void ds_hb_tree_destroy(ds_hb_tree_t *t) {
   ds_context_free(t->context, t->owner);
   ds_context_free(t->context, t->stamp);
   ds_context_free(t->context, t->alive);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_hb_tree_t, *t);
 }
 
 size_t ds_hb_tree_size(const ds_hb_tree_t *t) {
@@ -595,19 +597,24 @@ static ds_status_t hb_leaves(ds_hb_tree_t *t, size_t i, const double *icell,
   ds_status_t r = DS_OK;
   out->n = 0;
   cap = 2 * t->ileaves[i] + 2;
-  st = (size_t *)ds_context_alloc(t->context, cap * sizeof(size_t));
-  sc = (double *)ds_context_alloc(t->context, cap * 2 * d * sizeof(double));
-  if (st == NULL || sc == NULL ||
-      (out->cap < t->ileaves[i] &&
-       (hb_grow(t->context, (void **)&out->leaf, sizeof(size_t),
-                t->ileaves[i]) ||
-        hb_grow(t->context, (void **)&out->cell, 2 * d * sizeof(double),
-                t->ileaves[i])))) {
+  st = (size_t *)ds_context_alloc_array(t->context, cap, sizeof(size_t));
+  sc = (double *)ds_context_alloc_matrix(
+      t->context, cap, d, 2 * sizeof(double));
+  if (st == NULL || sc == NULL) {
     ds_context_free(t->context, st);
     ds_context_free(t->context, sc);
     return DS_ERR_ALLOC;
   }
   if (out->cap < t->ileaves[i]) {
+    ds_growth_t g;
+    ds_growth_begin(&g, t->context, out->cap, t->ileaves[i]);
+    out->leaf = ds_growth_field(&g, out->leaf, sizeof(*out->leaf));
+    out->cell = ds_growth_field(&g, out->cell, 2 * d * sizeof(double));
+    if (g.status != DS_OK) {
+      ds_context_free(t->context, st);
+      ds_context_free(t->context, sc);
+      return g.status;
+    }
     out->cap = t->ileaves[i];
   }
   st[top] = t->iroot[i];
@@ -742,7 +749,7 @@ static ds_status_t hb_split_holey(ds_hb_tree_t *t, size_t p,
   size_t q;
   ds_status_t st;
   in = (unsigned char *)ds_context_alloc(t->context, n);
-  vals = (double *)ds_context_alloc(t->context, n * sizeof(double));
+  vals = (double *)ds_context_alloc_array(t->context, n, sizeof(double));
   if (in == NULL || vals == NULL) {
     ds_context_free(t->context, in);
     ds_context_free(t->context, vals);
@@ -964,8 +971,8 @@ static ds_status_t hb_split_index(ds_hb_tree_t *t, size_t i, size_t *out_j) {
   if (st != DS_OK) {
     return st;
   }
-  stack = (size_t *)ds_context_alloc(t->context, cap * sizeof(size_t));
-  pairs = (size_t *)ds_context_alloc(t->context, cap * sizeof(size_t));
+  stack = (size_t *)ds_context_alloc_array(t->context, cap, sizeof(size_t));
+  pairs = (size_t *)ds_context_alloc_array(t->context, cap, sizeof(size_t));
   if (stack == NULL || pairs == NULL) {
     ds_context_free(t->context, stack);
     ds_context_free(t->context, pairs);
@@ -1074,7 +1081,8 @@ static ds_status_t hb_split_index(ds_hb_tree_t *t, size_t i, size_t *out_j) {
           2 * (t->ileaves[i] > t->ileaves[j] ? t->ileaves[i] : t->ileaves[j]) +
           4;
       if (need > cap) {
-        void *p = ds_context_realloc(t->context, stack, need * sizeof(size_t));
+        void *p = ds_context_resize(
+            t->context, stack, 0, need * sizeof(size_t));
         if (p == NULL) {
           ds_context_free(t->context, stack);
           return DS_ERR_ALLOC;
@@ -1162,7 +1170,7 @@ ds_status_t ds_hb_tree_insert(ds_hb_tree_t *t, const double *point,
   }
   if (t->mode == DS_HB_HOLEY) {
     hb_leafset_t ls;
-    memset(&ls, 0, sizeof(ls));
+    DS_RESET_OBJECT(hb_leafset_t, ls);
     st = hb_split_holey(t, p, icell, &ls);
     ds_context_free(t->context, ls.leaf);
     ds_context_free(t->context, ls.cell);
@@ -1217,8 +1225,8 @@ ds_status_t ds_hb_tree_remove(ds_hb_tree_t *t, const double *point,
     for (k = plen - 1; k-- > 0;) {
       size_t c = t->ktarget[path[k]];
       if (2 * t->ileaves[c] + 4 > 2 * t->fanout + 8) {
-        void *q = ds_context_realloc(t->context, stack,
-                                     (2 * t->ileaves[c] + 4) * sizeof(size_t));
+        void *q = ds_context_resize(
+            t->context, stack, 0, (2 * t->ileaves[c] + 4) * sizeof(size_t));
         if (q == NULL) {
           break;
         }
@@ -1275,7 +1283,8 @@ ds_status_t ds_hb_tree_query(ds_hb_tree_t *t, const double *box,
   }
   d = t->dim;
   stack =
-      (size_t *)ds_context_alloc(t->context, (t->knodes + 2) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(
+          t->context, t->knodes, 2, sizeof(size_t));
   cells = (double *)ds_context_alloc(t->context,
                                      (t->knodes + 2) * 2 * d * sizeof(double));
   if (stack == NULL || cells == NULL) {
@@ -1362,13 +1371,15 @@ ds_status_t ds_hb_tree_nearest(ds_hb_tree_t *t, const double *point, size_t k,
   }
   d = t->dim;
   stack =
-      (size_t *)ds_context_alloc(t->context, (t->knodes + 2) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(
+          t->context, t->knodes, 2, sizeof(size_t));
   cells = (double *)ds_context_alloc(t->context,
                                      (t->knodes + 2) * 2 * d * sizeof(double));
   key =
-      (double *)ds_context_alloc(t->context, (t->knodes + 2) * sizeof(double));
-  dk = (double *)ds_context_alloc(t->context, k * sizeof(double));
-  vk = (size_t *)ds_context_alloc(t->context, k * sizeof(size_t));
+      (double *)ds_context_alloc_array_extra(
+          t->context, t->knodes, 2, sizeof(double));
+  dk = (double *)ds_context_alloc_array(t->context, k, sizeof(double));
+  vk = (size_t *)ds_context_alloc_array(t->context, k, sizeof(size_t));
   if (stack == NULL || cells == NULL || key == NULL || dk == NULL ||
       vk == NULL) {
     ds_context_free(t->context, stack);
@@ -1498,7 +1509,8 @@ bool ds_hb_tree_valid(const ds_hb_tree_t *t) {
   leaves =
       (size_t *)ds_context_calloc(t->context, t->inodes + 1, sizeof(size_t));
   stack =
-      (size_t *)ds_context_alloc(t->context, (t->knodes + 2) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(
+          t->context, t->knodes, 2, sizeof(size_t));
   if (leaves == NULL || stack == NULL) {
     ds_context_free(t->context, leaves);
     ds_context_free(t->context, stack);
@@ -1537,8 +1549,8 @@ bool ds_hb_tree_valid(const ds_hb_tree_t *t) {
   }
   if (ok && t->mode == DS_HB_BUDDY) {
     /* index leaves: union of the child's leaves */
-    size_t *s2 = (size_t *)ds_context_alloc(t->context,
-                                            (t->knodes + 2) * sizeof(size_t));
+    size_t *s2 = (size_t *)ds_context_alloc_array_extra(
+        t->context, t->knodes, 2, sizeof(size_t));
     if (s2 == NULL) {
       ok = false;
     }
@@ -1579,17 +1591,19 @@ static ds_status_t bd_node(ds_bd_tree_t *t, size_t *out) {
   } else {
     if (t->nodes == t->node_capacity) {
       size_t nc = t->node_capacity < 8 ? 8 : t->node_capacity * 2;
-      if (hb_grow(t->context, (void **)&t->dz_depth, sizeof(size_t), nc) ||
-          hb_grow(t->context, (void **)&t->dz, t->dim * sizeof(unsigned long),
-                  nc) ||
-          hb_grow(t->context, (void **)&t->in, sizeof(size_t), nc) ||
-          hb_grow(t->context, (void **)&t->out, sizeof(size_t), nc) ||
-          hb_grow(t->context, (void **)&t->parent, sizeof(size_t), nc) ||
-          hb_grow(t->context, (void **)&t->points, sizeof(double *), nc) ||
-          hb_grow(t->context, (void **)&t->values, sizeof(size_t *), nc) ||
-          hb_grow(t->context, (void **)&t->count, sizeof(size_t), nc) ||
-          hb_grow(t->context, (void **)&t->capacity, sizeof(size_t), nc)) {
-        return DS_ERR_ALLOC;
+      ds_growth_t g;
+      ds_growth_begin(&g, t->context, t->node_capacity, nc);
+      t->dz_depth = ds_growth_field(&g, t->dz_depth, sizeof(size_t));
+      t->dz = ds_growth_field(&g, t->dz, t->dim * sizeof(unsigned long));
+      t->in = ds_growth_field(&g, t->in, sizeof(size_t));
+      t->out = ds_growth_field(&g, t->out, sizeof(size_t));
+      t->parent = ds_growth_field(&g, t->parent, sizeof(size_t));
+      t->points = ds_growth_field(&g, t->points, sizeof(double *));
+      t->values = ds_growth_field(&g, t->values, sizeof(size_t *));
+      t->count = ds_growth_field(&g, t->count, sizeof(size_t));
+      t->capacity = ds_growth_field(&g, t->capacity, sizeof(size_t));
+      if (g.status != DS_OK) {
+        return g.status;
       }
       t->node_capacity = nc;
     }
@@ -1633,7 +1647,7 @@ ds_status_t ds_bd_tree_init(ds_bd_tree_t *t, size_t dim, const double *domain,
   if (st != DS_OK) {
     return st;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_bd_tree_t, *t);
   t->dim = dim;
   t->bucket = bucket;
   memcpy(t->domain, domain, 2 * dim * sizeof(double));
@@ -1664,7 +1678,7 @@ void ds_bd_tree_destroy(ds_bd_tree_t *t) {
   ds_context_free(t->context, t->values);
   ds_context_free(t->context, t->count);
   ds_context_free(t->context, t->capacity);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_bd_tree_t, *t);
 }
 
 size_t ds_bd_tree_size(const ds_bd_tree_t *t) {
@@ -1679,8 +1693,8 @@ size_t ds_bd_tree_leaves(const ds_bd_tree_t *t) {
   }
   /* walk the tree: free nodes are not reachable */
   {
-    size_t *stack = (size_t *)ds_context_alloc(t->context, (t->nodes + 1) *
-                                                               sizeof(size_t));
+    size_t *stack = (size_t *)ds_context_alloc_array_extra(
+        t->context, t->nodes, 1, sizeof(size_t));
     size_t top = 0;
     if (stack == NULL) {
       return 0;
@@ -1746,8 +1760,8 @@ ds_status_t ds_bd_tree_insert(ds_bd_tree_t *t, const double *point,
     size_t i;
     size_t a = 0;
     size_t b = 0;
-    keys = (unsigned long *)ds_context_alloc(t->context,
-                                             n * d * sizeof(unsigned long));
+    keys = (unsigned long *)ds_context_alloc_matrix(
+        t->context, n, d, sizeof(unsigned long));
     in = (unsigned char *)ds_context_alloc(t->context, n);
     best_in = (unsigned char *)ds_context_alloc(t->context, n);
     if (keys == NULL || in == NULL || best_in == NULL) {
@@ -1865,13 +1879,14 @@ ds_status_t ds_bd_tree_remove(ds_bd_tree_t *t, const double *point,
     }
     need = t->count[a] + t->count[b];
     if (need > t->capacity[b]) {
-      p = ds_context_realloc(t->context, t->points[b],
-                             need * d * sizeof(double));
+      p = ds_context_resize_array(
+          t->context, t->points[b], t->count[b], need, d * sizeof(double));
       if (p == NULL) {
         break;
       }
       t->points[b] = (double *)p;
-      p = ds_context_realloc(t->context, t->values[b], need * sizeof(size_t));
+      p = ds_context_resize_array(
+          t->context, t->values[b], t->count[b], need, sizeof(size_t));
       if (p == NULL) {
         break;
       }
@@ -1910,7 +1925,8 @@ ds_status_t ds_bd_tree_query(const ds_bd_tree_t *t, const double *box,
   }
   d = t->dim;
   stack =
-      (size_t *)ds_context_alloc(t->context, (t->nodes + 1) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(
+          t->context, t->nodes, 1, sizeof(size_t));
   if (stack == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -1950,7 +1966,8 @@ bool ds_bd_tree_valid(const ds_bd_tree_t *t) {
   }
   d = t->dim;
   stack =
-      (size_t *)ds_context_alloc(t->context, (t->nodes + 1) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(
+          t->context, t->nodes, 1, sizeof(size_t));
   if (stack == NULL) {
     return false;
   }
@@ -1993,16 +2010,17 @@ static ds_status_t gbd_node(ds_gbd_tree_t *t, bool leaf, size_t *out) {
       size_t nc = t->ncapacity < 8 ? 8 : t->ncapacity * 2;
       size_t e = t->fanout + 1;
       size_t d = t->dim;
-      if (hb_grow(t->context, (void **)&t->ncount, sizeof(size_t), nc) ||
-          hb_grow(t->context, (void **)&t->nleaf, 1, nc) ||
-          hb_grow(t->context, (void **)&t->nparent, sizeof(size_t), nc) ||
-          hb_grow(t->context, (void **)&t->edepth, e * sizeof(size_t), nc) ||
-          hb_grow(t->context, (void **)&t->edz, e * d * sizeof(unsigned long),
-                  nc) ||
-          hb_grow(t->context, (void **)&t->ebox, e * 2 * d * sizeof(double),
-                  nc) ||
-          hb_grow(t->context, (void **)&t->eref, e * sizeof(size_t), nc)) {
-        return DS_ERR_ALLOC;
+      ds_growth_t g;
+      ds_growth_begin(&g, t->context, t->ncapacity, nc);
+      t->ncount = ds_growth_field(&g, t->ncount, sizeof(size_t));
+      t->nleaf = ds_growth_field(&g, t->nleaf, 1);
+      t->nparent = ds_growth_field(&g, t->nparent, sizeof(size_t));
+      t->edepth = ds_growth_field(&g, t->edepth, e * sizeof(size_t));
+      t->edz = ds_growth_field(&g, t->edz, e * d * sizeof(unsigned long));
+      t->ebox = ds_growth_field(&g, t->ebox, e * 2 * d * sizeof(double));
+      t->eref = ds_growth_field(&g, t->eref, e * sizeof(size_t));
+      if (g.status != DS_OK) {
+        return g.status;
       }
       t->ncapacity = nc;
     }
@@ -2037,7 +2055,7 @@ ds_status_t ds_gbd_tree_init(ds_gbd_tree_t *t, size_t dim,
   if (st != DS_OK) {
     return st;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_gbd_tree_t, *t);
   t->dim = dim;
   t->fanout = fanout;
   memcpy(t->domain, domain, 2 * dim * sizeof(double));
@@ -2063,7 +2081,7 @@ void ds_gbd_tree_destroy(ds_gbd_tree_t *t) {
   ds_context_free(t->context, t->edz);
   ds_context_free(t->context, t->ebox);
   ds_context_free(t->context, t->eref);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_gbd_tree_t, *t);
 }
 
 size_t ds_gbd_tree_size(const ds_gbd_tree_t *t) {
@@ -2160,9 +2178,9 @@ static ds_status_t gbd_split(ds_gbd_tree_t *t, size_t v, size_t *out_w,
   size_t b = 0;
   size_t moved = 0;
   ds_status_t st;
-  keys = (unsigned long *)ds_context_alloc(t->context,
-                                           n * d * sizeof(unsigned long));
-  len = (size_t *)ds_context_alloc(t->context, n * sizeof(size_t));
+  keys = (unsigned long *)ds_context_alloc_matrix(
+      t->context, n, d, sizeof(unsigned long));
+  len = (size_t *)ds_context_alloc_array(t->context, n, sizeof(size_t));
   in = (unsigned char *)ds_context_alloc(t->context, n);
   best_in = (unsigned char *)ds_context_alloc(t->context, n);
   if (keys == NULL || len == NULL || in == NULL || best_in == NULL) {
@@ -2318,7 +2336,8 @@ ds_status_t ds_gbd_tree_remove(ds_gbd_tree_t *t, const double *box,
     return DS_NOT_FOUND;
   }
   stack =
-      (size_t *)ds_context_alloc(t->context, (t->nodes + 1) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(
+          t->context, t->nodes, 1, sizeof(size_t));
   if (stack == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -2403,7 +2422,8 @@ ds_status_t ds_gbd_tree_query(const ds_gbd_tree_t *t, const double *box,
   }
   d = t->dim;
   stack =
-      (size_t *)ds_context_alloc(t->context, (t->nodes + 1) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(
+          t->context, t->nodes, 1, sizeof(size_t));
   if (stack == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -2440,9 +2460,11 @@ bool ds_gbd_tree_valid(const ds_gbd_tree_t *t) {
   }
   d = t->dim;
   stack =
-      (size_t *)ds_context_alloc(t->context, (t->nodes + 1) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(
+          t->context, t->nodes, 1, sizeof(size_t));
   lvl =
-      (size_t *)ds_context_alloc(t->context, (t->nodes + 1) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(
+          t->context, t->nodes, 1, sizeof(size_t));
   if (stack == NULL || lvl == NULL) {
     ds_context_free(t->context, stack);
     ds_context_free(t->context, lvl);
@@ -2490,15 +2512,18 @@ static ds_status_t bv_inode(ds_bv_tree_t *t, size_t level, size_t *out) {
   size_t v;
   if (t->inodes == t->inode_capacity) {
     size_t nc = t->inode_capacity < 8 ? 8 : t->inode_capacity * 2;
-    if (hb_grow(t->context, (void **)&t->ilevel, sizeof(size_t), nc) ||
-        hb_grow(t->context, (void **)&t->iparent, sizeof(size_t), nc) ||
-        hb_grow(t->context, (void **)&t->icount, sizeof(size_t), nc) ||
-        hb_grow(t->context, (void **)&t->icapacity, sizeof(size_t), nc) ||
-        hb_grow(t->context, (void **)&t->edepth, sizeof(size_t *), nc) ||
-        hb_grow(t->context, (void **)&t->edz, sizeof(unsigned long *), nc) ||
-        hb_grow(t->context, (void **)&t->echild, sizeof(size_t *), nc) ||
-        hb_grow(t->context, (void **)&t->elevel, sizeof(size_t *), nc)) {
-      return DS_ERR_ALLOC;
+    ds_growth_t g;
+    ds_growth_begin(&g, t->context, t->inode_capacity, nc);
+    t->ilevel = ds_growth_field(&g, t->ilevel, sizeof(size_t));
+    t->iparent = ds_growth_field(&g, t->iparent, sizeof(size_t));
+    t->icount = ds_growth_field(&g, t->icount, sizeof(size_t));
+    t->icapacity = ds_growth_field(&g, t->icapacity, sizeof(size_t));
+    t->edepth = ds_growth_field(&g, t->edepth, sizeof(size_t *));
+    t->edz = ds_growth_field(&g, t->edz, sizeof(unsigned long *));
+    t->echild = ds_growth_field(&g, t->echild, sizeof(size_t *));
+    t->elevel = ds_growth_field(&g, t->elevel, sizeof(size_t *));
+    if (g.status != DS_OK) {
+      return g.status;
     }
     t->inode_capacity = nc;
   }
@@ -2520,12 +2545,14 @@ static ds_status_t bv_add(ds_bv_tree_t *t, size_t v, size_t depth,
   size_t i;
   if (t->icount[v] == t->icapacity[v]) {
     size_t nc = t->icapacity[v] < 4 ? 8 : t->icapacity[v] * 2;
-    if (hb_grow(t->context, (void **)&t->edepth[v], sizeof(size_t), nc) ||
-        hb_grow(t->context, (void **)&t->edz[v], d * sizeof(unsigned long),
-                nc) ||
-        hb_grow(t->context, (void **)&t->echild[v], sizeof(size_t), nc) ||
-        hb_grow(t->context, (void **)&t->elevel[v], sizeof(size_t), nc)) {
-      return DS_ERR_ALLOC;
+    ds_growth_t g;
+    ds_growth_begin(&g, t->context, t->icapacity[v], nc);
+    t->edepth[v] = ds_growth_field(&g, t->edepth[v], sizeof(size_t));
+    t->edz[v] = ds_growth_field(&g, t->edz[v], d * sizeof(unsigned long));
+    t->echild[v] = ds_growth_field(&g, t->echild[v], sizeof(size_t));
+    t->elevel[v] = ds_growth_field(&g, t->elevel[v], sizeof(size_t));
+    if (g.status != DS_OK) {
+      return g.status;
     }
     t->icapacity[v] = nc;
   }
@@ -2555,11 +2582,14 @@ static ds_status_t bv_page(ds_bv_tree_t *t, size_t *out) {
   size_t p;
   if (t->pages == t->page_capacity) {
     size_t nc = t->page_capacity < 8 ? 8 : t->page_capacity * 2;
-    if (hb_grow(t->context, (void **)&t->points, sizeof(double *), nc) ||
-        hb_grow(t->context, (void **)&t->values, sizeof(size_t *), nc) ||
-        hb_grow(t->context, (void **)&t->count, sizeof(size_t), nc) ||
-        hb_grow(t->context, (void **)&t->capacity, sizeof(size_t), nc)) {
-      return DS_ERR_ALLOC;
+    ds_growth_t g;
+    ds_growth_begin(&g, t->context, t->page_capacity, nc);
+    t->points = ds_growth_field(&g, t->points, sizeof(double *));
+    t->values = ds_growth_field(&g, t->values, sizeof(size_t *));
+    t->count = ds_growth_field(&g, t->count, sizeof(size_t));
+    t->capacity = ds_growth_field(&g, t->capacity, sizeof(size_t));
+    if (g.status != DS_OK) {
+      return g.status;
     }
     t->page_capacity = nc;
   }
@@ -2593,7 +2623,7 @@ ds_status_t ds_bv_tree_init(ds_bv_tree_t *t, size_t dim, const double *domain,
   if (st != DS_OK) {
     return st;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_bv_tree_t, *t);
   t->dim = dim;
   t->bucket = bucket;
   t->fanout = fanout;
@@ -2641,7 +2671,7 @@ void ds_bv_tree_destroy(ds_bv_tree_t *t) {
   ds_context_free(t->context, t->count);
   ds_context_free(t->context, t->capacity);
   ds_context_free(t->context, t->scratch);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_bv_tree_t, *t);
 }
 
 size_t ds_bv_tree_size(const ds_bv_tree_t *t) {
@@ -2676,8 +2706,11 @@ static ds_status_t bv_search(ds_bv_tree_t *t, const unsigned long *q,
       if (t->elevel[v][i] + 1 < level) {
         if (2 * ng + 2 > t->scratch_capacity) {
           size_t nc = t->scratch_capacity < 32 ? 64 : t->scratch_capacity * 2;
-          if (hb_grow(t->context, (void **)&t->scratch, sizeof(size_t), nc)) {
-            return DS_ERR_ALLOC;
+          ds_growth_t g;
+          ds_growth_begin(&g, t->context, t->scratch_capacity, nc);
+          t->scratch = ds_growth_field(&g, t->scratch, sizeof(size_t));
+          if (g.status != DS_OK) {
+            return g.status;
           }
           t->scratch_capacity = nc;
         }
@@ -2744,9 +2777,9 @@ static ds_status_t bv_split(ds_bv_tree_t *t, size_t m) {
   size_t parent;
   size_t nn;
   ds_status_t st = DS_OK;
-  keys = (unsigned long *)ds_context_alloc(t->context,
-                                           n * d * sizeof(unsigned long));
-  len = (size_t *)ds_context_alloc(t->context, n * sizeof(size_t));
+  keys = (unsigned long *)ds_context_alloc_matrix(
+      t->context, n, d, sizeof(unsigned long));
+  len = (size_t *)ds_context_alloc_array(t->context, n, sizeof(size_t));
   in = (unsigned char *)ds_context_alloc(t->context, n);
   best_in = (unsigned char *)ds_context_alloc(t->context, n);
   if (keys == NULL || len == NULL || in == NULL || best_in == NULL) {
@@ -2869,8 +2902,8 @@ ds_status_t ds_bv_tree_insert(ds_bv_tree_t *t, const double *point,
     unsigned char *best_in;
     size_t cut;
     size_t i;
-    keys = (unsigned long *)ds_context_alloc(t->context,
-                                             n * d * sizeof(unsigned long));
+    keys = (unsigned long *)ds_context_alloc_matrix(
+        t->context, n, d, sizeof(unsigned long));
     in = (unsigned char *)ds_context_alloc(t->context, n);
     best_in = (unsigned char *)ds_context_alloc(t->context, n);
     if (keys == NULL || in == NULL || best_in == NULL) {
@@ -3006,7 +3039,8 @@ ds_status_t ds_bv_tree_query(const ds_bv_tree_t *t, const double *box,
   }
   d = t->dim;
   stack =
-      (size_t *)ds_context_alloc(t->context, (t->inodes + 1) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(
+          t->context, t->inodes, 1, sizeof(size_t));
   if (stack == NULL) {
     return DS_ERR_ALLOC;
   }

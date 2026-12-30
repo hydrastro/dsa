@@ -1,4 +1,7 @@
+#include "core/reset.h"
 #include <dsa/algorithms/hmm.h>
+#include <dsa/core/checked.h>
+#include <float.h>
 #include <math.h>
 #include <stdbool.h>
 #include <string.h>
@@ -9,10 +12,13 @@ static ds_status_t hm_check(const ds_hmm_t *h, const size_t *obs, size_t t) {
       (t > 0 && obs == NULL)) {
     return DS_ERR_NULL;
   }
-  if (h->states == 0 || h->symbols == 0 ||
-      h->states > ((size_t)-1) / h->states / sizeof(double) ||
-      h->states > ((size_t)-1) / h->symbols / sizeof(double)) {
+  if (h->states == 0 || h->symbols == 0) {
     return DS_ERR_INVALID;
+  }
+  if (h->states > (size_t)-1 / h->states / sizeof(double) ||
+      h->states > (size_t)-1 / h->symbols / sizeof(double) ||
+      t > (size_t)-1 / sizeof(size_t)) {
+    return DS_ERR_OVERFLOW;
   }
   for (i = 0; i < t; i++) {
     if (obs[i] >= h->symbols) {
@@ -22,11 +28,12 @@ static ds_status_t hm_check(const ds_hmm_t *h, const size_t *obs, size_t t) {
   return DS_OK;
 }
 
-static bool hm_positive(double x) { return x > 0.0; }
+static bool hm_positive(double x) { return x > 0.0 && x <= DBL_MAX; }
 
-/* Forward pass into caller arrays (alpha T x N, scale T). */
+/* Only the previous row is needed when the caller omits alpha. */
 static ds_status_t hm_forward(const ds_hmm_t *h, const size_t *obs, size_t t,
-                              double *alpha, double *scale, double *loglik) {
+                              double *alpha, bool rolling, double *scale,
+                              double *loglik) {
   size_t n = h->states;
   size_t s;
   size_t i;
@@ -34,7 +41,9 @@ static ds_status_t hm_forward(const ds_hmm_t *h, const size_t *obs, size_t t,
   double c;
   double sum;
   double ll = 0.0;
+  double *prev = NULL;
   for (s = 0; s < t; s++) {
+    double *row = alpha + (rolling ? s % 2 : s) * n;
     c = 0.0;
     for (j = 0; j < n; j++) {
       if (s == 0) {
@@ -42,19 +51,22 @@ static ds_status_t hm_forward(const ds_hmm_t *h, const size_t *obs, size_t t,
       } else {
         sum = 0.0;
         for (i = 0; i < n; i++) {
-          sum += alpha[(s - 1) * n + i] * h->a[i * n + j];
+          sum += prev[i] * h->a[i * n + j];
         }
       }
-      alpha[s * n + j] = sum * h->b[j * h->symbols + obs[s]];
-      c += alpha[s * n + j];
+      row[j] = sum * h->b[j * h->symbols + obs[s]];
+      c += row[j];
     }
     if (!hm_positive(c)) {
       return DS_ERR_INVALID;
     }
-    scale[s] = c;
-    for (j = 0; j < n; j++) {
-      alpha[s * n + j] /= c;
+    if (scale != NULL) {
+      scale[s] = c;
     }
+    for (j = 0; j < n; j++) {
+      row[j] /= c;
+    }
+    prev = row;
     ll += log(c);
   }
   *loglik = ll;
@@ -98,20 +110,23 @@ ds_status_t ds_hmm_forward(const ds_hmm_t *h, const size_t *obs, size_t t,
   if (out_loglik == NULL) {
     return DS_ERR_NULL;
   }
-  if (alpha == NULL || scale == NULL) {
-    if (t > ((size_t)-1) / (h->states + 1) / sizeof(double)) {
-      return DS_ERR_OVERFLOW;
-    }
-    buf = (double *)ds_context_alloc(
-        context, (t > 0 ? t : 1) * (h->states + 1) * sizeof(double));
+  if ((alpha != NULL && t > (size_t)-1 / h->states / sizeof(double)) ||
+      (scale != NULL && t > (size_t)-1 / sizeof(double))) {
+    return DS_ERR_OVERFLOW;
+  }
+  if (alpha == NULL && t != 0) {
+    buf = (double *)ds_context_alloc_matrix(context, t == 1 ? 1 : 2,
+                                            h->states, sizeof(double));
     if (buf == NULL) {
       return DS_ERR_ALLOC;
     }
   }
-  st = hm_forward(h, obs, t, alpha != NULL ? alpha : buf,
-                  scale != NULL ? scale : buf + t * h->states, &ll);
+  st = hm_forward(h, obs, t, alpha != NULL ? alpha : buf, alpha == NULL,
+                  scale, &ll);
   ds_context_free(context, buf);
-  *out_loglik = ll;
+  if (st == DS_OK) {
+    *out_loglik = ll;
+  }
   return st;
 }
 
@@ -123,6 +138,17 @@ ds_status_t ds_hmm_backward(const ds_hmm_t *h, const size_t *obs, size_t t,
   }
   if (t > 0 && (scale == NULL || beta == NULL)) {
     return DS_ERR_NULL;
+  }
+  if (t > (size_t)-1 / h->states / sizeof(double)) {
+    return DS_ERR_OVERFLOW;
+  }
+  {
+    size_t i;
+    for (i = 0; i < t; i++) {
+      if (!hm_positive(scale[i])) {
+        return DS_ERR_INVALID;
+      }
+    }
   }
   hm_backward(h, obs, t, scale, beta);
   return DS_OK;
@@ -146,18 +172,24 @@ ds_status_t ds_hmm_posterior(const ds_hmm_t *h, const size_t *obs, size_t t,
   if (t > 0 && gamma == NULL) {
     return DS_ERR_NULL;
   }
+  if (t == 0) {
+    if (out_loglik != NULL) {
+      *out_loglik = 0.0;
+    }
+    return DS_OK;
+  }
   n = h->states;
   if (t > ((size_t)-1) / (2 * n + 1) / sizeof(double)) {
     return DS_ERR_OVERFLOW;
   }
-  alpha = (double *)ds_context_alloc(context, (t > 0 ? t : 1) * (2 * n + 1) *
-                                                  sizeof(double));
+  alpha = (double *)ds_context_alloc_matrix(context, t, 2 * n + 1,
+                                            sizeof(double));
   if (alpha == NULL) {
     return DS_ERR_ALLOC;
   }
   beta = alpha + t * n;
   scale = beta + t * n;
-  st = hm_forward(h, obs, t, alpha, scale, &ll);
+  st = hm_forward(h, obs, t, alpha, false, scale, &ll);
   if (st == DS_OK) {
     hm_backward(h, obs, t, scale, beta);
     for (s = 0; s < t; s++) {
@@ -166,13 +198,17 @@ ds_status_t ds_hmm_posterior(const ds_hmm_t *h, const size_t *obs, size_t t,
         gamma[s * n + i] = alpha[s * n + i] * beta[s * n + i];
         sum += gamma[s * n + i];
       }
+      if (!hm_positive(sum)) {
+        st = DS_ERR_INVALID;
+        break;
+      }
       for (i = 0; i < n; i++) {
         gamma[s * n + i] /= sum;
       }
     }
   }
   ds_context_free(context, alpha);
-  if (out_loglik != NULL) {
+  if (st == DS_OK && out_loglik != NULL) {
     *out_loglik = ll;
   }
   return st;
@@ -207,8 +243,8 @@ ds_status_t ds_hmm_viterbi(const ds_hmm_t *h, const size_t *obs, size_t t,
   if (t > ((size_t)-1) / n / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  delta = (double *)ds_context_alloc(context, 2 * n * sizeof(double));
-  psi = (size_t *)ds_context_alloc(context, t * n * sizeof(size_t));
+  delta = (double *)ds_context_alloc_array(context, n, 2 * sizeof(double));
+  psi = (size_t *)ds_context_alloc_matrix(context, t, n, sizeof(size_t));
   if (delta == NULL || psi == NULL) {
     ds_context_free(context, delta);
     ds_context_free(context, psi);
@@ -262,6 +298,10 @@ ds_status_t ds_hmm_baum_welch(ds_hmm_t *h, const size_t *const *seqs,
   size_t n;
   size_t m;
   size_t maxt = 0;
+  size_t active = 0;
+  size_t stride = sizeof(*seqs) > sizeof(*lens) ? sizeof(*seqs) : sizeof(*lens);
+  size_t accumulators;
+  size_t slots;
   size_t q;
   size_t it;
   size_t s;
@@ -286,7 +326,13 @@ ds_status_t ds_hmm_baum_welch(ds_hmm_t *h, const size_t *const *seqs,
   if (h == NULL || (count > 0 && (seqs == NULL || lens == NULL))) {
     return DS_ERR_NULL;
   }
+  if (count > (size_t)-1 / stride) {
+    return DS_ERR_OVERFLOW;
+  }
   for (q = 0; q < count; q++) {
+    if (lens[q] != 0) {
+      active++;
+    }
     st = hm_check(h, seqs[q], lens[q]);
     if (st != DS_OK) {
       return st;
@@ -300,12 +346,14 @@ ds_status_t ds_hmm_baum_welch(ds_hmm_t *h, const size_t *const *seqs,
   }
   n = h->states;
   m = h->symbols;
-  if (maxt > ((size_t)-1) / (2 * n + 1) / sizeof(double) / 2) {
+  if (!ds_size_add(n, m, &accumulators) ||
+      !ds_size_add(accumulators, 3, &accumulators) ||
+      !ds_size_mul(n, accumulators, &accumulators) ||
+      !ds_size_mul_add(maxt, 2 * n + 1, accumulators, &slots) ||
+      slots > (size_t)-1 / sizeof(double)) {
     return DS_ERR_OVERFLOW;
   }
-  alpha = (double *)ds_context_alloc(
-      context,
-      (maxt * (2 * n + 1) + n + n * n + n * m + n + n) * sizeof(double));
+  alpha = (double *)ds_context_alloc_array(context, slots, sizeof(double));
   if (alpha == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -318,7 +366,7 @@ ds_status_t ds_hmm_baum_welch(ds_hmm_t *h, const size_t *const *seqs,
   den_b = den_a + n;
   st = DS_OK;
   for (it = 0; it < max_iterations; it++) {
-    memset(npi, 0, (n + n * n + n * m + 2 * n) * sizeof(double));
+    DS_RESET_ARRAY(double, npi, accumulators);
     total = 0.0;
     for (q = 0; q < count && st == DS_OK; q++) {
       o = seqs[q];
@@ -326,7 +374,7 @@ ds_status_t ds_hmm_baum_welch(ds_hmm_t *h, const size_t *const *seqs,
       if (t == 0) {
         continue;
       }
-      st = hm_forward(h, o, t, alpha, scale, &ll);
+      st = hm_forward(h, o, t, alpha, false, scale, &ll);
       if (st != DS_OK) {
         break;
       }
@@ -363,7 +411,7 @@ ds_status_t ds_hmm_baum_welch(ds_hmm_t *h, const size_t *const *seqs,
     }
     prev = total;
     for (i = 0; i < n; i++) {
-      h->pi[i] = npi[i] / (double)count;
+      h->pi[i] = npi[i] / (double)active;
       if (hm_positive(den_a[i])) {
         for (j = 0; j < n; j++) {
           h->a[i * n + j] = na[i * n + j] / den_a[i];
@@ -381,7 +429,7 @@ ds_status_t ds_hmm_baum_welch(ds_hmm_t *h, const size_t *const *seqs,
     prev = 0.0;
     for (q = 0; q < count && st == DS_OK; q++) {
       if (lens[q] > 0) {
-        st = hm_forward(h, seqs[q], lens[q], alpha, scale, &ll);
+        st = hm_forward(h, seqs[q], lens[q], alpha, false, scale, &ll);
         if (st == DS_OK) {
           prev += ll;
         }

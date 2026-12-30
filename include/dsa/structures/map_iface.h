@@ -33,6 +33,10 @@
  *
  * Contract every backend keeps:
  *
+ *   callbacks   every operation is required. Status callbacks return DS_OK
+ *               or a negative error, plus DS_EXISTS for replacement and
+ *               DS_NOT_FOUND for absent removal. Any other positive status
+ *               is reported as DS_ERR_CALLBACK.
  *   atomicity   put either stores the entry completely or leaves the
  *               contents unchanged (growth is prepared before the entry
  *               is placed; a failed growth may leave a larger, equivalent

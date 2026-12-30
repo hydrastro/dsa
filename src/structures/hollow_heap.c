@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/hollow_heap.h>
 #include <string.h>
@@ -272,7 +273,7 @@ ds_status_t ds_hollow_heap_init(ds_hollow_heap_t *h, size_t item_size,
   if (h == NULL || compare == NULL) {
     return DS_ERR_NULL;
   }
-  memset(h, 0, sizeof(*h));
+  DS_RESET_OBJECT(ds_hollow_heap_t, *h);
   if (item_size == 0) {
     return DS_ERR_INVALID;
   }

@@ -21,6 +21,7 @@
 #include <dsa/core/schema.h>
 #include <dsa/core/stage.h>
 #include <dsa/core/status.h>
+#include <dsa/core/version.h>
 
 #include <dsa/structures/ab_tree.h>
 #include <dsa/structures/adj_matrix.h>

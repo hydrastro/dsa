@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/bdd.h>
 #include <string.h>
 
@@ -5,15 +6,8 @@
 #define BDD_CACHE_BITS 14
 #define BDD_FRAME 8 /* f, g, h, v, stage, r0, unused, unused */
 
-static void *bdd_realloc(ds_context_t *ctx, void *p, size_t count,
-                         size_t size) {
-  if (count == 0) {
-    count = 1;
-  }
-  if (count > ((size_t)-1) / size) {
-    return NULL;
-  }
-  return ds_context_realloc(ctx, p, count * size);
+static void *bdd_alloc(ds_context_t *ctx, size_t count, size_t size) {
+  return ds_context_alloc_array(ctx, count == 0 ? 1 : count, size);
 }
 
 static size_t bdd_hash3(size_t a, size_t b, size_t c) {
@@ -32,7 +26,7 @@ static ds_status_t bdd_rehash(ds_bdd_t *m, size_t size) {
   size_t *t;
   size_t i;
   size_t h;
-  t = (size_t *)bdd_realloc(m->context, NULL, size, sizeof(size_t));
+  t = (size_t *)bdd_alloc(m->context, size, sizeof(size_t));
   if (t == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -73,17 +67,23 @@ static ds_status_t bdd_mk(ds_bdd_t *m, size_t v, size_t lo, size_t hi,
   if (m->nodes == m->capacity) {
     size_t cap = m->capacity * 2;
     size_t *g;
-    g = (size_t *)bdd_realloc(m->context, m->var, cap, sizeof(size_t));
+    if (cap <= m->capacity || cap > (size_t)-1 / sizeof(size_t)) {
+      return DS_ERR_OVERFLOW;
+    }
+    g = (size_t *)ds_context_resize_array(
+        m->context, m->var, m->capacity, cap, sizeof(size_t));
     if (g == NULL) {
       return DS_ERR_ALLOC;
     }
     m->var = g;
-    g = (size_t *)bdd_realloc(m->context, m->low, cap, sizeof(size_t));
+    g = (size_t *)ds_context_resize_array(
+        m->context, m->low, m->capacity, cap, sizeof(size_t));
     if (g == NULL) {
       return DS_ERR_ALLOC;
     }
     m->low = g;
-    g = (size_t *)bdd_realloc(m->context, m->high, cap, sizeof(size_t));
+    g = (size_t *)ds_context_resize_array(
+        m->context, m->high, m->capacity, cap, sizeof(size_t));
     if (g == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -111,18 +111,20 @@ ds_status_t ds_bdd_init(ds_bdd_t *m, size_t vars, const size_t *order,
   if (m == NULL) {
     return DS_ERR_NULL;
   }
-  memset(m, 0, sizeof(*m));
+  DS_RESET_OBJECT(ds_bdd_t, *m);
   m->vars = vars;
   m->context = context != NULL ? context : ds_default_context();
   m->level_of =
-      (size_t *)bdd_realloc(context, NULL, 2 * vars + 1, sizeof(size_t));
+      (size_t *)bdd_alloc(
+      context, 2 * vars + 1, sizeof(size_t));
   m->capacity = 64;
-  m->var = (size_t *)bdd_realloc(context, NULL, m->capacity, sizeof(size_t));
-  m->low = (size_t *)bdd_realloc(context, NULL, m->capacity, sizeof(size_t));
-  m->high = (size_t *)bdd_realloc(context, NULL, m->capacity, sizeof(size_t));
+  m->var = (size_t *)bdd_alloc(context, m->capacity, sizeof(size_t));
+  m->low = (size_t *)bdd_alloc(context, m->capacity, sizeof(size_t));
+  m->high = (size_t *)bdd_alloc(context, m->capacity, sizeof(size_t));
   m->cache_size = (size_t)1 << BDD_CACHE_BITS;
   m->cache =
-      (size_t *)bdd_realloc(context, NULL, 4 * m->cache_size, sizeof(size_t));
+      (size_t *)bdd_alloc(
+      context, 4 * m->cache_size, sizeof(size_t));
   if (m->level_of == NULL || m->var == NULL || m->low == NULL ||
       m->high == NULL || m->cache == NULL) {
     ds_bdd_destroy(m);
@@ -168,7 +170,7 @@ void ds_bdd_destroy(ds_bdd_t *m) {
   ds_context_free(m->context, m->unique);
   ds_context_free(m->context, m->cache);
   ds_context_free(m->context, m->stack);
-  memset(m, 0, sizeof(*m));
+  DS_RESET_OBJECT(ds_bdd_t, *m);
 }
 
 ds_status_t ds_bdd_var(ds_bdd_t *m, size_t v, size_t *out) {
@@ -196,10 +198,14 @@ static int bdd_valid(const ds_bdd_t *m, size_t n) { return n < m->nodes; }
 static ds_status_t bdd_push(ds_bdd_t *m, size_t *top, size_t f, size_t g,
                             size_t h) {
   size_t *s;
-  if ((*top + 1) * BDD_FRAME > m->stack_capacity) {
+  if (*top >= m->stack_capacity / BDD_FRAME) {
     size_t cap = m->stack_capacity < 64 * BDD_FRAME ? 64 * BDD_FRAME
                                                     : m->stack_capacity * 2;
-    s = (size_t *)bdd_realloc(m->context, m->stack, cap, sizeof(size_t));
+    if (cap <= m->stack_capacity || cap > (size_t)-1 / sizeof(size_t)) {
+      return DS_ERR_OVERFLOW;
+    }
+    s = (size_t *)ds_context_resize_array(
+        m->context, m->stack, m->stack_capacity, cap, sizeof(size_t));
     if (s == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -375,7 +381,7 @@ ds_status_t ds_bdd_restrict(ds_bdd_t *m, size_t f, size_t v, bool value,
     return DS_ERR_RANGE;
   }
   n0 = m->nodes;
-  memo = (size_t *)bdd_realloc(m->context, NULL, 2 * n0, sizeof(size_t));
+  memo = (size_t *)bdd_alloc(m->context, 2 * n0, sizeof(size_t));
   if (memo == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -475,8 +481,8 @@ double ds_bdd_sat_count(ds_bdd_t *m, size_t f) {
   if (m == NULL || !bdd_valid(m, f)) {
     return 0.0;
   }
-  cnt = (double *)bdd_realloc(m->context, NULL, m->nodes, sizeof(double));
-  stack = (size_t *)bdd_realloc(m->context, NULL, m->nodes, sizeof(size_t));
+  cnt = (double *)bdd_alloc(m->context, m->nodes, sizeof(double));
+  stack = (size_t *)bdd_alloc(m->context, m->nodes, sizeof(size_t));
   done = (unsigned char *)ds_context_calloc(m->context, m->nodes, 1);
   if (cnt == NULL || stack == NULL || done == NULL) {
     ds_context_free(m->context, cnt);
@@ -552,7 +558,7 @@ size_t ds_bdd_node_count(ds_bdd_t *m, size_t f) {
     return 0;
   }
   seen = (unsigned char *)ds_context_calloc(m->context, m->nodes, 1);
-  stack = (size_t *)bdd_realloc(m->context, NULL, m->nodes, sizeof(size_t));
+  stack = (size_t *)bdd_alloc(m->context, m->nodes, sizeof(size_t));
   if (seen == NULL || stack == NULL) {
     ds_context_free(m->context, seen);
     ds_context_free(m->context, stack);

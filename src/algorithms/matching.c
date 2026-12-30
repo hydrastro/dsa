@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/matching.h>
 #include <math.h>
 #include <string.h>
@@ -48,10 +49,12 @@ ds_matching_hopcroft_karp(const ds_gview_t *left, size_t right_count,
   for (r = 0; r < right_count; r++) {
     mr[r] = MT_NONE;
   }
-  dist = (size_t *)ds_context_alloc(context, (nl + 1) * sizeof(size_t));
-  queue = (size_t *)ds_context_alloc(context, (nl + 1) * sizeof(size_t));
-  it = (size_t *)ds_context_alloc(context, (nl + 1) * sizeof(size_t));
-  stack = (size_t *)ds_context_alloc(context, (nl + 1) * sizeof(size_t));
+  dist = (size_t *)ds_context_alloc_array_extra(context, nl, 1, sizeof(size_t));
+  queue = (size_t *)ds_context_alloc_array_extra(
+      context, nl, 1, sizeof(size_t));
+  it = (size_t *)ds_context_alloc_array_extra(context, nl, 1, sizeof(size_t));
+  stack = (size_t *)ds_context_alloc_array_extra(
+      context, nl, 1, sizeof(size_t));
   if (dist == NULL || queue == NULL || it == NULL || stack == NULL) {
     status = DS_ERR_ALLOC;
     goto out;
@@ -183,12 +186,16 @@ ds_status_t ds_matching_hungarian(const double *cost, size_t n, size_t m,
     }
     return DS_OK;
   }
-  u = (double *)ds_context_calloc(context, n + 1, sizeof(double));
-  v = (double *)ds_context_calloc(context, m + 1, sizeof(double));
-  minv = (double *)ds_context_alloc(context, (m + 1) * sizeof(double));
+  if (m == (size_t)-1 || m + 1 > (size_t)-1 / sizeof(double) ||
+      m + 1 > (size_t)-1 / sizeof(size_t) || n > (size_t)-1 / m / sizeof(double)) {
+    return DS_ERR_OVERFLOW;
+  }
+  DS_ALLOC_ZEROED(double, u, context, n + 1);
+  DS_ALLOC_ZEROED(double, v, context, m + 1);
+  minv = (double *)ds_context_alloc_array_extra(context, m, 1, sizeof(double));
   p = (size_t *)ds_context_calloc(context, m + 1, sizeof(size_t));
   way = (size_t *)ds_context_calloc(context, m + 1, sizeof(size_t));
-  used = (unsigned char *)ds_context_alloc(context, m + 1);
+  used = (unsigned char *)ds_context_alloc_array_extra(context, m, 1, 1);
   if (u == NULL || v == NULL || minv == NULL || p == NULL || way == NULL ||
       used == NULL) {
     status = DS_ERR_ALLOC;
@@ -376,13 +383,15 @@ ds_status_t ds_matching_blossom(const ds_gview_t *g, size_t *out_mate,
   for (v = 0; v < b.n; v++) {
     b.match[v] = MT_NONE;
   }
-  b.p = (size_t *)ds_context_alloc(context, (b.n + 1) * sizeof(size_t));
-  b.base = (size_t *)ds_context_alloc(context, (b.n + 1) * sizeof(size_t));
+  b.p = (size_t *)ds_context_alloc_array_extra(context, b.n, 1, sizeof(size_t));
+  b.base = (size_t *)ds_context_alloc_array_extra(
+      context, b.n, 1, sizeof(size_t));
   /* every vertex enters the queue at most once per search */
-  b.queue = (size_t *)ds_context_alloc(context, (b.n + 1) * sizeof(size_t));
-  b.used = (unsigned char *)ds_context_alloc(context, b.n + 1);
-  b.blossom = (unsigned char *)ds_context_alloc(context, b.n + 1);
-  b.seen = (unsigned char *)ds_context_alloc(context, b.n + 1);
+  b.queue = (size_t *)ds_context_alloc_array_extra(
+      context, b.n, 1, sizeof(size_t));
+  b.used = (unsigned char *)ds_context_alloc_array_extra(context, b.n, 1, 1);
+  b.blossom = (unsigned char *)ds_context_alloc_array_extra(context, b.n, 1, 1);
+  b.seen = (unsigned char *)ds_context_alloc_array_extra(context, b.n, 1, 1);
   if (b.p == NULL || b.base == NULL || b.queue == NULL || b.used == NULL ||
       b.blossom == NULL || b.seen == NULL) {
     status = DS_ERR_ALLOC;
@@ -455,9 +464,11 @@ ds_status_t ds_matching_stable(const size_t *proposer_pref,
     return DS_ERR_OVERFLOW;
   }
   rank = (size_t *)ds_context_alloc(context, (n * n + 1) * sizeof(size_t));
-  next = (size_t *)ds_context_alloc(context, (n + 1) * sizeof(size_t));
-  partner = (size_t *)ds_context_alloc(context, (n + 1) * sizeof(size_t));
-  free_list = (size_t *)ds_context_alloc(context, (n + 1) * sizeof(size_t));
+  next = (size_t *)ds_context_alloc_array_extra(context, n, 1, sizeof(size_t));
+  partner = (size_t *)ds_context_alloc_array_extra(
+      context, n, 1, sizeof(size_t));
+  free_list = (size_t *)ds_context_alloc_array_extra(
+      context, n, 1, sizeof(size_t));
   if (rank == NULL || next == NULL || partner == NULL || free_list == NULL) {
     ds_context_free(context, rank);
     ds_context_free(context, next);

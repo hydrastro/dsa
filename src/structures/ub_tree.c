@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/ub_tree.h>
 #include <stdlib.h>
 #include <string.h>
@@ -66,7 +67,8 @@ static ds_status_t ub_node(ds_ub_tree_t *t, bool leaf, size_t *out) {
       size_t nc = t->capacity < 8 ? 8 : t->capacity * 2;
       void *p;
 #define UB_RE(field, type, per)                                               \
-  p = ds_context_realloc(t->context, t->field, nc * (per) * sizeof(type));    \
+  p = ds_context_resize_array(                                                \
+      t->context, t->field, t->capacity, nc, (per) * sizeof(type));           \
   if (p == NULL) {                                                            \
     return DS_ERR_ALLOC;                                                      \
   }                                                                           \
@@ -117,7 +119,7 @@ ds_status_t ds_ub_tree_init(ds_ub_tree_t *t, size_t dim, size_t bits,
       fanout < 3 || leaf_cap > 4096 || fanout > 4096) {
     return DS_ERR_INVALID;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_ub_tree_t, *t);
   t->dim = dim;
   t->bits = bits;
   t->words = (dim * bits + 31) / 32;
@@ -147,7 +149,7 @@ void ds_ub_tree_destroy(ds_ub_tree_t *t) {
   ds_context_free(t->context, t->keys);
   ds_context_free(t->context, t->pts);
   ds_context_free(t->context, t->ref);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_ub_tree_t, *t);
 }
 
 size_t ds_ub_tree_size(const ds_ub_tree_t *t) {
@@ -518,7 +520,8 @@ bool ds_ub_tree_valid(const ds_ub_tree_t *t) {
   }
   /* separators bound their children */
   stack =
-      (size_t *)ds_context_alloc(t->context, (t->nodes + 1) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array_extra(
+          t->context, t->nodes, 1, sizeof(size_t));
   if (stack == NULL) {
     return false;
   }
@@ -559,7 +562,8 @@ static ds_status_t ubr_node(ds_ubranch_tree_t *t, size_t elem, size_t parent,
       size_t nc = t->capacity < 8 ? 16 : t->capacity * 2;
       void *p;
 #define UBR_RE(field, type)                                                   \
-  p = ds_context_realloc(t->context, t->field, nc * sizeof(type));            \
+  p = ds_context_resize_array(                                                \
+      t->context, t->field, t->capacity, nc, sizeof(type));                   \
   if (p == NULL) {                                                            \
     return DS_ERR_ALLOC;                                                      \
   }                                                                           \
@@ -590,7 +594,7 @@ ds_status_t ds_ubranch_tree_init(ds_ubranch_tree_t *t, ds_context_t *context) {
   if (t == NULL) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_ubranch_tree_t, *t);
   t->free_list = UB_NONE;
   t->context = context != NULL ? context : ds_default_context();
   return DS_OK;
@@ -613,7 +617,7 @@ void ds_ubranch_tree_destroy(ds_ubranch_tree_t *t) {
   ds_context_free(t->context, t->value);
   ds_context_free(t->context, t->roots);
   ds_context_free(t->context, t->path);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_ubranch_tree_t, *t);
 }
 
 size_t ds_ubranch_tree_size(const ds_ubranch_tree_t *t) {
@@ -668,7 +672,8 @@ static ds_status_t ubr_insert_kid(ds_ubranch_tree_t *t, size_t **kids,
                                   size_t node) {
   if (*count == *cap) {
     size_t nc = *cap < 2 ? 4 : *cap * 2;
-    void *p = ds_context_realloc(t->context, *kids, nc * sizeof(size_t));
+    void *p = ds_context_resize_array(
+        t->context, *kids, *cap, nc, sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -817,7 +822,7 @@ static ds_status_t ubr_report(ds_ubranch_tree_t *t, size_t v,
   size_t u;
   size_t i = k;
   if (k > t->path_capacity) {
-    void *p = ds_context_realloc(t->context, t->path, k * sizeof(size_t));
+    void *p = ds_context_resize(t->context, t->path, 0, k * sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -849,8 +854,8 @@ ds_status_t ds_ubranch_tree_subsets(ds_ubranch_tree_t *t, const size_t *set,
   if (n > 1 && !ubr_list_ok(set, n)) {
     return DS_ERR_INVALID;
   }
-  stack = (ubr_frame_t *)ds_context_alloc(t->context, (t->nodes + 1) *
-                                                          sizeof(ubr_frame_t));
+  stack = (ubr_frame_t *)ds_context_alloc_array_extra(
+      t->context, t->nodes, 1, sizeof(ubr_frame_t));
   if (stack == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -909,8 +914,8 @@ ds_status_t ds_ubranch_tree_supersets(ds_ubranch_tree_t *t, const size_t *set,
   if (n > 1 && !ubr_list_ok(set, n)) {
     return DS_ERR_INVALID;
   }
-  stack = (ubr_frame_t *)ds_context_alloc(t->context, (t->nodes + 1) *
-                                                          sizeof(ubr_frame_t));
+  stack = (ubr_frame_t *)ds_context_alloc_array_extra(
+      t->context, t->nodes, 1, sizeof(ubr_frame_t));
   if (stack == NULL) {
     return DS_ERR_ALLOC;
   }

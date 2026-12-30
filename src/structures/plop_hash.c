@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/plop_hash.h>
 #include <math.h>
@@ -21,7 +22,7 @@ static ds_status_t pl_reserve(ds_context_t *ctx, void **p, size_t *cap,
   if (nc > (size_t)-1 / elem) {
     return DS_ERR_OVERFLOW; /* the first capacity alone may not fit */
   }
-  q = ds_context_realloc(ctx, *p, nc * elem);
+  q = ds_context_resize_array(ctx, *p, *cap, nc, elem);
   if (q == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -44,7 +45,7 @@ ds_status_t ds_plop_init(ds_plop_hash_t *h, size_t dims, const double *lo,
   if (h == NULL || lo == NULL || hi == NULL) {
     return DS_ERR_NULL;
   }
-  memset(h, 0, sizeof(*h));
+  DS_RESET_OBJECT(ds_plop_hash_t, *h);
   if (dims == 0 || dims > DS_PLOP_MAX_DIMS || page_size == 0 ||
       !(max_load > 0.0) || max_load > 1.0 ||
       (split != DS_PLOP_MIDPOINT && split != DS_PLOP_MEDIAN)) {
@@ -80,9 +81,9 @@ ds_status_t ds_plop_init(ds_plop_hash_t *h, size_t dims, const double *lo,
       return DS_ERR_ALLOC;
     }
     a->slice =
-        (size_t *)ds_context_alloc(context, a->capacity * sizeof(size_t));
+        (size_t *)ds_context_alloc_array(context, a->capacity, sizeof(size_t));
     a->born =
-        (size_t *)ds_context_alloc(context, a->capacity * sizeof(size_t));
+        (size_t *)ds_context_alloc_array(context, a->capacity, sizeof(size_t));
     if (a->slice == NULL || a->born == NULL) {
       ds_plop_destroy(h);
       return DS_ERR_ALLOC;
@@ -93,8 +94,7 @@ ds_status_t ds_plop_init(ds_plop_hash_t *h, size_t dims, const double *lo,
     a->slices = 1;
     a->round = 1;
   }
-  h->buckets = (ds_plop_bucket_t *)ds_context_calloc(context, 1,
-                                                     sizeof(ds_plop_bucket_t));
+  DS_ALLOC_ZEROED(ds_plop_bucket_t, h->buckets, context, 1);
   if (h->buckets == NULL) {
     ds_plop_destroy(h);
     return DS_ERR_ALLOC;
@@ -121,7 +121,7 @@ void ds_plop_destroy(ds_plop_hash_t *h) {
   ds_context_free(h->context, h->exp_axis);
   ds_context_free(h->context, h->exp_start);
   ds_context_free(h->context, h->exp_counts);
-  memset(h, 0, sizeof(*h));
+  DS_RESET_OBJECT(ds_plop_hash_t, *h);
 }
 
 /* sorted position of the slice holding x */
@@ -353,7 +353,7 @@ static ds_status_t pl_expand(ds_plop_hash_t *h) {
     return st;
   }
   /* pre-size the new buckets: count the movers per new cell */
-  memset(&h->buckets[h->bucket_count], 0, cells * sizeof(ds_plop_bucket_t));
+  DS_RESET_ARRAY(ds_plop_bucket_t, &h->buckets[h->bucket_count], cells);
   for (i = 0; i < h->dims; i++) {
     c[i] = 0;
   }
@@ -370,8 +370,8 @@ static ds_status_t pl_expand(ds_plop_hash_t *h) {
       }
     }
     if (movers > 0) {
-      nb->records = (unsigned char *)ds_context_alloc(h->context,
-                                                      movers * h->record_size);
+      nb->records = (unsigned char *)ds_context_alloc_array(
+          h->context, movers, h->record_size);
       if (nb->records == NULL) {
         size_t j;
         for (j = 0; j < cells; j++) {

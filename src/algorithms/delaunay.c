@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/delaunay.h>
 #include <dsa/algorithms/robust_predicates.h>
 #include <dsa/algorithms/space_order.h>
@@ -71,7 +72,7 @@ static ds_status_t dt_grow(ds_context_t *ctx, size_t **arr, size_t *cap,
       !ds_size_mul(bytes, sizeof(size_t), &bytes)) {
     return DS_ERR_OVERFLOW;
   }
-  q = ds_context_realloc(ctx, *arr, bytes);
+  q = ds_context_resize(ctx, *arr, *cap * per * sizeof(size_t), bytes);
   if (q == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -100,7 +101,7 @@ static ds_status_t dt_new(dt_t *d, size_t a, size_t b, size_t c, size_t *out) {
       if (cap_v != cap_n || !ds_size_mul(cap_v, 1, &bytes)) {
         return DS_ERR_INTERNAL;
       }
-      m = ds_context_realloc(d->ctx, d->mark, bytes);
+      m = ds_context_resize(d->ctx, d->mark, d->cap, bytes);
       if (m == NULL) {
         return DS_ERR_ALLOC;
       }
@@ -308,7 +309,7 @@ static ds_status_t dt_insert(dt_t *d, size_t pi) {
           st = dt_grow(d->ctx, &d->nb, &cap_n, d->slots + extra, 3);
         }
         if (st == DS_OK && cap_v == cap_n) {
-          m = ds_context_realloc(d->ctx, d->mark, cap_v);
+          m = ds_context_resize(d->ctx, d->mark, d->cap, cap_v);
           if (m == NULL) {
             st = DS_ERR_ALLOC;
           } else {
@@ -483,7 +484,7 @@ ds_status_t ds_delaunay_build(ds_delaunay_t *dt, const double *xy, size_t n,
   if (dt == NULL || (xy == NULL && n > 0)) {
     return DS_ERR_NULL;
   }
-  memset(dt, 0, sizeof(*dt));
+  DS_RESET_OBJECT(ds_delaunay_t, *dt);
   dt->points = n;
   dt->context = context != NULL ? context : ds_default_context();
   for (i = 0; i < 2 * n; i++) {
@@ -494,7 +495,7 @@ ds_status_t ds_delaunay_build(ds_delaunay_t *dt, const double *xy, size_t n,
   if (n < 3) {
     return DS_OK;
   }
-  memset(&d, 0, sizeof(d));
+  DS_RESET_OBJECT(dt_t, d);
   d.xy = xy;
   d.n = n;
   d.ctx = context;
@@ -633,7 +634,7 @@ ds_status_t ds_delaunay_build(ds_delaunay_t *dt, const double *xy, size_t n,
   dt_free_work(&d);
   ds_context_free(context, order);
   if (st != DS_OK) {
-    memset(dt, 0, sizeof(*dt));
+    DS_RESET_OBJECT(ds_delaunay_t, *dt);
   }
   return st;
 }
@@ -645,7 +646,7 @@ void ds_delaunay_destroy(ds_delaunay_t *dt) {
   ds_context_free(dt->context, dt->tri);
   ds_context_free(dt->context, dt->adj);
   ds_context_free(dt->context, dt->fixed);
-  memset(dt, 0, sizeof(*dt));
+  DS_RESET_OBJECT(ds_delaunay_t, *dt);
 }
 
 /* ---- constrained Delaunay triangulation ---- */
@@ -687,12 +688,14 @@ static ds_status_t cd_reserve(cd_t *c, size_t pairs) {
     }
     cap *= 2;
   }
-  q = (size_t *)ds_context_realloc(ctx, c->queue, 2 * cap * sizeof(size_t));
+  q = (size_t *)ds_context_resize(
+      ctx, c->queue, 2 * c->cap * sizeof(size_t), 2 * cap * sizeof(size_t));
   if (q == NULL) {
     return DS_ERR_ALLOC;
   }
   c->queue = q;
-  q = (size_t *)ds_context_realloc(ctx, c->fresh, 2 * cap * sizeof(size_t));
+  q = (size_t *)ds_context_resize(
+      ctx, c->fresh, 2 * c->cap * sizeof(size_t), 2 * cap * sizeof(size_t));
   if (q == NULL) {
     return DS_ERR_ALLOC; /* the queue grew; the next call retries */
   }
@@ -1128,7 +1131,7 @@ ds_status_t ds_delaunay_constrain(ds_delaunay_t *dt, const double *xy,
   if (dt->triangles == 0) {
     return DS_ERR_STATE;
   }
-  memset(&c, 0, sizeof(c));
+  DS_RESET_OBJECT(cd_t, c);
   c.dt = dt;
   c.xy = xy;
   if (dt->fixed == NULL) {
@@ -1138,9 +1141,9 @@ ds_status_t ds_delaunay_constrain(ds_delaunay_t *dt, const double *xy,
       return DS_ERR_ALLOC;
     }
   }
-  c.vtri = (size_t *)ds_context_alloc(dt->context, n * sizeof(size_t));
-  c.rep = (size_t *)ds_context_alloc(dt->context, n * sizeof(size_t));
-  order = (size_t *)ds_context_alloc(dt->context, n * sizeof(size_t));
+  c.vtri = (size_t *)ds_context_alloc_array(dt->context, n, sizeof(size_t));
+  c.rep = (size_t *)ds_context_alloc_array(dt->context, n, sizeof(size_t));
+  order = (size_t *)ds_context_alloc_array(dt->context, n, sizeof(size_t));
   if (c.vtri == NULL || c.rep == NULL || order == NULL ||
       cd_reserve(&c, 16) != DS_OK) {
     st = DS_ERR_ALLOC;

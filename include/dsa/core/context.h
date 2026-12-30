@@ -21,8 +21,11 @@ extern "C" {
  * independently locked container) its own context, or set
  * DS_CONTEXT_NO_LAST_ERROR so the context is never written by error
  * reporting (statuses are still returned and diagnostics still emitted).
- * The allocator functions themselves must be safe for however the
- * context is shared. Keep allocation callbacks, their user state and resource
+ * DS_NO_DEFAULT_LAST_ERROR sets this flag on the process default at build
+ * time. Explicitly initialized contexts still record errors. Clearing an
+ * error is a no-op while the flag is set. The allocator and diagnostic
+ * sink must be safe for however the context is shared.
+ * Keep allocation callbacks, their user state and resource
  * traits unchanged while allocations using them remain live.
  */
 #define DS_CONTEXT_NO_LAST_ERROR 0x1u
@@ -62,8 +65,9 @@ ds_context_t *ds_default_context(void);
 void ds_context_set_diagnostic_sink(ds_context_t *context,
                                     ds_diagnostic_sink_t *sink);
 /* Nonzero allocation failures record the ds.alloc namespace as DS_ERR_ALLOC.
- * Missing callbacks record DS_ERR_UNSUPPORTED. calloc checks multiplication
- * overflow before calling the allocator. Recording respects NO_LAST_ERROR;
+ * A missing required callback records DS_ERR_UNSUPPORTED. calloc checks
+ * multiplication before allocating and falls back to alloc plus bytewise
+ * clearing when calloc is absent. Recording respects NO_LAST_ERROR;
  * success and zero-size NULL results do not clear a prior error. No diagnostic
  * is emitted here, so reporting cannot recursively allocate through a sink.
  * realloc failure for a nonzero request leaves the original block owned by
@@ -73,6 +77,13 @@ void *ds_context_alloc(ds_context_t *context, size_t size);
 /* Uninitialized storage for count elements. Like calloc, reports
  * DS_ERR_OVERFLOW without calling the allocator if count * size wraps. */
 void *ds_context_alloc_array(ds_context_t *context, size_t count, size_t size);
+/* Contiguous arrays with extra slots, or a rectangular row-major block.
+ * Both the element count and the byte count are checked. Storage is
+ * uninitialized. The size argument is the width of one element. */
+void *ds_context_alloc_array_extra(ds_context_t *context, size_t count,
+                                   size_t extra, size_t size);
+void *ds_context_alloc_matrix(ds_context_t *context, size_t rows,
+                              size_t columns, size_t size);
 void *ds_context_calloc(ds_context_t *context, size_t count, size_t size);
 void *ds_context_realloc(ds_context_t *context, void *ptr, size_t size);
 /* Resize a block when the caller knows the length of its live prefix.

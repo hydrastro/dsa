@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/chromatic_tree.h>
 #include <string.h>
@@ -41,7 +42,8 @@ static bool cr_reserve_path(ds_chromatic_tree_t *t, size_t need) {
   if (!ds_size_mul(cap, sizeof(cr_node_t *), &bytes)) {
     return false;
   }
-  p = (cr_node_t **)ds_context_realloc(t->context, t->path, bytes);
+  p = (cr_node_t **)ds_context_resize(
+      t->context, t->path, t->path_capacity * sizeof(*t->path), bytes);
   if (p == NULL) {
     return false;
   }
@@ -63,7 +65,8 @@ static bool cr_reserve_pending(ds_chromatic_tree_t *t) {
       !ds_size_mul(cap, sizeof(cr_node_t *), &bytes)) {
     return false;
   }
-  p = (cr_node_t **)ds_context_realloc(t->context, t->pending, bytes);
+  p = (cr_node_t **)ds_context_resize(
+      t->context, t->pending, t->pending_count * sizeof(*t->pending), bytes);
   if (p == NULL) {
     return false;
   }
@@ -105,7 +108,7 @@ ds_status_t ds_chromatic_init(ds_chromatic_tree_t *t, size_t elem_size,
   if (t == NULL || compare == NULL) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_chromatic_tree_t, *t);
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
@@ -702,7 +705,8 @@ static bool cr_frames(ds_context_t *ctx, cr_frame_t **stack, size_t *cap,
   if (!ds_size_mul(c, sizeof(cr_frame_t), &bytes)) {
     return false;
   }
-  p = (cr_frame_t *)ds_context_realloc(ctx, *stack, bytes);
+  p = (cr_frame_t *)ds_context_resize(
+      ctx, *stack, *cap * sizeof(**stack), bytes);
   if (p == NULL) {
     return false;
   }

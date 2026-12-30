@@ -79,15 +79,17 @@ ds_status_t ds_lru_cache_init(ds_lru_cache_t *cache,
   cache->capacity = capacity;
   cache->key_size = config->key_size;
   cache->value_size = config->value_size;
-  cache->keys = (unsigned char *)ds_context_alloc(cache->context,
-                                                  capacity * config->key_size);
+  cache->keys = (unsigned char *)ds_context_alloc_array(
+      cache->context, capacity, config->key_size);
   cache->values = (unsigned char *)ds_context_alloc(
       cache->context,
       config->value_size > 0 ? capacity * config->value_size : 1);
   cache->prev =
-      (size_t *)ds_context_alloc(cache->context, capacity * sizeof(size_t));
+      (size_t *)ds_context_alloc_array(
+          cache->context, capacity, sizeof(size_t));
   cache->next =
-      (size_t *)ds_context_alloc(cache->context, capacity * sizeof(size_t));
+      (size_t *)ds_context_alloc_array(
+          cache->context, capacity, sizeof(size_t));
   if (cache->keys == NULL || cache->values == NULL || cache->prev == NULL ||
       cache->next == NULL) {
     ds_lru_cache_destroy(cache);

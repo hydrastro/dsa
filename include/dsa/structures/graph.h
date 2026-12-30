@@ -45,6 +45,8 @@ ds_status_t ds_graph_add_vertex(ds_graph_t *graph, void *data,
                                 size_t *out_index);
 ds_status_t ds_graph_add_edge(ds_graph_t *graph, size_t from, size_t to,
                               void *data);
+/* Add and update accept finite weights, including DBL_MAX. Non-finite
+ * weights give DS_ERR_INVALID before mutation or payload destruction. */
 ds_status_t ds_graph_add_weighted_edge(ds_graph_t *graph, size_t from,
                                        size_t to, double weight, void *data);
 ds_status_t ds_graph_get_vertex(ds_graph_t *graph, size_t index,
@@ -64,6 +66,12 @@ ds_status_t ds_graph_dfs(ds_graph_t *graph, size_t start,
                          ds_graph_visit_func_t visit, void *user);
 ds_status_t ds_graph_topological_sort(ds_graph_t *graph, size_t *out_order,
                                       size_t capacity, size_t *out_count);
+/* Dijkstra requires nonnegative weights. For both forms and Bellman-Ford,
+ * a non-source vertex is unreachable exactly when its predecessor is
+ * (size_t)-1. Its distance then reads DBL_MAX. A reachable path may also
+ * cost DBL_MAX. A relaxation outside the finite range gives DS_ERR_OVERFLOW.
+ * Read the arrays only on DS_OK and in the absence of a negative cycle.
+ * A queue error propagates and may leave partial distances. */
 ds_status_t ds_graph_dijkstra(ds_graph_t *graph, size_t start,
                               double *out_distances, size_t *out_previous,
                               size_t capacity);
@@ -78,6 +86,10 @@ ds_status_t ds_graph_bellman_ford(ds_graph_t *graph, size_t start,
                                   double *out_distances, size_t *out_previous,
                                   size_t capacity,
                                   bool *out_has_negative_cycle);
+/* Treat arcs as undirected for selection and retain each chosen arc's
+ * original direction. out_tree must be empty and stays empty on failure,
+ * including DS_ERR_STATE for a disconnected input. Payloads are borrowed
+ * from graph. Destroy the result with NULL payload destructors. */
 ds_status_t ds_graph_minimum_spanning_tree(ds_graph_t *graph,
                                            ds_graph_t *out_tree);
 ds_status_t ds_graph_connected_components(ds_graph_t *graph,

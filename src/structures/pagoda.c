@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/pagoda.h>
 #include <string.h>
 
@@ -12,7 +13,7 @@ ds_status_t ds_pagoda_pool_init(ds_pagoda_pool_t *pool, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
-  memset(pool, 0, sizeof(*pool));
+  DS_RESET_OBJECT(ds_pagoda_pool_t, *pool);
   pool->free_list = PG_NONE;
   pool->elem_size = elem_size;
   pool->compare = compare;
@@ -110,17 +111,20 @@ ds_status_t ds_pagoda_push(ds_pagoda_pool_t *pool, ds_pagoda_t *q,
           cap > ((size_t)-1) / sizeof(size_t)) {
         return DS_ERR_OVERFLOW;
       }
-      p = ds_context_realloc(pool->context, pool->data, cap * pool->elem_size);
+      p = ds_context_resize_array(
+          pool->context, pool->data, pool->capacity, cap, pool->elem_size);
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       pool->data = (unsigned char *)p;
-      p = ds_context_realloc(pool->context, pool->left, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          pool->context, pool->left, pool->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       pool->left = (size_t *)p;
-      p = ds_context_realloc(pool->context, pool->right, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          pool->context, pool->right, pool->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }

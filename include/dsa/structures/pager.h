@@ -43,7 +43,11 @@
  * flush. Its page table is a map from the map capability
  * (dsa/structures/map_iface.h). DS_ERR_STATE when every frame is pinned, and
  * (as in dsa/algorithms/external_sort.h) when a stdio call fails. Memory comes
- * from the context.
+ * from the context. A pin or page count that cannot be incremented gives
+ * DS_ERR_OVERFLOW before the operation changes the cache. Statistics saturate
+ * at ULONG_MAX. Store operations return DS_OK or a negative error. Unexpected
+ * positive outcomes are reported as DS_ERR_CALLBACK. A write to page ULONG_MAX
+ * would need an unrepresentable count and fails with DS_ERR_OVERFLOW.
  */
 
 #include <dsa/core/context.h>

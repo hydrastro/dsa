@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/mway_btree.h>
 #include <string.h>
 
@@ -24,7 +25,7 @@ ds_status_t ds_mway_btree_init(ds_mway_btree_t *t, size_t elem_size,
   if (elem_size == 0 || order < 3 || order > 65536) {
     return DS_ERR_INVALID;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_mway_btree_t, *t);
   t->root = MW_NONE;
   t->free_list = MW_NONE;
   t->order = order;
@@ -79,23 +80,26 @@ static ds_status_t mw_reserve(ds_mway_btree_t *t, size_t extra) {
       cap * (t->order + 1) > ((size_t)-1) / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
-  p = ds_context_realloc(t->context, t->keys, cap * t->order * t->elem_size);
+  p = ds_context_resize_array(
+      t->context, t->keys, t->capacity, cap, t->order * t->elem_size);
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   t->keys = (unsigned char *)p;
-  p = ds_context_realloc(t->context, t->child,
-                         cap * (t->order + 1) * sizeof(size_t));
+  p = ds_context_resize(
+      t->context, t->child, t->capacity * (t->order + 1) * sizeof(size_t),
+      cap * (t->order + 1) * sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   t->child = (size_t *)p;
-  p = ds_context_realloc(t->context, t->count, cap * sizeof(size_t));
+  p = ds_context_resize_array(
+      t->context, t->count, t->capacity, cap, sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
   t->count = (size_t *)p;
-  p = ds_context_realloc(t->context, t->leaf, cap);
+  p = ds_context_resize(t->context, t->leaf, t->capacity, cap);
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -134,7 +138,7 @@ static ds_status_t mw_path(ds_mway_btree_t *t) {
   if (need <= t->path_capacity) {
     return DS_OK;
   }
-  p = ds_context_realloc(t->context, t->path, need * sizeof(size_t));
+  p = ds_context_resize(t->context, t->path, 0, need * sizeof(size_t));
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }

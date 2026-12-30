@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/lp.h>
 #include <dsa/core/checked.h>
 #include <float.h>
@@ -23,7 +24,7 @@ typedef struct lp_work {
 static ds_status_t lw_init(lp_work_t *w, const ds_lp_t *lp,
                            ds_context_t *context) {
   size_t cap, cells, bytes;
-  memset(w, 0, sizeof(*w));
+  DS_RESET_OBJECT(lp_work_t, *w);
   w->cols = lp->cols;
   w->context = context != NULL ? context : ds_default_context();
   if (!ds_size_add(lp->rows, lp->cols, &cap) || !ds_size_add(cap, 16, &cap) ||
@@ -35,8 +36,9 @@ static ds_status_t lw_init(lp_work_t *w, const ds_lp_t *lp,
   }
   w->a = (double *)ds_context_alloc(context, bytes);
   w->sense =
-      (ds_lp_sense_t *)ds_context_alloc(context, cap * sizeof(ds_lp_sense_t));
-  w->b = (double *)ds_context_alloc(context, cap * sizeof(double));
+      (ds_lp_sense_t *)ds_context_alloc_array(
+          context, cap, sizeof(ds_lp_sense_t));
+  w->b = (double *)ds_context_alloc_array(context, cap, sizeof(double));
   if (w->a == NULL || w->sense == NULL || w->b == NULL) {
     ds_context_free(context, w->a);
     ds_context_free(context, w->sense);
@@ -71,17 +73,20 @@ static ds_status_t lw_add(lp_work_t *w, const double *row, ds_lp_sense_t s,
         cap > (size_t)-1 / sizeof(double)) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_realloc(w->context, w->a, bytes);
+    p = ds_context_resize(
+        w->context, w->a, w->cap * w->cols * sizeof(double), bytes);
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
     w->a = (double *)p;
-    p = ds_context_realloc(w->context, w->sense, cap * sizeof(ds_lp_sense_t));
+    p = ds_context_resize_array(
+        w->context, w->sense, w->cap, cap, sizeof(ds_lp_sense_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
     w->sense = (ds_lp_sense_t *)p;
-    p = ds_context_realloc(w->context, w->b, cap * sizeof(double));
+    p = ds_context_resize_array(
+        w->context, w->b, w->cap, cap, sizeof(double));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -228,7 +233,7 @@ static ds_status_t tb_solve(const double *a, const ds_lp_sense_t *sense,
   size_t cells, index_count, numeric_count, rows_plus_one;
   ds_lp_result_t r;
   ds_status_t st;
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(lp_tab_t, *t);
   for (i = 0; i < m; i++) {
     double s = b[i] < 0.0 ? -1.0 : 1.0;
     ds_lp_sense_t sn = sense[i];
@@ -252,11 +257,11 @@ static ds_status_t tb_solve(const double *a, const ds_lp_sense_t *sense,
       numeric_count > (size_t)-1 / sizeof(double)) {
     return DS_ERR_OVERFLOW;
   }
-  t->t = (double *)ds_context_calloc(context, cells, sizeof(double));
-  t->basis = (size_t *)ds_context_alloc(
-      context, (index_count > 0 ? index_count : 1) * sizeof(size_t));
-  t->flip = (double *)ds_context_alloc(
-      context, (numeric_count > 0 ? numeric_count : 1) * sizeof(double));
+  DS_ALLOC_ZEROED(double, t->t, context, cells);
+  t->basis = (size_t *)ds_context_alloc_array(
+      context, index_count > 0 ? index_count : 1, sizeof(size_t));
+  t->flip = (double *)ds_context_alloc_array(
+      context, numeric_count > 0 ? numeric_count : 1, sizeof(double));
   t->kind = (unsigned char *)ds_context_calloc(context, t->nc + 1, 1);
   if (t->t == NULL || t->basis == NULL || t->kind == NULL || t->flip == NULL) {
     tb_free(t, context);
@@ -380,7 +385,8 @@ static ds_status_t lp_solve_rows(const double *a, const ds_lp_sense_t *sense,
   size_t i;
   size_t j;
   ds_status_t st;
-  c = (double *)ds_context_alloc(context, (lp->cols + 1) * sizeof(double));
+  c = (double *)ds_context_alloc_array_extra(
+      context, lp->cols, 1, sizeof(double));
   if (c == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -456,7 +462,7 @@ ds_status_t ds_lp_dual_build(const ds_lp_t *lp, ds_lp_owned_t *d,
   if (d == NULL) {
     return DS_ERR_NULL;
   }
-  memset(d, 0, sizeof(*d));
+  DS_RESET_OBJECT(ds_lp_owned_t, *d);
   d->context = context != NULL ? context : ds_default_context();
   m = lp->rows;
   n = lp->cols;
@@ -473,12 +479,14 @@ ds_status_t ds_lp_dual_build(const ds_lp_t *lp, ds_lp_owned_t *d,
     return DS_ERR_OVERFLOW;
   }
   d->a = (double *)ds_context_alloc(context, bytes);
-  d->sense = (ds_lp_sense_t *)ds_context_alloc(
-      context, (n + 1) * sizeof(ds_lp_sense_t));
-  d->b = (double *)ds_context_alloc(context, (n + 1) * sizeof(double));
-  d->c = (double *)ds_context_alloc(context, (nv + 1) * sizeof(double));
-  d->row_of = (size_t *)ds_context_alloc(context, (nv + 1) * sizeof(size_t));
-  d->sign = (double *)ds_context_alloc(context, (nv + 1) * sizeof(double));
+  d->sense = (ds_lp_sense_t *)ds_context_alloc_array_extra(
+      context, n, 1, sizeof(ds_lp_sense_t));
+  d->b = (double *)ds_context_alloc_array_extra(context, n, 1, sizeof(double));
+  d->c = (double *)ds_context_alloc_array_extra(context, nv, 1, sizeof(double));
+  d->row_of = (size_t *)ds_context_alloc_array_extra(
+      context, nv, 1, sizeof(size_t));
+  d->sign = (double *)ds_context_alloc_array_extra(
+      context, nv, 1, sizeof(double));
   if (d->a == NULL || d->sense == NULL || d->b == NULL || d->c == NULL ||
       d->row_of == NULL || d->sign == NULL) {
     ds_lp_owned_destroy(d);
@@ -536,7 +544,7 @@ void ds_lp_owned_destroy(ds_lp_owned_t *o) {
   ds_context_free(o->context, o->c);
   ds_context_free(o->context, o->row_of);
   ds_context_free(o->context, o->sign);
-  memset(o, 0, sizeof(*o));
+  DS_RESET_OBJECT(ds_lp_owned_t, *o);
 }
 
 /* ---- integer programming
@@ -819,7 +827,7 @@ ds_status_t ds_milp_solve(const ds_lp_t *lp, const unsigned char *integer,
     w.rows = base_rows;
     for (j = 0; j < n && st == DS_OK; j++) {
       if (node[j] > 0.0 || hi[j] < HUGE_VAL) {
-        memset(bound_row, 0, n * sizeof(double));
+        DS_RESET_ARRAY(double, bound_row, n);
         bound_row[j] = 1.0;
         if (node[j] > 0.0) {
           st = lw_add(&w, bound_row, DS_LP_GE, node[j]);
@@ -886,7 +894,7 @@ ds_status_t ds_milp_solve(const ds_lp_t *lp, const unsigned char *integer,
         st = DS_ERR_OVERFLOW;
         goto done;
       }
-      p = ds_context_realloc(context, lo, bytes);
+      p = ds_context_resize(context, lo, cap * n * 2 * sizeof(double), bytes);
       if (p == NULL) {
         ds_context_free(context, lo);
         st = DS_ERR_ALLOC;

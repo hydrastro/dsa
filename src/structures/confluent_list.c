@@ -1,9 +1,11 @@
+#include "core/reset.h"
 #include <dsa/structures/confluent_list.h>
+#include <dsa/core/platform.h>
 #include <stdbool.h>
 #include <string.h>
 
 #define CE DS_CONFLUENT_EMPTY
-#define CL_STACK 160 /* > 1.45 log2(SIZE_MAX) + 2 */
+#define CL_STACK (2 * DS_STORAGE_BITS(size_t) + 2)
 
 typedef struct cl {
   ds_confluent_store_t *s;
@@ -18,7 +20,7 @@ ds_status_t ds_confluent_store_init(ds_confluent_store_t *s, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
-  memset(s, 0, sizeof(*s));
+  DS_RESET_OBJECT(ds_confluent_store_t, *s);
   s->elem_size = elem_size;
   s->free_list = CE;
   s->context = context != NULL ? context : ds_default_context();
@@ -35,61 +37,64 @@ void ds_confluent_store_destroy(ds_confluent_store_t *s) {
   ds_context_free(s->context, s->size);
   ds_context_free(s->context, s->refs);
   ds_context_free(s->context, s->height);
-  ds_context_free(s->context, s->work);
-  memset(s, 0, sizeof(*s));
+  DS_RESET_OBJECT(ds_confluent_store_t, *s);
 }
 
 size_t ds_confluent_store_nodes(const ds_confluent_store_t *s) {
   return s == NULL ? 0 : s->live;
 }
 
-void ds_confluent_retain(ds_confluent_store_t *s, size_t list) {
-  if (s != NULL && list != CE) {
+static bool cl_valid(const ds_confluent_store_t *s, size_t list) {
+  return list == CE || (list < s->nodes && s->refs[list] > 0);
+}
+
+ds_status_t ds_confluent_retain(ds_confluent_store_t *s, size_t list) {
+  if (s == NULL) {
+    return DS_ERR_NULL;
+  }
+  if (!cl_valid(s, list)) {
+    return DS_ERR_RANGE;
+  }
+  if (list != CE) {
+    if (s->refs[list] == (size_t)-1) {
+      return DS_ERR_OVERFLOW;
+    }
     s->refs[list]++;
+  }
+  return DS_OK;
+}
+
+/* Once a node loses its last reference its length slot is available as
+ * a link. Shared children enter this list exactly once. */
+static void cl_drop(ds_confluent_store_t *s, size_t v, size_t *top) {
+  if (v != CE && --s->refs[v] == 0) {
+    s->size[v] = *top;
+    *top = v;
   }
 }
 
 void ds_confluent_release(ds_confluent_store_t *s, size_t list) {
-  size_t top = 0;
-  if (s == NULL || list == CE) {
+  size_t top = CE;
+  if (s == NULL || !cl_valid(s, list)) {
     return;
   }
-  if (s->work_capacity == 0) {
-    s->work = (size_t *)ds_context_alloc(s->context, 64 * sizeof(size_t));
-    if (s->work == NULL) {
-      return; /* out of memory: leak rather than corrupt */
-    }
-    s->work_capacity = 64;
-  }
-  s->work[top++] = list;
-  while (top > 0) {
-    size_t t = s->work[--top];
-    size_t k;
-    size_t child[2];
-    if (--s->refs[t] > 0) {
-      continue;
-    }
-    child[0] = s->left[t];
-    child[1] = s->right[t];
-    for (k = 0; k < 2; k++) {
-      if (child[k] == CE) {
-        continue;
-      }
-      if (top == s->work_capacity) {
-        size_t *w = (size_t *)ds_context_realloc(
-            s->context, s->work, 2 * s->work_capacity * sizeof(size_t));
-        if (w == NULL) {
-          continue; /* leak this subtree */
-        }
-        s->work = w;
-        s->work_capacity *= 2;
-      }
-      s->work[top++] = child[k];
-    }
-    s->left[t] = s->free_list;
-    s->free_list = t;
+  cl_drop(s, list, &top);
+  while (top != CE) {
+    size_t v = top;
+    top = s->size[v];
+    cl_drop(s, s->left[v], &top);
+    cl_drop(s, s->right[v], &top);
+    s->left[v] = s->free_list;
+    s->free_list = v;
     s->live--;
   }
+}
+
+static size_t cl_hold(cl_t *c, size_t v) {
+  if (c->st == DS_OK) {
+    c->st = ds_confluent_retain(c->s, v);
+  }
+  return c->st == DS_OK ? v : CE;
 }
 
 static size_t cl_size(const ds_confluent_store_t *s, size_t t) {
@@ -101,22 +106,23 @@ static unsigned cl_h(const ds_confluent_store_t *s, size_t t) {
 }
 
 size_t ds_confluent_length(const ds_confluent_store_t *s, size_t list) {
-  return s == NULL ? 0 : cl_size(s, list);
+  return s == NULL || !cl_valid(s, list) ? 0 : cl_size(s, list);
 }
 
 unsigned ds_confluent_height(const ds_confluent_store_t *s, size_t list) {
-  return s == NULL ? 0u : cl_h(s, list);
+  return s == NULL || !cl_valid(s, list) ? 0u : cl_h(s, list);
 }
 
 static ds_status_t cl_grow(ds_confluent_store_t *s) {
   size_t nc = s->capacity < 8 ? 16 : s->capacity * 2;
   void *p;
-  if (nc > (size_t)-1 / (s->elem_size > sizeof(size_t) ? s->elem_size
-                                                       : sizeof(size_t))) {
+  if (nc <= s->capacity || nc > (size_t)-1 / s->elem_size ||
+      nc > (size_t)-1 / sizeof(size_t)) {
     return DS_ERR_OVERFLOW;
   }
 #define CL_GROW(field, type)                                                  \
-  p = ds_context_realloc(s->context, s->field, nc * sizeof(type));            \
+  p = ds_context_resize_array(                                                \
+      s->context, s->field, s->capacity, nc, sizeof(type));                   \
   if (p == NULL) {                                                            \
     return DS_ERR_ALLOC;                                                      \
   }                                                                           \
@@ -127,7 +133,8 @@ static ds_status_t cl_grow(ds_confluent_store_t *s) {
   CL_GROW(refs, size_t);
   CL_GROW(height, unsigned char);
 #undef CL_GROW
-  p = ds_context_realloc(s->context, s->value, nc * s->elem_size);
+  p = ds_context_resize_array(
+      s->context, s->value, s->capacity, nc, s->elem_size);
   if (p == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -146,7 +153,8 @@ static size_t cl_mk(cl_t *c, size_t l, const void *src_ext, size_t src_node,
   size_t sr = cl_size(s, r);
   unsigned hl = cl_h(s, l);
   unsigned hr = cl_h(s, r);
-  if (c->st == DS_OK && sl > (size_t)-1 - 1 - sr) {
+  if (c->st == DS_OK && (sl >= (size_t)-1 - sr || hl >= UCHAR_MAX ||
+                         hr >= UCHAR_MAX)) {
     c->st = DS_ERR_OVERFLOW;
   }
   if (c->st == DS_OK && s->free_list == CE && s->nodes == s->capacity) {
@@ -185,11 +193,16 @@ static size_t cl_balance(cl_t *c, size_t l, const void *src_ext,
   unsigned hl = cl_h(s, l);
   unsigned hr = cl_h(s, r);
   size_t res;
+  if (c->st != DS_OK) {
+    ds_confluent_release(s, l);
+    ds_confluent_release(s, r);
+    return CE;
+  }
   if (hl > hr + 1) {
     size_t ll = s->left[l];
     size_t lr = s->right[l];
-    ds_confluent_retain(s, ll);
-    ds_confluent_retain(s, lr);
+    ll = cl_hold(c, ll);
+    lr = cl_hold(c, lr);
     if (cl_h(s, ll) >= cl_h(s, lr)) {
       size_t right = cl_mk(c, lr, src_ext, src_node, r);
       res = cl_mk(c, ll, NULL, l, right);
@@ -198,8 +211,8 @@ static size_t cl_balance(cl_t *c, size_t l, const void *src_ext,
       size_t lrr = s->right[lr];
       size_t a;
       size_t b;
-      ds_confluent_retain(s, lrl);
-      ds_confluent_retain(s, lrr);
+      lrl = cl_hold(c, lrl);
+      lrr = cl_hold(c, lrr);
       a = cl_mk(c, ll, NULL, l, lrl);
       b = cl_mk(c, lrr, src_ext, src_node, r);
       res = cl_mk(c, a, NULL, lr, b);
@@ -211,8 +224,8 @@ static size_t cl_balance(cl_t *c, size_t l, const void *src_ext,
   if (hr > hl + 1) {
     size_t rl = s->left[r];
     size_t rr = s->right[r];
-    ds_confluent_retain(s, rl);
-    ds_confluent_retain(s, rr);
+    rl = cl_hold(c, rl);
+    rr = cl_hold(c, rr);
     if (cl_h(s, rr) >= cl_h(s, rl)) {
       size_t left = cl_mk(c, l, src_ext, src_node, rl);
       res = cl_mk(c, left, NULL, r, rr);
@@ -221,8 +234,8 @@ static size_t cl_balance(cl_t *c, size_t l, const void *src_ext,
       size_t rlr = s->right[rl];
       size_t a;
       size_t b;
-      ds_confluent_retain(s, rll);
-      ds_confluent_retain(s, rlr);
+      rll = cl_hold(c, rll);
+      rlr = cl_hold(c, rlr);
       a = cl_mk(c, l, src_ext, src_node, rll);
       b = cl_mk(c, rlr, NULL, r, rr);
       res = cl_mk(c, a, NULL, rl, b);
@@ -241,12 +254,17 @@ static size_t cl_join(cl_t *c, size_t l, const void *src_ext, size_t src_node,
   unsigned hl = cl_h(s, l);
   unsigned hr = cl_h(s, r);
   size_t res;
+  if (c->st != DS_OK) {
+    ds_confluent_release(s, l);
+    ds_confluent_release(s, r);
+    return CE;
+  }
   if (hl > hr + 1) {
     size_t ll = s->left[l];
     size_t lr = s->right[l];
     size_t t;
-    ds_confluent_retain(s, ll);
-    ds_confluent_retain(s, lr);
+    ll = cl_hold(c, ll);
+    lr = cl_hold(c, lr);
     t = cl_join(c, lr, src_ext, src_node, r);
     res = cl_balance(c, ll, NULL, l, t);
     ds_confluent_release(s, l);
@@ -256,8 +274,8 @@ static size_t cl_join(cl_t *c, size_t l, const void *src_ext, size_t src_node,
     size_t rl = s->left[r];
     size_t rr = s->right[r];
     size_t t;
-    ds_confluent_retain(s, rl);
-    ds_confluent_retain(s, rr);
+    rl = cl_hold(c, rl);
+    rr = cl_hold(c, rr);
     t = cl_join(c, l, src_ext, src_node, rl);
     res = cl_balance(c, t, NULL, r, rr);
     ds_confluent_release(s, r);
@@ -278,13 +296,11 @@ static void cl_split(cl_t *c, size_t t, size_t i, size_t *L, size_t *R) {
   if (i <= sl) {
     size_t rp;
     cl_split(c, s->left[t], i, L, &rp);
-    ds_confluent_retain(s, s->right[t]);
-    *R = cl_join(c, rp, NULL, t, s->right[t]);
+    *R = cl_join(c, rp, NULL, t, cl_hold(c, s->right[t]));
   } else {
     size_t lp;
     cl_split(c, s->right[t], i - sl - 1, &lp, R);
-    ds_confluent_retain(s, s->left[t]);
-    *L = cl_join(c, s->left[t], NULL, t, lp);
+    *L = cl_join(c, cl_hold(c, s->left[t]), NULL, t, lp);
   }
 }
 
@@ -320,10 +336,6 @@ static ds_status_t cl_finish(cl_t *c, size_t res, size_t *out) {
   return DS_OK;
 }
 
-static bool cl_valid(const ds_confluent_store_t *s, size_t list) {
-  return list == CE || (list < s->nodes && s->refs[list] > 0);
-}
-
 static size_t cl_build(cl_t *c, const unsigned char *elems, size_t lo,
                        size_t hi) {
   size_t mid;
@@ -349,15 +361,17 @@ ds_status_t ds_confluent_from_array(ds_confluent_store_t *s, const void *elems,
   if (count > (size_t)-1 / s->elem_size) {
     return DS_ERR_OVERFLOW;
   }
+  if (count == 0) {
+    *out = CE;
+    return DS_OK;
+  }
   /* the input may live in this store; copy it first */
-  copy =
-      (unsigned char *)ds_context_alloc(s->context, count * s->elem_size + 1);
+  copy = (unsigned char *)ds_context_alloc_array(s->context, count,
+                                                 s->elem_size);
   if (copy == NULL) {
     return DS_ERR_ALLOC;
   }
-  if (count > 0) {
-    memcpy(copy, elems, count * s->elem_size);
-  }
+  memcpy(copy, elems, count * s->elem_size);
   c.s = s;
   c.st = DS_OK;
   res = cl_build(&c, copy, 0, count);
@@ -389,18 +403,16 @@ static size_t cl_set(cl_t *c, size_t t, size_t i, const void *elem) {
   size_t sl = cl_size(s, s->left[t]);
   if (i < sl) {
     size_t nl = cl_set(c, s->left[t], i, elem);
-    ds_confluent_retain(s, s->right[t]);
-    return cl_mk(c, nl, NULL, t, s->right[t]);
+    return cl_mk(c, nl, NULL, t, cl_hold(c, s->right[t]));
   }
   if (i == sl) {
-    ds_confluent_retain(s, s->left[t]);
-    ds_confluent_retain(s, s->right[t]);
-    return cl_mk(c, s->left[t], elem, CE, s->right[t]);
+    size_t l = cl_hold(c, s->left[t]);
+    size_t r = cl_hold(c, s->right[t]);
+    return cl_mk(c, l, elem, CE, r);
   }
   {
     size_t nr = cl_set(c, s->right[t], i - sl - 1, elem);
-    ds_confluent_retain(s, s->left[t]);
-    return cl_mk(c, s->left[t], NULL, t, nr);
+    return cl_mk(c, cl_hold(c, s->left[t]), NULL, t, nr);
   }
 }
 
@@ -449,6 +461,9 @@ ds_status_t ds_confluent_insert(ds_confluent_store_t *s, size_t list,
   if (!cl_valid(s, list) || index > cl_size(s, list)) {
     return DS_ERR_RANGE;
   }
+  if (cl_size(s, list) == (size_t)-1) {
+    return DS_ERR_OVERFLOW;
+  }
   e = cl_copy_elem(s, elem);
   if (e == NULL) {
     return DS_ERR_ALLOC;
@@ -468,7 +483,7 @@ ds_status_t ds_confluent_push_front(ds_confluent_store_t *s, size_t list,
 
 ds_status_t ds_confluent_push_back(ds_confluent_store_t *s, size_t list,
                                    const void *elem, size_t *out) {
-  return ds_confluent_insert(s, list, s == NULL ? 0 : cl_size(s, list), elem,
+  return ds_confluent_insert(s, list, ds_confluent_length(s, list), elem,
                              out);
 }
 
@@ -508,8 +523,8 @@ ds_status_t ds_confluent_concat(ds_confluent_store_t *s, size_t a, size_t b,
   }
   c.s = s;
   c.st = DS_OK;
-  ds_confluent_retain(s, a);
-  ds_confluent_retain(s, b);
+  a = cl_hold(&c, a);
+  b = cl_hold(&c, b);
   return cl_finish(&c, cl_join2(&c, a, b), out);
 }
 
@@ -521,6 +536,9 @@ ds_status_t ds_confluent_split(ds_confluent_store_t *s, size_t list,
   size_t r;
   if (s == NULL || out_left == NULL || out_right == NULL) {
     return DS_ERR_NULL;
+  }
+  if (out_left == out_right) {
+    return DS_ERR_INVALID;
   }
   if (!cl_valid(s, list) || index > cl_size(s, list)) {
     return DS_ERR_RANGE;
@@ -578,6 +596,9 @@ ds_status_t ds_confluent_read(const ds_confluent_store_t *s, size_t list,
   }
   if (count == 0) {
     return DS_OK;
+  }
+  if (count > (size_t)-1 / s->elem_size) {
+    return DS_ERR_OVERFLOW;
   }
   /* descend to position `from`, stacking the nodes still to visit */
   while (t != CE) {

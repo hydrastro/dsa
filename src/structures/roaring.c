@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/word.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/roaring.h>
@@ -162,13 +163,13 @@ static void rc_expand(const rc_t *c, unsigned long *w) {
 static ds_status_t rc_from_words(ds_context_t *ctx, rc_t *c,
                                  const unsigned long *w, size_t card) {
   rc_t n;
-  memset(&n, 0, sizeof(n));
+  DS_RESET_OBJECT(rc_t, n);
   n.cardinality = card;
   if (card <= RB_ARRAY_MAX) {
     unsigned long pos = bm_next(w, 0, 1);
     n.kind = DS_ROARING_ARRAY;
-    n.values = (unsigned short *)ds_context_alloc(
-        ctx, (card == 0 ? 1 : card) * sizeof(unsigned short));
+    n.values = (unsigned short *)ds_context_alloc_array(
+        ctx, card == 0 ? 1 : card, sizeof(unsigned short));
     if (n.values == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -213,8 +214,8 @@ static ds_status_t rc_unpack(ds_context_t *ctx, rc_t *c) {
   if (card > RB_ARRAY_MAX) {
     return rc_array_to_bitmap(ctx, c); /* rc_expand handles runs */
   }
-  a = (unsigned short *)ds_context_alloc(ctx, (card == 0 ? 1 : card) *
-                                                  sizeof(unsigned short));
+  a = (unsigned short *)ds_context_alloc_array(
+      ctx, card == 0 ? 1 : card, sizeof(unsigned short));
   if (a == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -278,8 +279,9 @@ static ds_status_t rc_run_reserve(ds_context_t *ctx, rc_t *c, size_t need) {
   if (cap > (size_t)-1 / sizeof(unsigned short) / 2) {
     return DS_ERR_OVERFLOW;
   }
-  v = (unsigned short *)ds_context_realloc(ctx, c->values,
-                                           2 * cap * sizeof(unsigned short));
+  v = (unsigned short *)ds_context_resize(
+      ctx, c->values, 2 * c->capacity * sizeof(unsigned short),
+      2 * cap * sizeof(unsigned short));
   if (v == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -396,8 +398,8 @@ static ds_status_t rc_add(ds_context_t *ctx, rc_t *c, unsigned v) {
         if (cap > RB_ARRAY_MAX) {
           cap = RB_ARRAY_MAX;
         }
-        a = (unsigned short *)ds_context_realloc(ctx, c->values,
-                                                 cap * sizeof(unsigned short));
+        a = (unsigned short *)ds_context_resize_array(
+            ctx, c->values, c->capacity, cap, sizeof(unsigned short));
         if (a == NULL) {
           return DS_ERR_ALLOC;
         }
@@ -552,8 +554,8 @@ static ds_status_t rc_clone(ds_context_t *ctx, const rc_t *src, rc_t *dst) {
     memcpy(dst->bits, src->bits, RB_BITMAP_BYTES);
   } else {
     size_t n = src->kind == DS_ROARING_RUN ? 2 * src->count : src->count;
-    dst->values = (unsigned short *)ds_context_alloc(
-        ctx, (n == 0 ? 1 : n) * sizeof(unsigned short));
+    dst->values = (unsigned short *)ds_context_alloc_array(
+        ctx, n == 0 ? 1 : n, sizeof(unsigned short));
     if (dst->values == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -585,14 +587,14 @@ static ds_status_t dir_reserve(ds_roaring_t *r, size_t need) {
   if (cap > (size_t)-1 / sizeof(rc_t)) {
     return DS_ERR_OVERFLOW;
   }
-  k = (unsigned short *)ds_context_realloc(r->context, r->keys,
-                                           cap * sizeof(unsigned short));
+  k = (unsigned short *)ds_context_resize_array(
+      r->context, r->keys, r->size, cap, sizeof(unsigned short));
   if (k == NULL) {
     return DS_ERR_ALLOC;
   }
   r->keys = k; /* a larger key array is harmless if the next step fails */
-  c = (rc_t *)ds_context_realloc(r->context, r->containers,
-                                 cap * sizeof(rc_t));
+  c = (rc_t *)ds_context_resize_array(
+      r->context, r->containers, r->size, cap, sizeof(rc_t));
   if (c == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -611,7 +613,7 @@ static ds_status_t dir_insert(ds_roaring_t *r, size_t pos, unsigned key) {
   memmove(r->containers + pos + 1, r->containers + pos,
           (r->size - pos) * sizeof(rc_t));
   r->keys[pos] = (unsigned short)key;
-  memset(&r->containers[pos], 0, sizeof(rc_t));
+  DS_RESET_OBJECT(rc_t, r->containers[pos]);
   r->containers[pos].kind = DS_ROARING_ARRAY;
   r->size++;
   return DS_OK;
@@ -916,7 +918,7 @@ static ds_status_t rc_from_runs(ds_context_t *ctx, rc_t *out,
                                 const unsigned short *runs, size_t n,
                                 size_t card) {
   size_t i, k = 0;
-  memset(out, 0, sizeof(*out));
+  DS_RESET_OBJECT(rc_t, *out);
   out->kind = DS_ROARING_ARRAY;
   if (card == 0) {
     return DS_OK;
@@ -924,8 +926,8 @@ static ds_status_t rc_from_runs(ds_context_t *ctx, rc_t *out,
   out->cardinality = card;
   if (rc_run_bytes(n) < rc_plain_bytes(card)) {
     out->kind = DS_ROARING_RUN;
-    out->values = (unsigned short *)ds_context_alloc(
-        ctx, 2 * n * sizeof(unsigned short));
+    out->values = (unsigned short *)ds_context_alloc_array(
+        ctx, n, 2 * sizeof(unsigned short));
     if (out->values == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -934,7 +936,8 @@ static ds_status_t rc_from_runs(ds_context_t *ctx, rc_t *out,
     out->capacity = n;
   } else if (card <= RB_ARRAY_MAX) {
     out->values =
-        (unsigned short *)ds_context_alloc(ctx, card * sizeof(unsigned short));
+        (unsigned short *)ds_context_alloc_array(
+            ctx, card, sizeof(unsigned short));
     if (out->values == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -968,7 +971,7 @@ static ds_status_t rc_from_runs(ds_context_t *ctx, rc_t *out,
 static ds_status_t rc_best_from_words(ds_context_t *ctx, rc_t *out,
                                       const unsigned long *w, size_t card) {
   size_t nr;
-  memset(out, 0, sizeof(*out));
+  DS_RESET_OBJECT(rc_t, *out);
   out->kind = DS_ROARING_ARRAY;
   if (card == 0) {
     return DS_OK;
@@ -976,8 +979,8 @@ static ds_status_t rc_best_from_words(ds_context_t *ctx, rc_t *out,
   nr = bm_runs(w);
   if (rc_run_bytes(nr) < rc_plain_bytes(card)) {
     unsigned long p = bm_next(w, 0, 1);
-    out->values = (unsigned short *)ds_context_alloc(
-        ctx, 2 * nr * sizeof(unsigned short));
+    out->values = (unsigned short *)ds_context_alloc_array(
+        ctx, nr, 2 * sizeof(unsigned short));
     if (out->values == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -1026,7 +1029,7 @@ static ds_status_t rb_pair_runs(ds_context_t *ctx, const rc_t *a,
   unsigned short *runbuf = tmp;
   const rc_t *run = a->kind == DS_ROARING_RUN ? a : b;
   const rc_t *other = run == a ? b : a;
-  memset(out, 0, sizeof(*out));
+  DS_RESET_OBJECT(rc_t, *out);
   out->kind = DS_ROARING_ARRAY;
   if (other->kind == DS_ROARING_BITMAP) {
     /* on a copy of the bitmap, a word range at a time per run */
@@ -1075,7 +1078,8 @@ static ds_status_t rb_pair_runs(ds_context_t *ctx, const rc_t *a,
       return DS_OK;
     }
     out->values =
-        (unsigned short *)ds_context_alloc(ctx, n * sizeof(unsigned short));
+        (unsigned short *)ds_context_alloc_array(
+            ctx, n, sizeof(unsigned short));
     if (out->values == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -1116,7 +1120,7 @@ static ds_status_t rb_pair(ds_context_t *ctx, const rc_t *a, const rc_t *b,
   if (a->kind == DS_ROARING_RUN || b->kind == DS_ROARING_RUN) {
     return rb_pair_runs(ctx, a, b, op, scratch, out);
   }
-  memset(out, 0, sizeof(*out));
+  DS_RESET_OBJECT(rc_t, *out);
   out->kind = DS_ROARING_ARRAY;
   if (a->kind == DS_ROARING_ARRAY && b->kind == DS_ROARING_ARRAY) {
     unsigned short *tmp = (unsigned short *)scratch;
@@ -1126,7 +1130,8 @@ static ds_status_t rb_pair(ds_context_t *ctx, const rc_t *a, const rc_t *b,
         return DS_OK;
       }
       out->values =
-          (unsigned short *)ds_context_alloc(ctx, n * sizeof(unsigned short));
+          (unsigned short *)ds_context_alloc_array(
+              ctx, n, sizeof(unsigned short));
       if (out->values == NULL) {
         return DS_ERR_ALLOC;
       }
@@ -1250,7 +1255,7 @@ ds_status_t ds_roaring_combine(const ds_roaring_t *a, const ds_roaring_t *b,
     rc_t c;
     unsigned key;
     bool keep;
-    memset(&c, 0, sizeof(c));
+    DS_RESET_OBJECT(rc_t, c);
     if (j == b->size || (i < a->size && a->keys[i] < b->keys[j])) {
       key = (unsigned)a->keys[i];
       keep = op != DS_ROARING_AND;
@@ -1396,8 +1401,8 @@ ds_status_t ds_roaring_optimize(ds_roaring_t *r) {
     } else if (c->kind == DS_ROARING_RUN && plain < run_bytes) {
       st = rc_unpack(r->context, c);
     } else if (c->kind == DS_ROARING_ARRAY && c->capacity > c->count) {
-      unsigned short *a = (unsigned short *)ds_context_realloc(
-          r->context, c->values, c->count * sizeof(unsigned short));
+      unsigned short *a = (unsigned short *)ds_context_resize_array(
+          r->context, c->values, c->count, c->count, sizeof(unsigned short));
       if (a != NULL) {
         c->values = a;
         c->capacity = c->count;

@@ -25,7 +25,10 @@
  *   ds_fst_t            finite state transducer (deterministic, with an
  *                       output string per transition and per final state)
  *
- * Memory comes from the ds_context_t given at init; structs are public.
+ * Memory comes from the ds_context_t given at init. A failed state
+ * addition preserves existing states and transitions and leaves the
+ * output ID untouched. Internal arrays can move even on failure. Keep
+ * state IDs across updates, never pointers into the arrays.
  */
 
 #include <dsa/core/context.h>

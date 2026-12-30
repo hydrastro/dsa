@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/alternating_tm.h>
 #include <dsa/algorithms/game.h>
 #include <dsa/algorithms/hash.h>
@@ -52,7 +53,8 @@ static ds_status_t at_reserve(at_store_t *s, size_t more) {
       }
       cap *= 2;
     }
-    b = (unsigned char *)ds_context_realloc(s->context, s->bytes, cap);
+    b = (unsigned char *)ds_context_resize(
+        s->context, s->bytes, s->used, cap);
     if (b == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -68,7 +70,8 @@ static ds_status_t at_reserve(at_store_t *s, size_t more) {
     if (cap > (size_t)-1 / sizeof(size_t)) {
       return DS_ERR_OVERFLOW;
     }
-    a = (size_t *)ds_context_realloc(s->context, s->at, cap * sizeof(size_t));
+    a = (size_t *)ds_context_resize_array(
+        s->context, s->at, s->at_cap, cap, sizeof(size_t));
     if (a == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -175,7 +178,8 @@ static ds_status_t at_edge(at_graph_t *g, ds_context_t *ctx, size_t to) {
     if (cap > (size_t)-1 / sizeof(size_t)) {
       return DS_ERR_OVERFLOW;
     }
-    p = (size_t *)ds_context_realloc(ctx, g->succ, cap * sizeof(size_t));
+    p = (size_t *)ds_context_resize_array(
+        ctx, g->succ, g->edges, cap, sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -197,7 +201,8 @@ static ds_status_t at_offset(at_graph_t *g, ds_context_t *ctx, size_t i,
     if (cap > (size_t)-1 / sizeof(size_t)) {
       return DS_ERR_OVERFLOW;
     }
-    p = (size_t *)ds_context_realloc(ctx, g->offset, cap * sizeof(size_t));
+    p = (size_t *)ds_context_resize_array(
+        ctx, g->offset, g->offset_cap, cap, sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -291,7 +296,7 @@ void ds_atm_options_init(ds_atm_options_t *options) {
 static ds_status_t at_buffer(ds_context_t *ctx, unsigned char **p, size_t *cap,
                              size_t n) {
   if (n > *cap) {
-    unsigned char *q = (unsigned char *)ds_context_realloc(ctx, *p, n);
+    unsigned char *q = (unsigned char *)ds_context_resize(ctx, *p, *cap, n);
     if (q == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -465,7 +470,7 @@ ds_status_t ds_atm_accepts(ds_tm_t *tm, const unsigned char *input,
   if (o.max_configs > (size_t)-1 / 4 / sizeof(size_t)) {
     return DS_ERR_INVALID;
   }
-  memset(&r, 0, sizeof(r));
+  DS_RESET_OBJECT(at_run_t, r);
   r.tm = tm;
   r.store.context = tm->context;
   r.space = o.space;
@@ -490,8 +495,10 @@ ds_status_t ds_atm_accepts(ds_tm_t *tm, const unsigned char *input,
       st = at_offset(&r.graph, tm->context, n + 1, r.graph.edges);
     }
     if (st == DS_OK) {
-      kind = (unsigned char *)ds_context_alloc(tm->context, n + 1);
-      rank = (size_t *)ds_context_alloc(tm->context, (n + 1) * sizeof(size_t));
+      kind = (unsigned char *)ds_context_alloc_array_extra(
+          tm->context, n, 1, 1);
+      rank = (size_t *)ds_context_alloc_array_extra(
+          tm->context, n, 1, sizeof(size_t));
       if (kind == NULL || rank == NULL) {
         st = DS_ERR_ALLOC;
       }

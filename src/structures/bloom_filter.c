@@ -82,8 +82,8 @@ static ds_bloom_filter_t *bloom_create_internal(size_t num_bits,
   filter->num_words = num_words;
   filter->num_hashes = num_hashes;
   filter->num_items = 0;
-  filter->words = (unsigned long *)ds_context_alloc(
-      context, num_words * sizeof(unsigned long));
+  filter->words = (unsigned long *)ds_context_alloc_array(
+      context, num_words, sizeof(unsigned long));
   if (filter->words == NULL) {
     ds_context_free(context, filter);
     return NULL;

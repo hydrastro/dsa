@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/structures/wb_tree.h>
 #include <string.h>
 
@@ -34,7 +35,7 @@ ds_status_t ds_wb_tree_init(ds_wb_tree_t *t, size_t elem_size,
       gamma_num * delta_den >= delta_num * gamma_den) {
     return DS_ERR_INVALID;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_wb_tree_t, *t);
   t->root = WB_NONE;
   t->free_list = WB_NONE;
   t->elem_size = elem_size;
@@ -80,22 +81,26 @@ static ds_status_t wb_node(ds_wb_tree_t *t, const void *elem, size_t *out) {
           cap > ((size_t)-1) / sizeof(size_t)) {
         return DS_ERR_OVERFLOW;
       }
-      p = ds_context_realloc(t->context, t->data, cap * t->elem_size);
+      p = ds_context_resize_array(
+          t->context, t->data, t->capacity, cap, t->elem_size);
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->data = (unsigned char *)p;
-      p = ds_context_realloc(t->context, t->left, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          t->context, t->left, t->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->left = (size_t *)p;
-      p = ds_context_realloc(t->context, t->right, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          t->context, t->right, t->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }
       t->right = (size_t *)p;
-      p = ds_context_realloc(t->context, t->size, cap * sizeof(size_t));
+      p = ds_context_resize_array(
+          t->context, t->size, t->capacity, cap, sizeof(size_t));
       if (p == NULL) {
         return DS_ERR_ALLOC;
       }

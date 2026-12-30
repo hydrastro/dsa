@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/graph_conn.h>
 #include <string.h>
 
@@ -16,7 +17,7 @@ ds_status_t ds_greverse_build(ds_greverse_t *r, const ds_gview_t *g,
   if (r == NULL || g == NULL || g->degree == NULL || g->edge == NULL) {
     return DS_ERR_NULL;
   }
-  memset(r, 0, sizeof(*r));
+  DS_RESET_OBJECT(ds_greverse_t, *r);
   r->context = context != NULL ? context : ds_default_context();
   n = g->vertex_count;
   for (v = 0; v < n; v++) {
@@ -32,9 +33,9 @@ ds_status_t ds_greverse_build(ds_greverse_t *r, const ds_gview_t *g,
   }
   r->offsets = (size_t *)ds_context_calloc(context, 2 * n + 2, sizeof(size_t));
   r->targets =
-      (size_t *)ds_context_alloc(context, (m > 0 ? m : 1) * sizeof(size_t));
+      (size_t *)ds_context_alloc_array(context, m > 0 ? m : 1, sizeof(size_t));
   r->weights =
-      (double *)ds_context_alloc(context, (m > 0 ? m : 1) * sizeof(double));
+      (double *)ds_context_alloc_array(context, m > 0 ? m : 1, sizeof(double));
   if (r->offsets == NULL || r->targets == NULL || r->weights == NULL) {
     ds_greverse_destroy(r);
     return DS_ERR_ALLOC;

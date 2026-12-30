@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/platform.h>
 #include <dsa/algorithms/hash.h>
 #include <dsa/structures/signature_file.h>
@@ -28,7 +29,7 @@ ds_status_t ds_signature_file_init(ds_signature_file_t *f, size_t m, size_t k,
   if (m < 8 || k == 0 || k > m || m > ((size_t)-1) / 2) {
     return DS_ERR_INVALID;
   }
-  memset(f, 0, sizeof(*f));
+  DS_RESET_OBJECT(ds_signature_file_t, *f);
   f->m = m;
   f->k = k;
   f->row_bytes = DS_BYTES_FOR_BITS(m);
@@ -109,7 +110,8 @@ ds_status_t ds_signature_file_add(ds_signature_file_t *f,
     if (cap <= f->capacity || cap > ((size_t)-1) / f->row_bytes) {
       return DS_ERR_OVERFLOW;
     }
-    p = ds_context_realloc(f->context, f->rows, cap * f->row_bytes);
+    p = ds_context_resize_array(
+        f->context, f->rows, f->capacity, cap, f->row_bytes);
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }

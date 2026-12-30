@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/algorithms/parallel_sim.h>
 #include <stdbool.h>
 #include <string.h>
@@ -321,7 +322,7 @@ ds_status_t ds_pram_find_roots_on(const ds_executor_t *ex,
   }
   j.n = n;
   j.tasks = ds_executor_tasks(ex, n);
-  buf = (size_t *)ds_context_alloc(context, (n + 1) * sizeof(size_t));
+  buf = (size_t *)ds_context_alloc_array_extra(context, n, 1, sizeof(size_t));
   j.flag = (unsigned char *)ds_context_calloc(context, j.tasks, 1);
   if (buf == NULL || j.flag == NULL) {
     ds_context_free(context, buf);
@@ -464,7 +465,7 @@ ds_status_t ds_pram_list_contract_rank_on(const ds_executor_t *ex,
   if (n > ((size_t)-1) / (9 * sizeof(size_t)) - 1) {
     return DS_ERR_OVERFLOW;
   }
-  memset(&j, 0, sizeof(j));
+  DS_RESET_OBJECT(pr_contract_t, j);
   tasks_max = ds_executor_tasks(ex, n);
   buf = (size_t *)ds_context_alloc(context, (8 * n + 1) * sizeof(size_t));
   offsets = (size_t *)ds_context_alloc(context, (2 * tasks_max + limit + 2) *
@@ -701,11 +702,11 @@ ds_status_t ds_pram_expr_eval_on(const ds_executor_t *ex, const size_t *left,
       return DS_ERR_INVALID;
     }
   }
-  memset(&j, 0, sizeof(j));
+  DS_RESET_OBJECT(pr_tree_t, j);
   tasks_max = ds_executor_tasks(ex, n);
   buf = (size_t *)ds_context_alloc(context,
                                    (6 * n + tasks_max + 1) * sizeof(size_t));
-  j.fa = (double *)ds_context_alloc(context, 2 * n * sizeof(double));
+  j.fa = (double *)ds_context_alloc_array(context, n, 2 * sizeof(double));
   j.left_child = (unsigned char *)ds_context_calloc(context, n, 1);
   if (buf == NULL || j.fa == NULL || j.left_child == NULL) {
     ds_context_free(context, buf);

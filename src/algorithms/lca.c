@@ -1,4 +1,6 @@
+#include "core/reset.h"
 #include <dsa/algorithms/lca.h>
+#include <dsa/core/checked.h>
 #include <string.h>
 
 #define LC_NONE DS_LCA_NONE
@@ -73,11 +75,11 @@ ds_status_t ds_lca_lifting_build(ds_lca_lifting_t *l, const size_t *parent,
   if (l == NULL || (n > 0 && parent == NULL)) {
     return DS_ERR_NULL;
   }
-  memset(l, 0, sizeof(*l));
+  DS_RESET_OBJECT(ds_lca_lifting_t, *l);
   l->n = n;
   l->context = context != NULL ? context : ds_default_context();
   l->levels = 1;
-  while (((size_t)1 << l->levels) < n) {
+  for (k = n == 0 ? 0 : n - 1; k > 1; k /= 2) {
     l->levels++;
   }
   if (n > ((size_t)-1) / sizeof(size_t) / (l->levels + 6)) {
@@ -189,15 +191,17 @@ ds_status_t ds_lca_euler_build(ds_lca_euler_t *e, const size_t *parent,
   if (e == NULL || (n > 0 && parent == NULL)) {
     return DS_ERR_NULL;
   }
-  memset(e, 0, sizeof(*e));
+  DS_RESET_OBJECT(ds_lca_euler_t, *e);
   e->n = n;
   e->context = context != NULL ? context : ds_default_context();
   if (n == 0) {
     return DS_OK;
   }
-  len = 2 * n; /* at most 2n - 1 positions per forest */
+  if (!ds_size_mul(2, n, &len)) { /* at most 2n - 1 positions */
+    return DS_ERR_OVERFLOW;
+  }
   e->levels = 1;
-  while (((size_t)1 << e->levels) <= len) {
+  for (k = len; k > 1; k /= 2) {
     e->levels++;
   }
   if (len > ((size_t)-1) / sizeof(size_t) / (e->levels + 8)) {
@@ -346,22 +350,23 @@ ds_status_t ds_lca_offline(const size_t *parent, size_t n, const size_t *qu,
   size_t top;
   size_t v;
   size_t w;
+  size_t slots;
   ds_status_t st;
   if ((n > 0 && parent == NULL) ||
       (q > 0 && (qu == NULL || qv == NULL || answers == NULL))) {
     return DS_ERR_NULL;
+  }
+  if (!ds_size_mul_add(n, 10, 2, &slots) ||
+      !ds_size_mul_add(q, 2, slots, &slots) ||
+      slots > (size_t)-1 / sizeof(size_t)) {
+    return DS_ERR_OVERFLOW;
   }
   for (i = 0; i < q; i++) {
     if (qu[i] >= n || qv[i] >= n) {
       return DS_ERR_RANGE;
     }
   }
-  if (n > ((size_t)-1) / sizeof(size_t) / 12 ||
-      q > ((size_t)-1) / sizeof(size_t) / 4) {
-    return DS_ERR_OVERFLOW;
-  }
-  off = (size_t *)ds_context_alloc(context,
-                                   (10 * n + 2 + 2 * q) * sizeof(size_t));
+  off = (size_t *)ds_context_alloc_array(context, slots, sizeof(*off));
   done = (unsigned char *)ds_context_calloc(context, n > 0 ? n : 1, 1);
   if (off == NULL || done == NULL) {
     ds_context_free(context, off);

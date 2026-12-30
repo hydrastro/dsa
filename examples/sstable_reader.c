@@ -30,9 +30,9 @@ static ds_status_t read_catalog(void *user, size_t offset, void *out,
 int main(int argc, char **argv) {
   ds_sstable_builder_t builder;
   ds_sstable_source_t source;
-  ds_sstable_t table;
-  ds_sstable_iter_t it;
-  catalog_file_t file;
+  ds_sstable_t table = {0};
+  ds_sstable_iter_t it = {0};
+  catalog_file_t file = {0};
   unsigned char *image = NULL;
   size_t length = 0, i, value_len;
   const unsigned char *value;
@@ -43,9 +43,6 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: %s OUTPUT.sst\n", argv[0]);
     return EXIT_FAILURE;
   }
-  memset(&table, 0, sizeof(table));
-  memset(&it, 0, sizeof(it));
-  memset(&file, 0, sizeof(file));
   st = ds_sstable_builder_init(&builder, 256, 4, 10, NULL);
   if (st != DS_OK) {
     return EXIT_FAILURE;

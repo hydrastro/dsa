@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include "core/coordinates.h"
 #include <dsa/structures/grid_file.h>
 #include <math.h>
@@ -93,12 +94,13 @@ static ds_status_t gf_append(ds_context_t *ctx, double **items, size_t **vals,
                              const double *item, size_t value) {
   if (*count == *cap) {
     size_t nc = *cap < 4 ? 4 : *cap * 2;
-    void *p = ds_context_realloc(ctx, *items, nc * width * sizeof(double));
+    void *p = ds_context_resize_array(
+        ctx, *items, *cap, nc, width * sizeof(double));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
     *items = (double *)p;
-    p = ds_context_realloc(ctx, *vals, nc * sizeof(size_t));
+    p = ds_context_resize_array(ctx, *vals, *cap, nc, sizeof(size_t));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -153,14 +155,14 @@ ds_status_t ds_fixed_grid_init(ds_fixed_grid_t *g, size_t dim,
     }
     n *= cells[a];
   }
-  memset(g, 0, sizeof(*g));
+  DS_RESET_OBJECT(ds_fixed_grid_t, *g);
   g->dim = dim;
   memcpy(g->domain, domain, 2 * dim * sizeof(double));
   memcpy(g->cells, cells, dim * sizeof(size_t));
   g->cell_count = n;
   g->context = context != NULL ? context : ds_default_context();
-  g->points = (double **)ds_context_calloc(context, n, sizeof(double *));
-  g->values = (size_t **)ds_context_calloc(context, n, sizeof(size_t *));
+  DS_ALLOC_ZEROED(double *, g->points, context, n);
+  DS_ALLOC_ZEROED(size_t *, g->values, context, n);
   g->count = (size_t *)ds_context_calloc(context, n, sizeof(size_t));
   g->capacity = (size_t *)ds_context_calloc(context, n, sizeof(size_t));
   if (g->points == NULL || g->values == NULL || g->count == NULL ||
@@ -188,7 +190,7 @@ void ds_fixed_grid_destroy(ds_fixed_grid_t *g) {
   ds_context_free(g->context, g->values);
   ds_context_free(g->context, g->count);
   ds_context_free(g->context, g->capacity);
-  memset(g, 0, sizeof(*g));
+  DS_RESET_OBJECT(ds_fixed_grid_t, *g);
 }
 
 size_t ds_fixed_grid_size(const ds_fixed_grid_t *g) {
@@ -353,10 +355,10 @@ ds_status_t ds_fixed_grid_nearest(const ds_fixed_grid_t *g,
     return DS_OK;
   }
   d = g->dim;
-  cand = (gf_cand_t *)ds_context_alloc(g->context,
-                                       g->cell_count * sizeof(gf_cand_t));
-  dk = (double *)ds_context_alloc(g->context, k * sizeof(double));
-  vk = (size_t *)ds_context_alloc(g->context, k * sizeof(size_t));
+  cand = (gf_cand_t *)ds_context_alloc_array(
+      g->context, g->cell_count, sizeof(gf_cand_t));
+  dk = (double *)ds_context_alloc_array(g->context, k, sizeof(double));
+  vk = (size_t *)ds_context_alloc_array(g->context, k, sizeof(size_t));
   if (cand == NULL || dk == NULL || vk == NULL) {
     ds_context_free(g->context, cand);
     ds_context_free(g->context, dk);
@@ -457,7 +459,8 @@ static ds_status_t gf_new_bucket(ds_grid_file_t *g, size_t *out) {
       size_t nc = g->bucket_capacity < 8 ? 8 : g->bucket_capacity * 2;
       void *p;
 #define GF_RE(field, type, per)                                               \
-  p = ds_context_realloc(g->context, g->field, nc * (per) * sizeof(type));    \
+  p = ds_context_resize_array(                                                \
+      g->context, g->field, g->bucket_capacity, nc, (per) * sizeof(type));    \
   if (p == NULL) {                                                            \
     return DS_ERR_ALLOC;                                                      \
   }                                                                           \
@@ -515,7 +518,7 @@ static ds_status_t gf_init_any(ds_grid_file_t *g, size_t dim, size_t width,
   if (dim == 0 || dim > GF_MAXD || bucket < 2) {
     return DS_ERR_INVALID;
   }
-  memset(g, 0, sizeof(*g));
+  DS_RESET_OBJECT(ds_grid_file_t, *g);
   g->dim = dim;
   g->width = width;
   g->bucket = bucket;
@@ -567,7 +570,7 @@ void ds_grid_file_destroy(ds_grid_file_t *g) {
   ds_context_free(g->context, g->values);
   ds_context_free(g->context, g->alive);
   ds_context_free(g->context, g->stamp);
-  memset(g, 0, sizeof(*g));
+  DS_RESET_OBJECT(ds_grid_file_t, *g);
   g->free_list = GF_NONE;
 }
 
@@ -605,14 +608,15 @@ static ds_status_t gf_refine(ds_grid_file_t *g, size_t a, double x) {
   ns = g->dir_size / (n + 1) * (n + 2);
   if (n == g->scale_capacity[a]) {
     size_t nc = n < 4 ? 8 : n * 2;
-    void *p = ds_context_realloc(g->context, g->scale[a], nc * sizeof(double));
+    void *p = ds_context_resize_array(
+        g->context, g->scale[a], n, nc, sizeof(double));
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }
     g->scale[a] = (double *)p;
     g->scale_capacity[a] = nc;
   }
-  nd = (size_t *)ds_context_alloc(g->context, ns * sizeof(size_t));
+  nd = (size_t *)ds_context_alloc_array(g->context, ns, sizeof(size_t));
   if (nd == NULL) {
     return DS_ERR_ALLOC;
   }
@@ -820,7 +824,7 @@ static ds_status_t gf_overflow(ds_grid_file_t *g, size_t b, gf_evict_t *ev) {
       if (best == d) {
         break; /* coinciding keys: an oversized bucket */
       }
-      p = ds_context_realloc(g->context, scratch, n * sizeof(double));
+      p = ds_context_resize(g->context, scratch, 0, n * sizeof(double));
       if (p == NULL) {
         st = DS_ERR_ALLOC;
         break;
@@ -920,14 +924,15 @@ static void gf_try_merge(ds_grid_file_t *g, size_t b) {
       {
         size_t need = g->count[b] + g->count[nb];
         if (need > g->capacity[b]) {
-          void *p = ds_context_realloc(g->context, g->items[b],
-                                       need * g->width * sizeof(double));
+          void *p = ds_context_resize_array(
+              g->context, g->items[b], g->count[b], need,
+              g->width * sizeof(double));
           if (p == NULL) {
             return;
           }
           g->items[b] = (double *)p;
-          p = ds_context_realloc(g->context, g->values[b],
-                                 need * sizeof(size_t));
+          p = ds_context_resize_array(
+              g->context, g->values[b], g->count[b], need, sizeof(size_t));
           if (p == NULL) {
             return;
           }
@@ -1091,10 +1096,10 @@ ds_status_t ds_grid_file_nearest(const ds_grid_file_t *g, const double *point,
     return DS_OK;
   }
   d = g->dim;
-  cand = (gf_cand_t *)ds_context_alloc(g->context,
-                                       g->buckets * sizeof(gf_cand_t));
-  dk = (double *)ds_context_alloc(g->context, k * sizeof(double));
-  vk = (size_t *)ds_context_alloc(g->context, k * sizeof(size_t));
+  cand = (gf_cand_t *)ds_context_alloc_array(
+      g->context, g->buckets, sizeof(gf_cand_t));
+  dk = (double *)ds_context_alloc_array(g->context, k, sizeof(double));
+  vk = (size_t *)ds_context_alloc_array(g->context, k, sizeof(size_t));
   if (cand == NULL || dk == NULL || vk == NULL) {
     ds_context_free(g->context, cand);
     ds_context_free(g->context, dk);
@@ -1369,7 +1374,7 @@ ds_status_t ds_grid_file2_init(ds_grid_file2_t *g, size_t dim, size_t bucket,
   if (page_cells < 4) {
     return DS_ERR_INVALID;
   }
-  memset(g, 0, sizeof(*g));
+  DS_RESET_OBJECT(ds_grid_file2_t, *g);
   g->page_cells = page_cells;
   g->bucket = bucket;
   g->context = context != NULL ? context : ds_default_context();
@@ -1404,7 +1409,7 @@ void ds_grid_file2_destroy(ds_grid_file2_t *g) {
   }
   ds_context_free(g->context, g->pages);
   ds_grid_file_destroy(&g->top);
-  memset(g, 0, sizeof(*g));
+  DS_RESET_OBJECT(ds_grid_file2_t, *g);
 }
 
 size_t ds_grid_file2_size(const ds_grid_file2_t *g) {
@@ -1456,8 +1461,8 @@ static ds_status_t gf2_split_page(ds_grid_file2_t *g, size_t b,
   if (best == d) {
     /* refine a top scale at the median of the page's points */
     ds_grid_file_t *pg = &g->pages[b];
-    double *vals = (double *)ds_context_alloc(g->context,
-                                              (pg->size + 1) * sizeof(double));
+    double *vals = (double *)ds_context_alloc_array_extra(
+        g->context, pg->size, 1, sizeof(double));
     double bspread = 0.0;
     size_t i;
     size_t j;
@@ -1545,8 +1550,9 @@ static ds_status_t gf2_split_page(ds_grid_file2_t *g, size_t b,
       while (ncap <= nb) {
         ncap *= 2;
       }
-      p = ds_context_realloc(g->context, g->pages,
-                             ncap * sizeof(ds_grid_file_t));
+      p = ds_context_resize_array(
+          g->context, g->pages, g->page_capacity, ncap,
+          sizeof(ds_grid_file_t));
       if (p == NULL) {
         st = DS_ERR_ALLOC;
       } else {
@@ -1723,13 +1729,13 @@ ds_status_t ds_mlgrid_file_init(ds_mlgrid_file_t *g, size_t dim, size_t bucket,
   if (dim == 0 || dim > GF_MAXD || bucket < 2 || max_layers > 64) {
     return DS_ERR_INVALID;
   }
-  memset(g, 0, sizeof(*g));
+  DS_RESET_OBJECT(ds_mlgrid_file_t, *g);
   g->dim = dim;
   g->bucket = bucket;
   g->max_layers = max_layers;
   g->context = context != NULL ? context : ds_default_context();
-  g->layer = (ds_grid_file_t *)ds_context_alloc(
-      context, max_layers * sizeof(ds_grid_file_t));
+  g->layer = (ds_grid_file_t *)ds_context_alloc_array(
+      context, max_layers, sizeof(ds_grid_file_t));
   return g->layer == NULL ? DS_ERR_ALLOC : DS_OK;
 }
 
@@ -1744,7 +1750,7 @@ void ds_mlgrid_file_destroy(ds_mlgrid_file_t *g) {
   ds_context_free(g->context, g->layer);
   ds_context_free(g->context, g->overflow);
   ds_context_free(g->context, g->overflow_values);
-  memset(g, 0, sizeof(*g));
+  DS_RESET_OBJECT(ds_mlgrid_file_t, *g);
 }
 
 size_t ds_mlgrid_file_size(const ds_mlgrid_file_t *g) {
@@ -1805,13 +1811,13 @@ ds_status_t ds_mlgrid_file_insert(ds_mlgrid_file_t *g, const double *box,
       return DS_ERR_INVALID;
     }
   }
-  memset(&ev, 0, sizeof(ev));
+  DS_RESET_OBJECT(gf_evict_t, ev);
   st = ml_place(g, box, value, 0, &ev);
   /* cascade: boxes cut by a split find the first layer they fit in */
   while (st == DS_OK && ev.count > 0) {
     gf_evict_t next;
     size_t i;
-    memset(&next, 0, sizeof(next));
+    DS_RESET_OBJECT(gf_evict_t, next);
     for (i = 0; i < ev.count && st == DS_OK; i++) {
       st = ml_place(g, ev.items + i * w, ev.values[i], 0, &next);
     }

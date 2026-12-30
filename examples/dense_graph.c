@@ -51,7 +51,10 @@ int main(void) {
 
   /* the same distances from Floyd-Warshall on the exported matrix */
   ds_adj_matrix_to_dense(&m, HUGE_VAL, 0.0, dense);
-  ds_gview_floyd_warshall(dense, N, NULL);
+  if (ds_gview_floyd_warshall(dense, N, NULL) != DS_OK) {
+    ds_adj_matrix_destroy(&m);
+    return EXIT_FAILURE;
+  }
   for (i = 0; i < N; i++) {
     if (dense[i] > dist[i] || dense[i] < dist[i]) {
       printf("mismatch at %lu\n", (unsigned long)i);

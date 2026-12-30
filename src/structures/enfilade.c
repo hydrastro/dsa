@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/stage.h>
 #include <dsa/structures/enfilade.h>
 #include <string.h>
@@ -30,7 +31,7 @@ ds_status_t ds_enfilade_init(ds_enfilade_t *e, size_t elem_size,
   if (elem_size == 0) {
     return DS_ERR_INVALID;
   }
-  memset(e, 0, sizeof(*e));
+  DS_RESET_OBJECT(ds_enfilade_t, *e);
   e->root = EN_NONE;
   e->free_list = EN_NONE;
   e->elem_size = elem_size;
@@ -146,7 +147,8 @@ static ds_status_t en_node(ds_enfilade_t *e, size_t *out) {
       return DS_ERR_OVERFLOW;
     }
 #define EN_GROW(field, type)                                                  \
-  p = ds_context_realloc(e->context, e->field, cap * sizeof(type));           \
+  p = ds_context_resize_array(                                                \
+      e->context, e->field, e->capacity, cap, sizeof(type));                  \
   if (p == NULL) {                                                            \
     return DS_ERR_ALLOC;                                                      \
   }                                                                           \
@@ -159,7 +161,8 @@ static ds_status_t en_node(ds_enfilade_t *e, size_t *out) {
     EN_GROW(parent, size_t)
     EN_GROW(prio, unsigned long)
 #undef EN_GROW
-    p = ds_context_realloc(e->context, e->data, cap * e->elem_size);
+    p = ds_context_resize_array(
+        e->context, e->data, e->capacity, cap, e->elem_size);
     if (p == NULL) {
       return DS_ERR_ALLOC;
     }

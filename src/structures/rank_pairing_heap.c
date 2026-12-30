@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/rank_pairing_heap.h>
 #include <string.h>
@@ -133,7 +134,7 @@ ds_status_t ds_rp_heap_init(ds_rp_heap_t *h, size_t item_size,
   if (h == NULL || compare == NULL) {
     return DS_ERR_NULL;
   }
-  memset(h, 0, sizeof(*h));
+  DS_RESET_OBJECT(ds_rp_heap_t, *h);
   if (item_size == 0 || (type != 1 && type != 2)) {
     return DS_ERR_INVALID;
   }

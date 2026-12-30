@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/euler_tour_tree.h>
 #include <string.h>
@@ -246,7 +247,7 @@ static bool ett_equal(const void *a, const void *b, void *user) {
 }
 
 static void ett_make_key(ett_key_t *k, size_t u, size_t v) {
-  memset(k, 0, sizeof(*k));
+  DS_RESET_OBJECT(ett_key_t, *k);
   k->a = u < v ? u : v;
   k->b = u < v ? v : u;
 }
@@ -268,7 +269,7 @@ static unsigned char *ett_find_edge(const ds_ett_t *t, size_t u, size_t v) {
 
 void ds_ett_config_init(ds_ett_config_t *config) {
   if (config != NULL) {
-    memset(config, 0, sizeof(*config));
+    DS_RESET_OBJECT(ds_ett_config_t, *config);
   }
 }
 
@@ -280,7 +281,7 @@ ds_status_t ds_ett_init(ds_ett_t *t, size_t n, const void *elems,
   if (t == NULL) {
     return DS_ERR_NULL;
   }
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_ett_t, *t);
   if (config == NULL) {
     ds_ett_config_init(&def);
     config = &def;
@@ -359,7 +360,7 @@ void ds_ett_destroy(ds_ett_t *t) {
   ds_map_destroy(&t->edge_map);
   ds_context_free(t->config.context, t->vertices);
   ds_context_free(t->config.context, t->scratch);
-  memset(t, 0, sizeof(*t));
+  DS_RESET_OBJECT(ds_ett_t, *t);
 }
 
 bool ds_ett_connected(const ds_ett_t *t, size_t u, size_t v) {

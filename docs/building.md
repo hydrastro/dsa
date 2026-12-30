@@ -20,6 +20,20 @@ generated Unicode tables and example executables all live under `build/`.
 `make clean` removes that directory. You can choose a separate output directory
 with `BUILD_DIR=build/debug`; use the same setting for each command in that build.
 
+## Source and binary versions
+
+`<dsa/core/version.h>` defines `DSA_VERSION_STRING` and `DSA_ABI_VERSION`.
+The corresponding library functions are `ds_version_string()` and
+`ds_abi_version()`. The source version also appears in `pkg-config --modversion dsa`.
+A program loading a library dynamically can compare the ABI value with its
+compiled header before passing any structs across the boundary.
+
+The ELF build installs `libdsa.so` as a relative link to
+`libdsa.so.<ABI>`. The dynamic loader looks up that ABI-specific filename.
+Keep both files together. For a linker with a different spelling of the
+shared library name option, override `SONAME_FLAGS`. Include the ABI number
+in that name. Recompile all consumers when changing public struct layouts.
+
 ## Byte width and checksums
 
 The full library targets eight-bit bytes. On a wider machine, select modules

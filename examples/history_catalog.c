@@ -174,12 +174,12 @@ static ds_status_t show_inventory(ds_history_t *history,
 }
 
 int main(int argc, char **argv) {
-  ds_history_ops_t ops;
+  ds_history_ops_t ops = {0};
   inventory_config_t config;
   ds_history_t *history = NULL, *reopened = NULL;
   ds_history_branch_t *main_branch, *draft;
   ds_history_keyed_merge_t merge;
-  ds_history_file_t archive;
+  ds_history_file_t archive = {0};
   ds_history_load_options_t limits;
   ds_status_t st, close_status;
   unsigned long marker_id;
@@ -188,8 +188,6 @@ int main(int argc, char **argv) {
     fprintf(stderr, "usage: %s OUTPUT.history\n", argv[0]);
     return EXIT_FAILURE;
   }
-  memset(&ops, 0, sizeof(ops));
-  memset(&archive, 0, sizeof(archive));
   ops.create_state = create_inventory;
   ops.clone_state = clone_inventory;
   ops.destroy_state = destroy_inventory;

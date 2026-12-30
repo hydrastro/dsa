@@ -1,3 +1,4 @@
+#include "core/reset.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/zdd.h>
 #include <string.h>
@@ -115,12 +116,8 @@ static const zdd_step_t *zdd_plan(unsigned op, size_t *steps) {
   }
 }
 
-static void *zdd_array(ds_context_t *ctx, void *p, size_t count, size_t size) {
-  size_t bytes;
-  if (!ds_size_mul(count == 0 ? 1 : count, size, &bytes)) {
-    return NULL;
-  }
-  return ds_context_realloc(ctx, p, bytes);
+static void *zdd_alloc(ds_context_t *ctx, size_t count, size_t size) {
+  return ds_context_alloc_array(ctx, count == 0 ? 1 : count, size);
 }
 
 static size_t zdd_hash3(size_t a, size_t b, size_t c) {
@@ -136,7 +133,7 @@ static size_t zdd_level(const ds_zdd_t *m, size_t n) {
 }
 
 static ds_status_t zdd_rehash(ds_zdd_t *m, size_t size) {
-  size_t *t = (size_t *)zdd_array(m->context, NULL, size, sizeof(size_t));
+  size_t *t = (size_t *)zdd_alloc(m->context, size, sizeof(size_t));
   size_t i;
   if (t == NULL) {
     return DS_ERR_ALLOC;
@@ -184,17 +181,24 @@ static ds_status_t zdd_mk(ds_zdd_t *m, size_t v, size_t lo, size_t hi,
   }
   if (m->nodes == m->capacity) {
     size_t cap = m->capacity * 2;
-    size_t *g = (size_t *)zdd_array(m->context, m->var, cap, sizeof(size_t));
+    size_t *g;
+    if (cap <= m->capacity || cap > (size_t)-1 / sizeof(size_t)) {
+      return DS_ERR_OVERFLOW;
+    }
+    g = (size_t *)ds_context_resize_array(
+        m->context, m->var, m->capacity, cap, sizeof(size_t));
     if (g == NULL) {
       return DS_ERR_ALLOC;
     }
     m->var = g;
-    g = (size_t *)zdd_array(m->context, m->low, cap, sizeof(size_t));
+    g = (size_t *)ds_context_resize_array(
+        m->context, m->low, m->capacity, cap, sizeof(size_t));
     if (g == NULL) {
       return DS_ERR_ALLOC;
     }
     m->low = g;
-    g = (size_t *)zdd_array(m->context, m->high, cap, sizeof(size_t));
+    g = (size_t *)ds_context_resize_array(
+        m->context, m->high, m->capacity, cap, sizeof(size_t));
     if (g == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -216,21 +220,22 @@ ds_status_t ds_zdd_init(ds_zdd_t *m, size_t vars, const size_t *order,
   if (m == NULL) {
     return DS_ERR_NULL;
   }
-  memset(m, 0, sizeof(*m));
+  DS_RESET_OBJECT(ds_zdd_t, *m);
   if (vars > ((size_t)-1) / 4) {
     return DS_ERR_OVERFLOW;
   }
   m->vars = vars;
   m->context = context != NULL ? context : ds_default_context();
-  m->level_of = (size_t *)zdd_array(context, NULL, 2 * vars, sizeof(size_t));
+  m->level_of = (size_t *)zdd_alloc(context, 2 * vars, sizeof(size_t));
   m->mark = (unsigned char *)ds_context_calloc(context, vars + 1, 1);
   m->capacity = 64;
-  m->var = (size_t *)zdd_array(context, NULL, m->capacity, sizeof(size_t));
-  m->low = (size_t *)zdd_array(context, NULL, m->capacity, sizeof(size_t));
-  m->high = (size_t *)zdd_array(context, NULL, m->capacity, sizeof(size_t));
+  m->var = (size_t *)zdd_alloc(context, m->capacity, sizeof(size_t));
+  m->low = (size_t *)zdd_alloc(context, m->capacity, sizeof(size_t));
+  m->high = (size_t *)zdd_alloc(context, m->capacity, sizeof(size_t));
   m->cache_size = (size_t)1 << ZDD_CACHE_BITS;
   m->cache =
-      (size_t *)zdd_array(context, NULL, 4 * m->cache_size, sizeof(size_t));
+      (size_t *)zdd_alloc(
+      context, 4 * m->cache_size, sizeof(size_t));
   if (m->level_of == NULL || m->mark == NULL || m->var == NULL ||
       m->low == NULL || m->high == NULL || m->cache == NULL) {
     ds_zdd_destroy(m);
@@ -275,7 +280,7 @@ void ds_zdd_destroy(ds_zdd_t *m) {
   ds_context_free(m->context, m->unique);
   ds_context_free(m->context, m->cache);
   ds_context_free(m->context, m->stack);
-  memset(m, 0, sizeof(*m));
+  DS_RESET_OBJECT(ds_zdd_t, *m);
 }
 
 /* ---- the operation engine ---- */
@@ -283,9 +288,14 @@ void ds_zdd_destroy(ds_zdd_t *m) {
 static ds_status_t zdd_push(ds_zdd_t *m, size_t *top, unsigned op, size_t f,
                             size_t g) {
   size_t *fr;
-  if ((*top + 1) * ZF > m->stack_capacity) {
+  if (*top >= m->stack_capacity / ZF) {
     size_t cap = m->stack_capacity < 64 * ZF ? 64 * ZF : m->stack_capacity * 2;
-    size_t *s = (size_t *)zdd_array(m->context, m->stack, cap, sizeof(size_t));
+    size_t *s;
+    if (cap <= m->stack_capacity || cap > (size_t)-1 / sizeof(size_t)) {
+      return DS_ERR_OVERFLOW;
+    }
+    s = (size_t *)ds_context_resize_array(
+        m->context, m->stack, m->stack_capacity, cap, sizeof(size_t));
     if (s == NULL) {
       return DS_ERR_ALLOC;
     }
@@ -608,8 +618,8 @@ ds_status_t ds_zdd_count(ds_zdd_t *m, size_t f, double *out) {
   if (f >= m->nodes) {
     return DS_ERR_RANGE;
   }
-  cnt = (double *)zdd_array(m->context, NULL, m->nodes, sizeof(double));
-  stack = (size_t *)zdd_array(m->context, NULL, m->nodes, sizeof(size_t));
+  cnt = (double *)zdd_alloc(m->context, m->nodes, sizeof(double));
+  stack = (size_t *)zdd_alloc(m->context, m->nodes, sizeof(size_t));
   done = (unsigned char *)ds_context_calloc(m->context, m->nodes, 1);
   if (cnt == NULL || stack == NULL || done == NULL) {
     ds_context_free(m->context, cnt);
@@ -730,8 +740,8 @@ ds_status_t ds_zdd_foreach(ds_zdd_t *m, size_t f, ds_zdd_visit_fn visit,
     return DS_OK;
   }
   /* a path tests each level at most once: vars + 1 frames */
-  node = (size_t *)zdd_array(m->context, NULL, m->vars + 1, sizeof(size_t));
-  path = (size_t *)zdd_array(m->context, NULL, m->vars + 1, sizeof(size_t));
+  node = (size_t *)zdd_alloc(m->context, m->vars + 1, sizeof(size_t));
+  path = (size_t *)zdd_alloc(m->context, m->vars + 1, sizeof(size_t));
   state = (unsigned char *)ds_context_calloc(m->context, m->vars + 1, 1);
   if (node == NULL || path == NULL || state == NULL) {
     st = DS_ERR_ALLOC;
@@ -782,7 +792,7 @@ size_t ds_zdd_node_count(ds_zdd_t *m, size_t f) {
     return 0;
   }
   seen = (unsigned char *)ds_context_calloc(m->context, m->nodes, 1);
-  stack = (size_t *)zdd_array(m->context, NULL, m->nodes, sizeof(size_t));
+  stack = (size_t *)zdd_alloc(m->context, m->nodes, sizeof(size_t));
   if (seen == NULL || stack == NULL) {
     ds_context_free(m->context, seen);
     ds_context_free(m->context, stack);
