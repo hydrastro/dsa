@@ -12,8 +12,9 @@ MANIFEST = Path("tools/modules.txt")
 SOURCES = {p.relative_to("src").with_suffix("").as_posix()
            for group in ("core", "structures", "algorithms")
            for p in (Path("src") / group).glob("*.c")}
-# These two objects implement different functions declared in hash.h.
+# Additional translation units share the main public header.
 HEADERS = {"algorithms/crc32c": "algorithms/hash",
+           "structures/graph_pq": "structures/graph",
            "structures/unicode_runtime": "structures/str_unicode"}
 INCLUDE = re.compile(r'^#include <(dsa(?:/\w+/\w+|\w*)\.h)>\s*(?:/\*.*\*/)?\s*$')
 
@@ -46,8 +47,10 @@ def generate(directories):
     for directory in directories:
         for module, dependencies in symbols(directory).items():
             graph[module].update(dependencies)
-    # The public hash module includes CRC-32C even when no object calls it.
+    # Keep public selections complete even when the linker can omit an
+    # unused archive member.
     graph["algorithms/hash"].add("algorithms/crc32c")
+    graph["structures/graph"].add("structures/graph_pq")
     return graph
 
 

@@ -152,7 +152,8 @@ structures/finger_tree core/checked core/context core/schema
 structures/fm_index algorithms/stringology core/checked core/context structures/rank_select structures/wavelet_matrix
 structures/fusion_tree core/context core/stage
 structures/gap_buffer core/context
-structures/graph core/checked core/context structures/pq_iface
+structures/graph core/checked core/context structures/graph_pq
+structures/graph_pq core/context structures/pq_iface
 structures/grid_file core/context
 structures/hamt core/context
 structures/hash_heap core/context

@@ -63,6 +63,12 @@ translation unit. Choosing a generic interface can pull in several backends.
 For example, `map_iface` includes all built-in maps, while `swiss_map`
 selects the concrete implementation.
 
+The `graph` selection includes both Dijkstra functions. With normal static
+archive linking, the optional priority-queue implementation occupies a
+separate object. A program that only uses the basic graph operations can
+leave that object and its heap backends out of the executable. Linking
+the entire archive explicitly includes those backends.
+
 ### Maintaining the dependency list
 
 `tools/modules.txt` records direct implementation dependencies.
@@ -177,8 +183,15 @@ cc -std=c89 -pedantic-errors -Os -DDS_CRC32C_SMALL -Iinclude \
 
 With eight-bit bytes the default build uses slicing by eight and can use
 SSE4.2 at runtime on supported x86-64 compilers with a 64-bit unsigned
-long. `DS_CRC32C_PORTABLE` disables the instruction path but keeps the
-tables. For the distinct IEEE CRC-32 in `hash.c`, define `DS_CRC32_SMALL`
+long. For each 2,016 octets on that path, three independent registers
+process 672 octets apiece. Short inputs and the remainder use one register.
+Define `DS_CRC32C_SINGLE` to keep hardware dispatch and omit the extra
+1,024 shift constants. `DS_CRC32C_PORTABLE` selects slicing by eight alone.
+`DS_CRC32C_SMALL` takes precedence over both. The constants are checked in.
+Run `python3 tools/crc32c_tables.py` to check them or add `--write` to
+regenerate them from the polynomial.
+
+For the distinct IEEE CRC-32 in `hash.c`, define `DS_CRC32_SMALL`
 to omit its lookup table. Both CRCs use bitwise updates on wider machines.
 Keep these flags in `CPPFLAGS` for every invocation of Make.
 

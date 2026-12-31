@@ -1,9 +1,7 @@
 #include "core/requests.h"
-#include "core/reset.h"
-#include "core/distance.h"
+#include "structures/graph_paths.h"
 #include <dsa/core/checked.h>
 #include <dsa/structures/graph.h>
-#include <dsa/structures/pq_iface.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -368,14 +366,16 @@ ds_status_t ds_graph_dfs(ds_graph_t *graph, size_t start,
   if (graph->vertex_count > (size_t)-1 / (2 * sizeof(size_t))) {
     return DS_ERR_OVERFLOW;
   }
-  seen = (bool *)ds_context_calloc(graph->context, graph->vertex_count,
-                                   sizeof(*seen));
-  vstack = (size_t *)ds_context_alloc_array(
-      graph->context, graph->vertex_count, 2 * sizeof(size_t));
-  if (seen == NULL || vstack == NULL) {
-    ds_context_free(graph->context, vstack);
+  seen = (bool *)ds_request_zeroed(
+      &status, graph->context, graph->vertex_count, sizeof(*seen));
+  if (status != DS_OK) {
+    return status;
+  }
+  vstack = (size_t *)ds_request_array(
+      &status, graph->context, graph->vertex_count, 2 * sizeof(size_t));
+  if (status != DS_OK) {
     ds_context_free(graph->context, seen);
-    return DS_ERR_ALLOC;
+    return status;
   }
   estack = vstack + graph->vertex_count;
   seen[start] = true;
@@ -486,7 +486,7 @@ ds_status_t ds_graph_dijkstra(ds_graph_t *graph, size_t start,
                               double *out_distances, size_t *out_previous,
                               size_t capacity) {
   ds_status_t alloc_status;
-  bool *done;
+  unsigned char *state;
   size_t i;
   size_t j;
   size_t best;
@@ -494,23 +494,14 @@ ds_status_t ds_graph_dijkstra(ds_graph_t *graph, size_t start,
   double best_distance;
   double next_distance;
 
-  if (graph == NULL || out_distances == NULL || out_previous == NULL) {
-    return DS_ERR_NULL;
-  }
-  if (start >= graph->vertex_count || capacity < graph->vertex_count) {
-    return DS_ERR_RANGE;
-  }
-
-  for (i = 0U; i < graph->vertex_count; i++) {
-    for (j = 0U; j < graph->vertices[i].edge_count; j++) {
-      if (graph->vertices[i].edges[j].weight < 0.0) {
-        return DS_ERR_RANGE;
-      }
-    }
+  alloc_status = graph_dijkstra_inputs(graph, start, out_distances,
+                                       out_previous, capacity);
+  if (alloc_status != DS_OK) {
+    return alloc_status;
   }
 
-  done = (bool *)ds_request_zeroed(
-      &alloc_status, graph->context, graph->vertex_count, sizeof(*done));
+  state = (unsigned char *)ds_request_zeroed(
+      &alloc_status, graph->context, graph->vertex_count, sizeof(*state));
   if (alloc_status != DS_OK) {
     return alloc_status;
   }
@@ -520,12 +511,13 @@ ds_status_t ds_graph_dijkstra(ds_graph_t *graph, size_t start,
     out_previous[i] = (size_t)-1;
   }
   out_distances[start] = 0.0;
+  state[start] = GRAPH_PENDING;
 
   for (i = 0U; i < graph->vertex_count; i++) {
     best = graph->vertex_count;
     best_distance = DBL_MAX;
     for (j = 0U; j < graph->vertex_count; j++) {
-      if (!done[j] && (j == start || out_previous[j] != (size_t)-1) &&
+      if (state[j] == GRAPH_PENDING &&
           (best == graph->vertex_count || out_distances[j] < best_distance)) {
         best_distance = out_distances[j];
         best = j;
@@ -534,17 +526,18 @@ ds_status_t ds_graph_dijkstra(ds_graph_t *graph, size_t start,
     if (best == graph->vertex_count) {
       break;
     }
-    done[best] = true;
+    state[best] = GRAPH_SETTLED;
     for (j = 0U; j < graph->vertices[best].edge_count; j++) {
       to = graph->vertices[best].edges[j].to;
-      if (!done[to]) {
+      if (state[to] != GRAPH_SETTLED) {
         if (!ds_distance_add(out_distances[best],
                              graph->vertices[best].edges[j].weight,
                              &next_distance)) {
-          ds_context_free(graph->context, done);
+          ds_context_free(graph->context, state);
           return DS_ERR_OVERFLOW;
         }
-        if (out_previous[to] == (size_t)-1 || next_distance < out_distances[to]) {
+        if (state[to] == GRAPH_UNSEEN || next_distance < out_distances[to]) {
+          state[to] = GRAPH_PENDING;
           out_distances[to] = next_distance;
           out_previous[to] = best;
         }
@@ -552,121 +545,8 @@ ds_status_t ds_graph_dijkstra(ds_graph_t *graph, size_t start,
     }
   }
 
-  ds_context_free(graph->context, done);
-  return DS_OK;
-}
-
-typedef struct graph_pq_item {
-  double distance;
-  size_t vertex;
-} graph_pq_item_t;
-
-static int graph_pq_compare(const void *a, const void *b, void *user) {
-  const graph_pq_item_t *x = (const graph_pq_item_t *)a;
-  const graph_pq_item_t *y = (const graph_pq_item_t *)b;
-  (void)user;
-  if (x->distance < y->distance) {
-    return -1;
-  }
-  if (x->distance > y->distance) {
-    return 1;
-  }
-  return (x->vertex > y->vertex) - (x->vertex < y->vertex);
-}
-
-ds_status_t ds_graph_dijkstra_pq(ds_graph_t *graph, size_t start,
-                                 double *out_distances, size_t *out_previous,
-                                 size_t capacity, const ds_pq_ops_t *ops) {
-  ds_pq_t pq;
-  ds_pq_handle_t *handle;
-  unsigned char *state; /* 0 unseen, 1 queued, 2 settled */
-  graph_pq_item_t item;
-  ds_status_t st;
-  size_t i, j;
-  if (graph == NULL || out_distances == NULL || out_previous == NULL) {
-    return DS_ERR_NULL;
-  }
-  if (start >= graph->vertex_count || capacity < graph->vertex_count) {
-    return DS_ERR_RANGE;
-  }
-  for (i = 0U; i < graph->vertex_count; i++) {
-    for (j = 0U; j < graph->vertices[i].edge_count; j++) {
-      if (graph->vertices[i].edges[j].weight < 0.0) {
-        return DS_ERR_RANGE;
-      }
-    }
-  }
-  DS_ALLOC_ZEROED(ds_pq_handle_t, handle, graph->context, graph->vertex_count);
-  state = (unsigned char *)ds_context_calloc(graph->context,
-                                             graph->vertex_count, 1U);
-  if (handle == NULL || state == NULL) {
-    ds_context_free(graph->context, handle);
-    ds_context_free(graph->context, state);
-    return DS_ERR_ALLOC;
-  }
-  st = ds_pq_init(&pq, ops, sizeof(graph_pq_item_t), graph_pq_compare, NULL,
-                  graph->context);
-  if (st != DS_OK) {
-    ds_context_free(graph->context, handle);
-    ds_context_free(graph->context, state);
-    return st;
-  }
-  for (i = 0U; i < graph->vertex_count; i++) {
-    out_distances[i] = DBL_MAX;
-    out_previous[i] = (size_t)-1;
-  }
-  out_distances[start] = 0.0;
-  item.distance = 0.0;
-  item.vertex = start;
-  st = ds_pq_push(&pq, &item, &handle[start]);
-  state[start] = 1;
-  while (st == DS_OK) {
-    size_t u;
-    st = ds_pq_pop(&pq, &item);
-    if (st == DS_EMPTY) {
-      st = ds_pq_is_empty(&pq) ? DS_OK : DS_ERR_CALLBACK;
-      break;
-    }
-    if (st != DS_OK) {
-      break;
-    }
-    u = item.vertex;
-    if (u >= graph->vertex_count || state[u] != 1) {
-      st = DS_ERR_CALLBACK;
-      break;
-    }
-    state[u] = 2;
-    for (j = 0U; j < graph->vertices[u].edge_count && st == DS_OK; j++) {
-      size_t to = graph->vertices[u].edges[j].to;
-      double d;
-      graph_pq_item_t next;
-      if (state[to] == 2) {
-        continue;
-      }
-      if (!ds_distance_add(out_distances[u], graph->vertices[u].edges[j].weight,
-                           &d)) {
-        st = DS_ERR_OVERFLOW;
-        break;
-      }
-      if (state[to] == 1 && !(d < out_distances[to])) {
-        continue;
-      }
-      out_distances[to] = d;
-      out_previous[to] = u;
-      next.distance = d;
-      next.vertex = to;
-      if (state[to] == 1) {
-        st = ds_pq_update(&pq, handle[to], &next);
-      } else {
-        st = ds_pq_push(&pq, &next, &handle[to]);
-        state[to] = 1;
-      }
-    }
-  }
-  ds_pq_destroy(&pq);
-  ds_context_free(graph->context, handle);
   ds_context_free(graph->context, state);
-  return st;
+  return DS_OK;
 }
 
 ds_status_t ds_graph_bellman_ford(ds_graph_t *graph, size_t start,
@@ -803,11 +683,11 @@ static ds_status_t graph_build_mst(ds_graph_t *graph, ds_graph_t *out_tree) {
       return alloc_status;
     }
   }
-  parent = (size_t *)ds_context_alloc_array(
-      graph->context, graph->vertex_count, sizeof(*parent));
-  if (parent == NULL && graph->vertex_count != 0U) {
+  parent = (size_t *)ds_request_array(
+      &alloc_status, graph->context, graph->vertex_count, sizeof(*parent));
+  if (alloc_status != DS_OK) {
     ds_context_free(graph->context, edges);
-    return DS_ERR_ALLOC;
+    return alloc_status;
   }
 
   for (i = 0U; i < graph->vertex_count; i++) {
@@ -891,6 +771,7 @@ ds_status_t ds_graph_minimum_spanning_tree(ds_graph_t *graph,
 ds_status_t ds_graph_connected_components(ds_graph_t *graph,
                                           size_t *out_components,
                                           size_t capacity, size_t *out_count) {
+  ds_status_t st;
   size_t *parent;
   size_t *roots;
   size_t i;
@@ -913,14 +794,16 @@ ds_status_t ds_graph_connected_components(ds_graph_t *graph,
     return DS_OK;
   }
 
-  parent = (size_t *)ds_context_alloc_array(
-      graph->context, graph->vertex_count, sizeof(*parent));
-  roots = (size_t *)ds_context_alloc_array(
-      graph->context, graph->vertex_count, sizeof(*roots));
-  if (parent == NULL || roots == NULL) {
+  parent = (size_t *)ds_request_array(
+      &st, graph->context, graph->vertex_count, sizeof(*parent));
+  if (st != DS_OK) {
+    return st;
+  }
+  roots = (size_t *)ds_request_array(
+      &st, graph->context, graph->vertex_count, sizeof(*roots));
+  if (st != DS_OK) {
     ds_context_free(graph->context, parent);
-    ds_context_free(graph->context, roots);
-    return DS_ERR_ALLOC;
+    return st;
   }
 
   for (i = 0U; i < graph->vertex_count; i++) {
@@ -1015,12 +898,13 @@ ds_status_t ds_graph_strongly_connected_components(ds_graph_t *graph,
                                                    size_t *out_components,
                                                    size_t capacity,
                                                    size_t *out_count) {
+  ds_status_t st;
   bool *seen;
-  size_t *order;
-  size_t *reverse_counts;
-  size_t *reverse_offsets;
-  size_t *reverse_fill;
-  size_t *reverse_edges;
+  size_t *order = NULL;
+  size_t *reverse_counts = NULL;
+  size_t *reverse_offsets = NULL;
+  size_t *reverse_fill = NULL;
+  size_t *reverse_edges = NULL;
   size_t i;
   size_t j;
   size_t count;
@@ -1052,24 +936,30 @@ ds_status_t ds_graph_strongly_connected_components(ds_graph_t *graph,
       return DS_ERR_OVERFLOW;
     }
   }
-  seen = (bool *)ds_context_calloc(graph->context, graph->vertex_count,
-                                   sizeof(*seen));
-  order = (size_t *)ds_context_alloc_array(
-      graph->context, graph->vertex_count, sizeof(*order));
-  reverse_counts = (size_t *)ds_context_calloc(
-      graph->context, graph->vertex_count, sizeof(*reverse_counts));
-  reverse_offsets = (size_t *)ds_context_alloc_array_extra(
-      graph->context, graph->vertex_count, 1U, sizeof(*reverse_offsets));
-  reverse_fill = (size_t *)ds_context_alloc_array(
-      graph->context, graph->vertex_count, sizeof(*reverse_fill));
-  if (seen == NULL || order == NULL || reverse_counts == NULL ||
-      reverse_offsets == NULL || reverse_fill == NULL) {
-    ds_context_free(graph->context, reverse_fill);
-    ds_context_free(graph->context, reverse_offsets);
-    ds_context_free(graph->context, reverse_counts);
-    ds_context_free(graph->context, order);
-    ds_context_free(graph->context, seen);
-    return DS_ERR_ALLOC;
+  seen = (bool *)ds_request_zeroed(
+      &st, graph->context, graph->vertex_count, sizeof(*seen));
+  if (st == DS_OK) {
+    order = (size_t *)ds_request_array(
+        &st, graph->context, graph->vertex_count, sizeof(*order));
+  }
+  if (st == DS_OK) {
+    reverse_counts = (size_t *)ds_request_zeroed(
+        &st, graph->context, graph->vertex_count, sizeof(*reverse_counts));
+  }
+  if (st == DS_OK) {
+    reverse_offsets = (size_t *)ds_request_extra(
+        &st, graph->context, graph->vertex_count, 1U, sizeof(*reverse_offsets));
+  }
+  if (st == DS_OK) {
+    reverse_fill = (size_t *)ds_request_array(
+        &st, graph->context, graph->vertex_count, sizeof(*reverse_fill));
+  }
+  if (st == DS_OK && edge_total != 0) {
+    reverse_edges = (size_t *)ds_request_array(
+        &st, graph->context, edge_total, sizeof(*reverse_edges));
+  }
+  if (st != DS_OK) {
+    goto done;
   }
 
   for (i = 0U; i < graph->vertex_count; i++) {
@@ -1082,17 +972,6 @@ ds_status_t ds_graph_strongly_connected_components(ds_graph_t *graph,
   for (i = 0U; i < graph->vertex_count; i++) {
     reverse_offsets[i + 1U] = reverse_offsets[i] + reverse_counts[i];
     reverse_fill[i] = reverse_offsets[i];
-  }
-
-  reverse_edges = edge_total == 0 ? NULL : (size_t *)ds_context_alloc_array(
-      graph->context, edge_total, sizeof(*reverse_edges));
-  if (edge_total != 0U && reverse_edges == NULL) {
-    ds_context_free(graph->context, reverse_fill);
-    ds_context_free(graph->context, reverse_offsets);
-    ds_context_free(graph->context, reverse_counts);
-    ds_context_free(graph->context, order);
-    ds_context_free(graph->context, seen);
-    return DS_ERR_ALLOC;
   }
 
   for (i = 0U; i < graph->vertex_count; i++) {
@@ -1125,12 +1004,13 @@ ds_status_t ds_graph_strongly_connected_components(ds_graph_t *graph,
     }
   }
 
+  *out_count = component_count;
+done:
   ds_context_free(graph->context, reverse_edges);
   ds_context_free(graph->context, reverse_fill);
   ds_context_free(graph->context, reverse_offsets);
   ds_context_free(graph->context, reverse_counts);
   ds_context_free(graph->context, order);
   ds_context_free(graph->context, seen);
-  *out_count = component_count;
-  return DS_OK;
+  return st;
 }
