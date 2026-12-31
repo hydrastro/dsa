@@ -1,0 +1,62 @@
+name: DSA C89
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dsa-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: C89 on ${{ matrix.target }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64, i386]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install 32-bit C runtime and headers
+        if: matrix.target == 'i386'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-multilib libc6-dev-i386
+      - name: Build and run consumers
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          case "$TARGET" in
+            x86_64) export CC=gcc; width=8 ;;
+            i386) export CC="gcc -m32 -D_FILE_OFFSET_BITS=64 -D_TIME_BITS=64"; width=4 ;;
+          esac
+          export HOSTCC=gcc
+          printf '%s\n' "int main(void) { return sizeof(void *) != $width; }" > "$RUNNER_TEMP/model.c"
+          $CC -std=c89 -pedantic-errors "$RUNNER_TEMP/model.c" -o "$RUNNER_TEMP/model"
+          "$RUNNER_TEMP/model"
+          make -j3 all check-exports check-modules check-headers embedded-examples succinct-examples
+          for name in binary_key_maps graph_queues stream_totals; do
+            make -j3 "build/examples/$name"
+            timeout 90 "build/examples/$name"
+          done
+          for program in build/embedded/* build/succinct/*; do
+            if [[ -f "$program" && -x "$program" ]]; then
+              echo "Running $program"
+              timeout 90 "$program"
+            fi
+          done
+          make -j3 MODULES="scan vec" BUILD_DIR=build/selected
+          sed 's@<dsa/algorithms/scan.h>@<dsa_single.h>@' examples/stream_totals.c > "$RUNNER_TEMP/client.c"
+          $CC -std=c89 -pedantic-errors -Wall -Wextra -Werror -Ibuild/selected \
+            "$RUNNER_TEMP/client.c" build/selected/libdsa.a -lm -o "$RUNNER_TEMP/client"
+          "$RUNNER_TEMP/client"
